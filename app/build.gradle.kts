@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = (findProperty("appVersionName") as String?) ?: "2.30.1"
+val appVersionName = (findProperty("appVersionName") as String?) ?: "3.0.2-00118"
 val appVersionCode = ((findProperty("appVersionCode") as String?) ?: "30230101").toInt()
 val ksPass = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "opencodemob"
 

@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  VERSION_NAME: "2.30.1"
+  VERSION_NAME: "3.0.2"
 
 jobs:
   build:
@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Set release version
+        run: printf 'VERSION_NAME=%s-%05d\n' "$VERSION_NAME" "$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@v3
         with:
@@ -95,7 +97,8 @@ jobs:
             echo
             echo "Core: opencode $(grep opencode_core runtime-info.txt | cut -d= -f2) (1.x line) + Linux rootfs proot"
             echo
-            echo "2.30.1 — WARP, генерация изображений и диагностика:"
+            echo "Графы проекта: редактор сценариев, вложенные ноды, снимки и реализация в отдельном чате агента."
+            echo "Из предыдущих версий:"
             echo "- Cloudflare WARP вместо старого IP-ротатора: WireGuard .conf, HTTP/SOCKS5 и Psiphon, доступ к сети через нативный прокси (extHttp)"
             echo "- Zen-ротация IP и возобновление чата при ошибках квоты (QuotaError / HTTP 429), живой инспектор IP, города и страны"
             echo "- T2I: генерация изображений прямо в чате, монохромные медиа-карточки, полноэкранный просмотр, сохранение в Загрузки и Android Share"
@@ -127,7 +130,7 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
+          tag_name: v${{ env.VERSION_NAME }}
           name: OpenCode ${{ env.VERSION_NAME }} (build ${{ github.run_number }})
           body_path: notes.md
           files: OpenCode-*.apk

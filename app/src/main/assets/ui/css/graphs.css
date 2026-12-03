@@ -1,0 +1,12 @@
+.graph-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0}
+.graph-tools .btn{min-height:38px}
+.graph-field{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--line);border-radius:8px;color:inherit;background:var(--bg);font:inherit}
+.graph-view{height:58vh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:12px}
+.graph-board{position:relative;background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:16px 16px}
+.graph-board svg{position:absolute;inset:0;pointer-events:none;color:var(--accent,currentColor)}
+.graph-card{position:absolute;width:170px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:8px;display:grid;gap:5px}
+.graph-card.selected{outline:2px solid var(--accent,currentColor)}
+.graph-card textarea{resize:vertical;min-height:50px}
+.graph-grip,.graph-port{touch-action:none;cursor:grab}
+.graph-grip{font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.graph-port{justify-self:end}

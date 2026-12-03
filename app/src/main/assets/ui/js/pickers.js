@@ -91,6 +91,7 @@ O.openSessions=()=>{
     tile('folder',O.tr('Files','Файлы'),()=>O.setTab('files')),
     tile('branch',O.tr('Changes','Правки'),()=>O.setTab('changes')),
     tile('folder',O.tr('Projects','Проекты'),()=>O.openProjects()),
+    tile('branch',O.tr('Graphs','Графы'),()=>O.openGraphs()),
     tile('search',O.tr('Search','Поиск'),()=>O.openGlobalSearch()),
     tile('image',O.tr('Photo','Фото'),()=>O.openMedia&&O.openMedia('image')),
     tile('sliders',O.tr('Settings','Настройки'),()=>O.openSettings()));
