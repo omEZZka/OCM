@@ -58,7 +58,11 @@ O.chatInit=root=>{
     onkeyup:e=>{if(e.key.length>1)onInput()}});
   ta.addEventListener('keydown',e=>{if(e.key!=='ArrowDown')return;if(!ta.value.trim()){e.preventDefault();histIdx=Math.max(-1,histIdx-1);ta.value=histIdx<0?'':(O.promptHistory()[histIdx]||'');onInput()}});
   fileIn=h('input',{type:'file',multiple:true,class:'hide',accept:'image/*,application/pdf,text/*',onchange:onFiles});
-  const plusBtn=h('button',{class:'attach-btn',onclick:()=>fileIn.click()},O.icon('plus'));
+  const plusBtn=h('button',{class:'attach-btn','aria-label':'Действия чата',onclick:()=>{
+    const menu=h('div'),sheet=O.sheet('Действия чата',menu);
+    menu.append(h('button',{class:'btn wide',onclick:()=>{sheet.close();fileIn.click()}},'Прикрепить файл'),
+      h('button',{class:'btn wide',onclick:async e=>{e.currentTarget.disabled=true;sheet.close();try{await O.generateProjectGraph()}catch(err){O.toast(err.message)}}},'Создать граф по проекту'));
+  }},O.icon('plus'));
   const outlineBtn=h('button',{class:'hud-icon-btn outline-btn',title:O.tr('Conversation outline','Оглавление диалога'),onclick:()=>O.openOutline&&O.openOutline()},O.icon('list'));
   const ctxBtn=h('button',{class:'hud-icon-btn ctx-btn',title:O.tr('Context snapshot','Снимок контекста'),onclick:()=>O.openContextPreview&&O.openContextPreview()},O.icon('eye'));
   const planBtn=h('button',{class:'hud-icon-btn plan-btn',title:O.tr('Step-by-step plan','Пошаговый план'),onclick:()=>O.openPlan()},O.icon('list'));
@@ -2479,7 +2483,7 @@ async function onSend(modelOverride,fromQueue){
   const parts=[];
   // (10) Answer style: a short instruction rides along as a synthetic part (not shown as user text).
   const styleTxt=O.answerStyleText?O.answerStyleText():'';
-  parts.push({type:'text',synthetic:true,text:'Если пользователь хочет показать ожидания от продукта на схеме или схема поможет уточнить неоднозначный сценарий, вызови инструмент question с одним вопросом: header="OCM Graph", question=короткий вопрос о поведении продукта, options=[{label:"Открыть схему",description:"Нарисовать ожидания"}]. OCM открывает редактор и возвращает схему как ответ инструмента. Интерпретируй блоки самостоятельно.'});
+  parts.push({type:'text',synthetic:true,text:'Когда пользователь просит составить схему, заполни её по разговору, для графа проекта изучи исходники. '+O.graphDraftGuide+' Если пользователь хочет нарисовать ожидания сам, используй тот же header и options=[{label:"Открыть схему",description:"Нарисовать ожидания"}].'});
   if(styleTxt)parts.push({type:'text',text:'[Стиль ответа: '+styleTxt+']',synthetic:true});
   // Personal memory (020) + project template (009): hidden instructions ride along every prompt.
   const factsTxt=O.userFactsText?O.userFactsText():'';

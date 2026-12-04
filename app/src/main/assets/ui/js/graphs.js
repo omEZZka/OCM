@@ -21,6 +21,30 @@ function subset(data,starts,branch){
   }}return ids;
 }
 function layout(nodes){nodes.forEach((n,i)=>{n.x=20+(i%3)*220;n.y=20+Math.floor(i/3)*320})}
+const draftGuide='Чтобы показать готовый редактируемый граф, вызови question с одним вопросом: header="OCM Graph", question=название схемы, options=[{label:"Готовая схема",description:JSON-строка объекта {nodes:[{id,text,expected}],edges:[{from,to,label}]}}]. id — уникальные строки; from и to ссылаются на них. Дождись исправленной схемы и обработай её в контексте запроса.';
+O.graphDraftGuide=draftGuide;
+function draftData(raw){
+  const draft=JSON.parse(raw), ids=new Map();
+  if(!Array.isArray(draft.nodes)||!draft.nodes.length||!Array.isArray(draft.edges))throw Error('В схеме нужны блоки и список связей');
+  const nodes=draft.nodes.map(n=>{
+    if(!n||typeof n.id!=='string'||!n.id||ids.has(n.id)||typeof n.text!=='string'||!n.text.trim())throw Error('Некорректный блок');
+    const key=id();ids.set(n.id,key);
+    return {id:key,text:n.text,expected:typeof n.expected==='string'?n.expected:''};
+  });
+  const edges=draft.edges.map(e=>{
+    if(!e||!ids.has(e.from)||!ids.has(e.to))throw Error('Связь с неизвестным блоком');
+    return {from:ids.get(e.from),to:ids.get(e.to),label:typeof e.label==='string'?e.label:''};
+  });
+  layout(nodes);return {nodes,edges};
+}
+O.generateProjectGraph=async()=>{
+  const sid=O.S.sid||(await O.newSession()).id,dir=O.sessionDir(sid);
+  await O.api('POST','/session/'+sid+'/prompt_async',{
+    messageID:O.mid(),agent:'build',model:O.S.model||undefined,
+    parts:[{type:'text',synthetic:true,text:'Создай граф текущего проекта. Изучи структуру и релевантные исходники доступными инструментами чтения. Учитывай текущий разговор. Покажи главные сценарии и связи, которые подтверждаются кодом. На этапе создания схемы не изменяй проект. '+draftGuide}]
+  },{dir,timeout:60000});
+  O.startLiveSync(sid);O.toast('Агент готовит граф проекта');
+};
 function svg(tag,props){const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(props))el.setAttribute(k,v);return el}
 function report(messages,mid){
   const text=messages.filter(x=>x.info?.parentID===mid).flatMap(x=>x.parts||[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');
@@ -181,7 +205,12 @@ O.openGraphs=request=>{
   refresh();
   if(request?.id){
     let g=graphs.find(x=>x.requestId===request.id);
-    if(!g){g=newGraph(request.questions[0].question,{nodes:[],edges:[]});g.requestId=request.id;g.sid=request.sessionID;graphs.push(g);save()}
+    if(!g){
+      const question=request.questions[0],seed=question.options?.find(o=>o.label==='Готовая схема');
+      let data={nodes:[],edges:[]};
+      if(seed){try{data=draftData(seed.description)}catch(error){library.close();O.toast('Не удалось открыть схему: '+error.message);return}}
+      g=newGraph(question.question,data);g.requestId=request.id;g.sid=request.sessionID;graphs.push(g);save();
+    }
     edit(g);
   }
 };
