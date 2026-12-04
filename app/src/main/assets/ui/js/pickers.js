@@ -1078,12 +1078,8 @@ O.refreshProviderModels=async pid=>{
       const cur=(cfgObj.provider||{})[pid]||{};
       cur.models=cur.models||{};
       chosen.forEach(mid=>{if(!cur.models[mid])cur.models[mid]={name:mid}});
-      cfgObj.provider=cfgObj.provider||{};
-      cfgObj.provider[pid]=cur;
-      const w=O.native.cfgWrite(JSON.stringify(cfgObj,null,2));
-      if(!w||!w.ok)return O.toast((w&&w.err)||O.tr('Cannot write config','Не удалось записать конфиг'),4000);
-      try{await O.api('POST','/instance/dispose',null)}catch(_){}
-      await O.loadMeta();
+      // Hot-reload through the global config so the models appear without a server restart.
+      await O.saveProviderConfig(pid,cur);
       O.toast(O.tr('Added models: ','Добавлено моделей: ')+chosen.size,2200);
       O.invalidateCache&&O.invalidateCache();
       s.close();
@@ -1111,12 +1107,9 @@ O.openAddModelById=(onDone)=>{
     if(!prov)return O.toast(O.tr('Provider not found in config','Провайдер не найден в конфиге'),3000);
     prov.models=prov.models||{};
     prov.models[mid]=Object.assign({},prov.models[mid]||{},{name:mname});
-    cfgObj.provider=cfgObj.provider||{};cfgObj.provider[pid]=prov;
-    const w=O.native.cfgWrite(JSON.stringify(cfgObj,null,2));
-    if(!w||!w.ok)return O.toast((w&&w.err)||O.tr('Cannot write config','Не удалось записать конфиг'),4000);
-    saveBtn.disabled=true;statusBox.textContent=O.tr('Saving and restarting…','Сохраняю и перезапускаю…');
-    try{await O.api('POST','/instance/dispose',null)}catch(_){}
-    await O.loadMeta();
+    // Hot-reload through the global config so the model appears without a server restart.
+    saveBtn.disabled=true;statusBox.textContent=O.tr('Saving…','Сохраняю…');
+    await O.saveProviderConfig(pid,prov);
     O.toast(O.tr('Model added: ','Модель добавлена: ')+mid,2200);
     O.invalidateCache&&O.invalidateCache();
     onDone&&onDone();
@@ -1388,8 +1381,10 @@ O.openConnect=async()=>{
           const old=O.keyRingOf(p.id).filter(k=>k!==key);
           O.keyRingSet(p.id,[key].concat(old));
           O.store.set('keyRingIdx.'+p.id,0);
-          // AUTO-PROBE (new): after saving a key for a known provider, pull its model list and
-          // write it into the config so the models appear immediately (no manual "refresh").
+          // Persist through the hot-reload path. Writing opencode.json directly did not touch
+          // the server's cached global config, so a freshly connected provider only showed up
+          // after a full server restart. saveProviderConfig PATCHes /global/config first, which
+          // invalidates that cache and re-creates instances so the provider appears immediately.
           try{
             const base={
               openrouter:'https://openrouter.ai/api/v1',
@@ -1403,52 +1398,27 @@ O.openConnect=async()=>{
               cerebras:'https://api.cerebras.ai/v1',
               groqcloud:'https://api.groq.com/openai/v1'
             }[p.id];
+            let provDef=null;
             if(base){
               statusBoxAuto.textContent=O.tr('Loading models…','Загружаю модели…');
               let list=null;
               try{list=await probeModels(base,key)}catch(e){
                 statusBoxAuto.textContent=O.tr('Models not loaded: ','Модели не загрузились: ')+(e.message||e);
               }
+              const mm={};
               if(list&&list.length){
-                const t2=O.native.cfgRead();let o2={};try{if(t2.trim())o2=O.parseJsonc(t2)}catch{}
-                o2.provider=o2.provider||{};
-                o2.provider[p.id]=Object.assign({name:name(p),npm:'@ai-sdk/openai',
-                  options:{baseURL:base,apiKey:key}},o2.provider[p.id]||{});
-                const mm={};list.forEach(mid=>{mm[mid]={name:mid}});
-                o2.provider[p.id].models=mm;
-                if(p.id==='openrouter')o2.provider[p.id].options.headers={'HTTP-Referer':'https://opencode.mobile','X-Title':'OpenCode Mobile'};
-                O.native.cfgWrite(JSON.stringify(o2,null,2));
+                list.forEach(mid=>{mm[mid]={name:mid}});
                 O.toast(O.tr('Models loaded: ','Моделей загружено: ')+list.length,2200);
               }
+              provDef={name:name(p),npm:'@ai-sdk/openai',options:{baseURL:base,apiKey:key},models:mm};
+              if(p.id==='openrouter')provDef.options.headers={'HTTP-Referer':'https://opencode.mobile','X-Title':'OpenCode Mobile'};
+            }else if(p.id==='openrouter'){
+              provDef={name:'OpenRouter',npm:'@ai-sdk/openai',options:{baseURL:'https://openrouter.ai/api/v1',apiKey:key,headers:{'HTTP-Referer':'https://opencode.mobile','X-Title':'OpenCode Mobile'}},models:{}};
+            }else if(p.id==='groq'){
+              provDef={name:'Groq',npm:'@ai-sdk/openai',options:{baseURL:'https://api.groq.com/openai/v1',apiKey:key},models:{}};
             }
-          }catch(_){}
-          if(p.id==='openrouter'||p.id==='groq'){
-            try{
-              const t=O.native.cfgRead();let obj={};try{if(t.trim())obj=O.parseJsonc(t)}catch{}
-              obj.provider=obj.provider||{};
-              if(p.id==='openrouter'){
-                obj.provider.openrouter=Object.assign({
-                  name:'OpenRouter',
-                  npm:'@ai-sdk/openai',
-                  options:{
-                    baseURL:'https://openrouter.ai/api/v1',
-                    apiKey:key,
-                    headers:{'HTTP-Referer':'https://opencode.mobile','X-Title':'OpenCode Mobile'}
-                  }
-                },obj.provider.openrouter||{});
-              }else if(p.id==='groq'){
-                obj.provider.groq=Object.assign({
-                  name:'Groq',
-                  npm:'@ai-sdk/openai',
-                  options:{
-                    baseURL:'https://api.groq.com/openai/v1',
-                    apiKey:key
-                  }
-                },obj.provider.groq||{});
-              }
-              O.native.cfgWrite(JSON.stringify(obj,null,2));
-            }catch(_){}
-          }
+            if(provDef)await O.saveProviderConfig(p.id,provDef,key);
+          }catch(e){O.toast(e.message||String(e),3500)}
           sh.close();after();
         }catch(e){O.toast(e.message)}
       }},'Сохранить')))};

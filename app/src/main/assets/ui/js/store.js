@@ -531,18 +531,16 @@ O.readCfgObj=()=>{
 };
 O.saveProviderConfig=async(pid,provDef,apiKey)=>{
   const obj=O.readCfgObj();
-  const hadPrev=Boolean(obj.provider&&obj.provider[pid]);
   const fullObj=Object.assign({},obj,{provider:Object.assign({},obj.provider,{[pid]:provDef})});
-  if(hadPrev){
-    const cleanObj=Object.assign({},obj,{provider:Object.assign({},obj.provider)});
-    delete cleanObj.provider[pid];
-    const pw=O.native.cfgWrite(JSON.stringify(cleanObj,null,2));
-    if(!pw.ok)throw new Error(pw.err||'Ошибка записи opencode.json');
-  }
+  // PATCH the global config BEFORE writing the file. The server caches the resolved global
+  // config; only a PATCH that changes it invalidates that cache and disposes instances, which
+  // is what makes a newly added provider appear without a full server restart. Writing
+  // opencode.json directly left the cache untouched, so providers stayed invisible until the
+  // user restarted the server from the menu.
   let hotLoaded=false;
   if(S.up){
     try{
-      await api('PATCH','/global/config',{provider:{[pid]:provDef}},{dir:false,timeout:10000});
+      await api('PATCH','/global/config',{provider:{[pid]:provDef}},{dir:false,timeout:15000});
       hotLoaded=true;
     }catch(_){}
   }
@@ -551,12 +549,17 @@ O.saveProviderConfig=async(pid,provDef,apiKey)=>{
     if(!w.ok)throw new Error(w.err||'Ошибка записи opencode.json');
   }
   if(apiKey)try{await api('PUT','/auth/'+pid,{type:'api',key:apiKey})}catch(_){}
+  // A global-config change already disposed instances; repeat explicitly for the disk fallback.
   try{await api('POST','/instance/dispose',null)}catch(_){}
-  await new Promise(r=>setTimeout(r,300));
-  await O.loadMeta();
-  const loadedProv=S.providers.find(p=>p.id===pid&&p.models&&Object.keys(p.models).length>0);
-  if(loadedProv)return{loaded:true};
-  O.native.cfgWrite(JSON.stringify(fullObj,null,2));
+  // The reload is asynchronous: poll the provider list briefly instead of trusting a single
+  // fetch that can race the instance teardown and return the stale cached registry.
+  const present=()=>S.providers.some(p=>p.id===pid);
+  for(let i=0;i<8;i++){
+    await new Promise(r=>setTimeout(r,i?350:250));
+    try{await O.loadMeta()}catch(_){}
+    if(present())return{loaded:true};
+  }
+  if(!hotLoaded)O.native.cfgWrite(JSON.stringify(fullObj,null,2));
   return{loaded:false};
 };
 O.removeProviderConfig=async pid=>{
