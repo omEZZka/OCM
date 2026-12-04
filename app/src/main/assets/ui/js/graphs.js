@@ -57,12 +57,39 @@ O.openGraphs=()=>{
   }
   function edit(g){
     const undo=[],selected=new Set();let parent=null,focus=null,scope='Весь граф';
-    const body=h('div'),toolbar=row(),view=h('div',{class:'graph-view'}),board=h('div',{class:'graph-board'}),feed=h('div');view.append(board);body.append(toolbar,view,feed);
+    const body=h('div'),toolbar=row(),view=h('div',{class:'graph-view'}),board=h('div',{class:'graph-board'}),feed=h('div');
+    const stage=h('div',{class:'graph-stage'},board), percent=h('output',{'aria-label':'Масштаб'});
+    let zoom=1,pinch=null;
+    function resizeStage(){
+      board.style.transform=`scale(${zoom})`;
+      stage.style.width=Math.ceil(board.offsetWidth*zoom)+'px';
+      stage.style.height=Math.ceil(board.offsetHeight*zoom)+'px';
+      percent.textContent=Math.round(zoom*100)+'%';
+    }
+    function center(){return {x:view.clientWidth/2,y:view.clientHeight/2}}
+    function world(p){return {x:(view.scrollLeft+p.x)/zoom,y:(view.scrollTop+p.y)/zoom}}
+    function scaleAt(next,p=center(),anchor=world(p)){
+      zoom=Math.max(0.001,Math.min(4,next));resizeStage();
+      view.scrollTo(anchor.x*zoom-p.x,anchor.y*zoom-p.y);
+    }
+    function fit(){
+      const cards=[...board.querySelectorAll('.graph-card')];
+      if(!cards.length){scaleAt(1);return}
+      const left=Math.min(...cards.map(c=>c.offsetLeft)),top=Math.min(...cards.map(c=>c.offsetTop));
+      const right=Math.max(...cards.map(c=>c.offsetLeft+c.offsetWidth)),bottom=Math.max(...cards.map(c=>c.offsetTop+c.offsetHeight));
+      scaleAt(Math.min(1,view.clientWidth/(right-left+32),view.clientHeight/(bottom-top+32)),center(),{x:(left+right)/2,y:(top+bottom)/2});
+    }
+    function gesture(touches){const [a,b]=touches,r=view.getBoundingClientRect();return {p:{x:(a.clientX+b.clientX)/2-r.left,y:(a.clientY+b.clientY)/2-r.top},span:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))}}
+    view.addEventListener('touchstart',e=>{if(e.touches.length===2){e.preventDefault();const {p,span}=gesture(e.touches);pinch={anchor:world(p),span,zoom}}},{passive:false});
+    view.addEventListener('touchmove',e=>{if(pinch&&e.touches.length===2){e.preventDefault();const {p,span}=gesture(e.touches);scaleAt(pinch.zoom*span/pinch.span,p,pinch.anchor)}},{passive:false});
+    for(const event of ['touchend','touchcancel'])view.addEventListener(event,e=>{if(!e.touches.length)pinch=null});
+    const zoomBar=row(btn('−',()=>scaleAt(zoom/1.25)),percent,btn('+',()=>scaleAt(zoom*1.25)),btn('Вся схема',fit));
+    zoomBar.classList.add('graph-zoom');view.append(stage);body.append(toolbar,zoomBar,view,feed);
     const editor=O.sheet(g.name,body,{full:true});
     const current=()=>g.data.nodes.filter(n=>(n.parent||null)===parent);
     function remember(){undo.push(copy(g.data));if(undo.length>40)undo.shift()}
     function mutate(fn){remember();fn();save();draw()}
-    function node(type,text=''){return {id:id(),type,text,expected:'',parent,x:view.scrollLeft+20,y:view.scrollTop+20}}
+    function node(type,text=''){return {id:id(),type,text,expected:'',parent,x:view.scrollLeft/zoom+20,y:view.scrollTop/zoom+20}}
     function choose(title,items,fn){const el=h('div');const d=dialog(title,el);for(const item of items)el.append(row(btn(item,()=>{d.close();return fn(item)})))}
     function history(){const el=h('div'),d=dialog('История графа',el),name=field('','Имя снимка');
       el.append(name,btn('Сохранить снимок',()=>{if(!name.value.trim())throw Error('Введите имя');g.snapshots.push({name:name.value,data:copy(g.data)});save();d.close()}));
@@ -70,19 +97,28 @@ O.openGraphs=()=>{
     }
     function draw(){
       const nodes=current().filter(n=>!focus||focus.has(n.id));
-      toolbar.replaceChildren(btn('+ Нода',()=>choose('Тип ноды',types,t=>mutate(()=>g.data.nodes.push(node(t))))),btn('Упорядочить',()=>mutate(()=>layout(current()))),btn('Найти',()=>{
-        const q=field('','Поиск ноды'),res=h('div'),d=dialog('Поиск по графу',h('div',null,q,res));q.oninput=()=>{res.replaceChildren(...g.data.nodes.filter(n=>(n.text+' '+n.type).toLowerCase().includes(q.value.toLowerCase())).map(n=>btn(n.text||n.type,()=>{parent=n.parent||null;focus=null;draw();view.scrollTo(n.x,n.y);d.close()})))};q.oninput();
-      }),btn('История',history),btn('Отменить',()=>{if(!undo.length)return;g.data=undo.pop();save();parent=null;focus=null;draw()}),btn('Отправить',prepare));
+      const add=()=>choose('Что добавить?',types,t=>{
+        const next=node(t);
+        while(current().some(n=>Math.abs(n.x-next.x)<190&&Math.abs(n.y-next.y)<290))next.x+=210;
+        mutate(()=>g.data.nodes.push(next));scaleAt(1,{x:12,y:12},next);
+      });
+      toolbar.replaceChildren(btn('+ Блок',add),btn('Упорядочить',()=>{mutate(()=>layout(current()));fit()}),btn('Найти',()=>{
+        const q=field('','Поиск блока'),res=h('div'),d=dialog('Поиск по графу',h('div',null,q,res));q.oninput=()=>{res.replaceChildren(...g.data.nodes.filter(n=>(n.text+' '+n.type).toLowerCase().includes(q.value.toLowerCase())).map(n=>btn(n.text||n.type,()=>{parent=n.parent||null;focus=null;draw();scaleAt(1,{x:12,y:12},n);d.close()})))};q.oninput();
+      }),btn('История',history),btn('Отменить',()=>{if(!undo.length)return;g.data=undo.pop();save();parent=null;focus=null;draw()}),btn('Передать агенту',prepare));
       if(g.sid)toolbar.append(btn('Чат графа',openChat));
       toolbar.append(btn('Карта',()=>{
         const map=svg('svg',{viewBox:`0 0 ${board.offsetWidth} ${board.offsetHeight}`,width:'100%',height:240});
         const d=dialog('Мини-карта',map);
-        for(const n of nodes){const block=svg('rect',{x:n.x,y:n.y,width:170,height:200,rx:12,fill:'currentColor'});block.onclick=()=>{view.scrollTo(n.x,n.y);d.close()};map.append(block)}
-        map.append(svg('rect',{x:view.scrollLeft,y:view.scrollTop,width:view.clientWidth,height:view.clientHeight,fill:'none',stroke:'orange','stroke-width':8,'pointer-events':'none'}));
+        for(const n of nodes){const block=svg('rect',{x:n.x,y:n.y,width:170,height:200,rx:12,fill:'currentColor'});block.onclick=()=>{scaleAt(1,{x:12,y:12},n);d.close()};map.append(block)}
+        map.append(svg('rect',{x:view.scrollLeft/zoom,y:view.scrollTop/zoom,width:view.clientWidth/zoom,height:view.clientHeight/zoom,fill:'none',stroke:'orange','stroke-width':8,'pointer-events':'none'}));
       }));
       if(selected.size)toolbar.append(btn('Сгруппировать',()=>{const members=current().filter(n=>selected.has(n.id));if(!members.length)return;mutate(()=>{const group=node('Группа','Группа');g.data.nodes.push(group);for(const n of members)n.parent=group.id;selected.clear()})}));
       if(parent)toolbar.append(btn('На уровень выше',()=>{parent=g.data.nodes.find(n=>n.id===parent)?.parent||null;focus=null;draw()}));
-      if(focus)toolbar.append(btn('Вся схема',()=>{focus=null;draw()}));
+      if(focus)toolbar.append(btn('Выйти из ветки',()=>{focus=null;draw();fit()}));
+      const extra=h('details',{class:'graph-more'},h('summary',null,'Инструменты'));
+      const secondary=row();
+      for(const b of [...toolbar.children])if(!['+ Блок','Передать агенту','На уровень выше','Выйти из ветки'].includes(b.textContent))secondary.append(b);
+      extra.append(secondary);toolbar.append(extra);
       board.replaceChildren();board.style.width=Math.max(view.clientWidth,400,...nodes.map(n=>n.x+210))+'px';board.style.height=Math.max(view.clientHeight,420,...nodes.map(n=>n.y+310))+'px';
       const lines=svg('svg',{width:'100%',height:'100%'});board.append(lines);
       function paint(){lines.replaceChildren();for(const e of g.data.edges){const a=nodes.find(n=>n.id===e.from),b=nodes.find(n=>n.id===e.to);if(!a||!b)continue;
@@ -92,13 +128,15 @@ O.openGraphs=()=>{
       for(const n of nodes){
         const card=h('div',{class:'graph-card'+(selected.has(n.id)?' selected':''),'data-graph-id':n.id,style:{left:n.x+'px',top:n.y+'px'}}),grip=h('button',{class:'graph-grip btn'},'⠿ '+n.type),port=h('button',{class:'graph-port btn','aria-label':'Протянуть связь'},'Связать ↗');
         const editText=(prop,placeholder)=>{const t=h('textarea',{class:'graph-field',placeholder,'aria-label':placeholder},n[prop]||'');t.onfocus=remember;t.oninput=()=>{n[prop]=t.value;try{save()}catch(e){O.toast(e.message)}};return t};
-        grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);const start=[e.clientX,e.clientY,n.x,n.y];remember();grip.onpointermove=p=>{n.x=Math.max(0,start[2]+p.clientX-start[0]);n.y=Math.max(0,start[3]+p.clientY-start[1]);card.style.left=n.x+'px';card.style.top=n.y+'px';paint()};grip.onlostpointercapture=()=>{grip.onpointermove=null;save();draw()}};
-        port.onpointerdown=e=>{port.setPointerCapture(e.pointerId);const line=svg('line',{x1:n.x+150,y1:n.y+150,stroke:'currentColor','stroke-dasharray':'4 4'});lines.append(line);port.onpointermove=p=>{const r=board.getBoundingClientRect();line.setAttribute('x2',p.clientX-r.left);line.setAttribute('y2',p.clientY-r.top)};port.onpointercancel=()=>line.remove();port.onpointerup=p=>{line.remove();const target=document.elementFromPoint(p.clientX,p.clientY)?.closest('.graph-card')?.dataset.graphId;if(target&&target!==n.id)edgeForm(n.id,target);else O.toast('Протяните связь до другой ноды')}};
+        grip.onpointerdown=e=>{if(!e.isPrimary||pinch)return;grip.setPointerCapture(e.pointerId);const start=[e.clientX,e.clientY,n.x,n.y];remember();grip.onpointermove=p=>{if(pinch||p.pointerId!==e.pointerId)return;n.x=Math.max(0,start[2]+(p.clientX-start[0])/zoom);n.y=Math.max(0,start[3]+(p.clientY-start[1])/zoom);card.style.left=n.x+'px';card.style.top=n.y+'px';paint()};grip.onlostpointercapture=()=>{grip.onpointermove=null;save();draw()}};
+        port.onpointerdown=e=>{if(!e.isPrimary||pinch)return;port.setPointerCapture(e.pointerId);const line=svg('line',{x1:n.x+150,y1:n.y+150,stroke:'currentColor','stroke-dasharray':'4 4'});lines.append(line);port.onpointermove=p=>{if(pinch)return;const r=board.getBoundingClientRect();line.setAttribute('x2',(p.clientX-r.left)/zoom);line.setAttribute('y2',(p.clientY-r.top)/zoom)};port.onpointercancel=()=>line.remove();port.onpointerup=p=>{line.remove();if(pinch)return;const target=document.elementFromPoint(p.clientX,p.clientY)?.closest('.graph-card')?.dataset.graphId;if(target&&target!==n.id)edgeForm(n.id,target);else choose('С каким блоком связать?',nodes.filter(x=>x!==n).map(x=>`${nodes.indexOf(x)+1}. ${x.text||x.type}`),s=>edgeForm(n.id,nodes[parseInt(s)-1].id))}};
         card.append(grip,editText('text','Описание'),editText('expected','Ожидаемая реакция'),row(btn(selected.has(n.id)?'✓':'Выбрать',()=>{selected.has(n.id)?selected.delete(n.id):selected.add(n.id);draw()}),btn('⋯',()=>details(n))),port);
         const last=[...g.runs].reverse().find(r=>r.ids.includes(n.id));if(last)card.append(h('small',null,last.results?.[n.id]||'Отправлено агенту'));
         board.append(card);
       }
       feed.replaceChildren(...g.runs.slice(-4).reverse().map(r=>row(btn(r.name,()=>readResults(r)))));
+      if(!nodes.length)board.append(h('div',{class:'graph-empty'},h('b',null,'Что должно произойти?'),h('p',null,'Начните с экрана или события. Соедините его с действием, которое должен выполнить продукт.'),btn('Добавить первый блок',add)));
+      resizeStage();
     }
     function edgeForm(from,to,edge){const kind=select(links),label=field(edge?.label||'','Подпись стрелки');kind.value=edge?.type||links[0];const el=h('div',null,kind,label),d=dialog('Связь',el);el.append(btn('Сохранить',()=>{d.close();mutate(()=>{const e=edge||{};Object.assign(e,{from,to,type:kind.value,label:label.value});if(!edge)g.data.edges.push(e)})}));if(edge)el.append(btn('Удалить связь',()=>{d.close();mutate(()=>g.data.edges.splice(g.data.edges.indexOf(edge),1))}))}
     function details(n){const el=h('div'),d=dialog(n.type,el);el.append(row(btn('Вложенный граф',()=>{parent=n.id;focus=null;d.close();draw();view.scrollTo(0,0)}),btn('Фокус на ветке',()=>{focus=subset(g.data,[n.id],true);d.close();draw()}),btn('Удалить ноду',()=>{d.close();mutate(()=>{const ids=subset(g.data,[n.id],false);g.data.nodes=g.data.nodes.filter(x=>!ids.has(x.id));g.data.edges=g.data.edges.filter(e=>!ids.has(e.from)&&!ids.has(e.to));ids.forEach(x=>selected.delete(x))})})));
@@ -125,7 +163,7 @@ O.openGraphs=()=>{
         g.runs.push({name:'Отправлено '+new Date().toLocaleString(),mid,ids:[...chosen],data});save();d.close();draw();await openChat();
       }));
     }
-    draw();
+    draw();requestAnimationFrame(()=>{if(!editor._closed&&current().length)fit()});
   }
   refresh();
 };
