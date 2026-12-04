@@ -11,6 +11,7 @@
 .graph-grip{font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .graph-port{justify-self:end}
 .graph-stage{position:relative;overflow:hidden}
+.graph-view:focus-visible,.graph-tools button:focus-visible,.graph-card :focus-visible{outline:2px solid var(--accent,currentColor);outline-offset:-2px}
 .graph-stage>.graph-board{position:absolute;transform-origin:0 0}
 .graph-zoom output{min-width:4ch;text-align:center;font-variant-numeric:tabular-nums}
 .graph-zoom button{min-width:44px}

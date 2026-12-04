@@ -1965,21 +1965,19 @@ function questionCard(q){const qs=q.questions||[];
 let quotaModalOpen=false;
 O.showQuotaAccountModal=msg=>{
   if(quotaModalOpen)return;
-  if(S.account&&S.account.email){
-    O.toast(O.tr('Quota limit reached for this model. Switch to another model or connect your provider key: Settings → Providers.','Квота для этой модели исчерпана. Выберите другую модель или подключите свой ключ: Настройки → Провайдеры.'),6000);
-    return;
-  }
   quotaModalOpen=true;
   const content=h('div',{style:{textAlign:'center',padding:'16px 8px 8px'}},
     h('div',{style:{display:'flex',justifyContent:'center',marginBottom:'10px'}},O.icon('zap')),
     h('b',{style:{fontSize:'17px',display:'block',marginBottom:'8px'}},O.tr('Free Quota Limit Reached','Лимит бесплатной квоты исчерпан')),
     h('p',{class:'mut',style:{fontSize:'13.5px',lineHeight:'1.5',margin:'0 0 18px',textAlign:'center'}},
-      O.tr(
+      S.account?.email?O.tr('Check your provider limit or choose an available model.','Проверьте лимит у провайдера или выберите доступную модель.'):O.tr(
         'You are currently using shared guest quota without an account. Sign in with Google or GitHub to receive your personal free OpenCode quota, or add your own provider API key.',
         'Вы используете общую квоту без авторизации, которая временно исчерпана.\n\nВойдите через Google или GitHub, чтобы получить персональную бесплатную квоту OpenCode, либо подключите собственный API ключ.'
       )
     ),
-    h('button',{class:'btn pri wide',style:{marginBottom:'10px'},onclick:()=>{s.close();O.openAccount()}},O.icon('user'),O.tr('Sign in with Google / GitHub','Войти через Google / GitHub')),
+    msg?h('details',null,h('summary',null,O.tr('Error details','Подробности ошибки')),h('pre',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},String(msg).slice(0,1500))):null,
+    h('button',{class:'btn pri wide',onclick:()=>{s.close();O.openModels()}},O.tr('Choose model','Выбрать модель')),
+    !S.account?.email?h('button',{class:'btn wide',style:{marginBottom:'10px'},onclick:()=>{s.close();O.openAccount()}},O.icon('user'),O.tr('Sign in with Google / GitHub','Войти через Google / GitHub')):null,
     h('button',{class:'btn wide',style:{marginBottom:'10px'},onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Connect own API key','Подключить свой API ключ')),
     h('button',{class:'btn wide',onclick:()=>s.close()},O.tr('Later','Позже'))
   );

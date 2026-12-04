@@ -113,6 +113,38 @@ O.openGraphs=request=>{
     const zoomBar=row(btn('−',()=>scaleAt(zoom/1.25)),percent,btn('+',()=>scaleAt(zoom*1.25)),btn('Вся схема',fit));
     zoomBar.classList.add('graph-zoom');view.append(stage);body.append(toolbar,zoomBar,view,feed);
     const editor=O.sheet(g.name,body,{full:true});
+    view.tabIndex=0;
+    view.setAttribute('aria-label','Холст графа. Стрелки — перемещение, плюс и минус — масштаб, 0 — вся схема.');
+    zoomBar.title='Ctrl + колесо — масштаб. Средняя кнопка мыши — перетаскивание.';
+    view.addEventListener('keydown',event=>{
+      if(event.target!==view||event.ctrlKey||event.altKey||event.metaKey)return;
+      const step=event.shiftKey?200:50;
+      const directions={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+      if(directions[event.key])view.scrollBy(...directions[event.key]);
+      else if(event.key==='+'||event.key==='=')scaleAt(zoom*1.25);
+      else if(event.key==='-')scaleAt(zoom/1.25);
+      else if(event.key==='0')fit();
+      else return;
+      event.preventDefault();event.stopPropagation();
+    });
+    view.addEventListener('wheel',event=>{
+      if(!event.ctrlKey||!event.deltaY)return;
+      event.preventDefault();const rect=view.getBoundingClientRect();
+      scaleAt(zoom*(event.deltaY<0?1.12:1/1.12),{x:event.clientX-rect.left,y:event.clientY-rect.top});
+    },{passive:false});
+    let drag=null;
+    view.addEventListener('pointerdown',event=>{
+      if(event.pointerType!=='mouse')return;
+      const blank=event.target===board||event.target===stage||event.target===view;
+      if(event.button!==1&&!(event.button===0&&blank))return;
+      event.preventDefault();event.stopPropagation();view.focus({preventScroll:true});
+      drag={id:event.pointerId,x:event.clientX,y:event.clientY,left:view.scrollLeft,top:view.scrollTop};
+      view.setPointerCapture(event.pointerId);
+    },true);
+    view.addEventListener('pointermove',event=>{
+      if(drag?.id===event.pointerId)view.scrollTo(drag.left+drag.x-event.clientX,drag.top+drag.y-event.clientY);
+    });
+    view.addEventListener('lostpointercapture',event=>{if(drag?.id===event.pointerId)drag=null});
     const current=()=>g.data.nodes.filter(n=>(n.parent||null)===parent);
     function remember(){undo.push(copy(g.data));if(undo.length>40)undo.shift()}
     function mutate(fn){remember();fn();save();draw()}
