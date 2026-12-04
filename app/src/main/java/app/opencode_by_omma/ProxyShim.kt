@@ -275,7 +275,8 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
                 val id = it.next()
                 if (id == "opencode" || id == "local" || id == "ollama" || id == "lmstudio" || id == "lm-studio") continue
                 val p = prov.optJSONObject(id) ?: continue
-                if (p.optString("npm") != "@ai-sdk/openai") continue
+                val npm = p.optString("npm")
+                if (npm != "@ai-sdk/openai" && npm != "@ai-sdk/openai-compatible") continue
                 val opts = p.optJSONObject("options") ?: continue
                 val upstream = opts.optString("upstreamBaseURL").ifEmpty { opts.optString("baseURL") }
                 if (upstream.isEmpty()) continue

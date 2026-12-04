@@ -931,8 +931,18 @@ O.rotateProviderKey=async(pid,quiet)=>{
   return ok;
 };
 // Manual IP rotation for OpenCode Zen provider (free-tier models).
-// Requires the local WARP proxy to be running (separate setup).
+// The native WARP path reports the actual exit IP and the provider error; /instance/rotate-ip
+// shells out to a CLI that is not available inside the app's proot and only returns "rotate failed".
 O.rotateZenIp=async()=>{
+  if(O.rotateIpNow){
+    O.toast(O.tr('Changing IP via WARP...','Меняем IP через WARP...'),2500);
+    const d=await O.rotateIpNow();
+    if(d&&d.ok){
+      const loc=[d.city,d.country].filter(Boolean).join(', ');
+      O.toast(O.tr('New IP: ','Новый IP: ')+(d.ip||'WARP')+(loc?(' ('+loc+')'):''),3500);
+    }else O.toast(O.tr('Rotate failed: ','Не удалось сменить IP: ')+((d&&d.message)||'unknown'),4000);
+    return !!(d&&d.ok);
+  }
   try{
     const r=await api('POST','/instance/rotate-ip',{});
     if(r.ok)O.toast(O.tr('IP rotated','IP сменён'),2000);

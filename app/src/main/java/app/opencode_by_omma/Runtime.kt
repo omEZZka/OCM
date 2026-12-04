@@ -587,7 +587,8 @@ object Runtime {
                     val id = it.next()
                     if (id == "opencode" || id == "local" || id == "ollama" || id == "lmstudio" || id == "lm-studio") continue
                     val p = prov.optJSONObject(id) ?: continue
-                    if (p.optString("npm") != "@ai-sdk/openai") continue
+                    val npm = p.optString("npm")
+                    if (npm != "@ai-sdk/openai" && npm != "@ai-sdk/openai-compatible") continue
                     val opts = p.optJSONObject("options") ?: org.json.JSONObject().also { p.put("options", it) }
                     val base = opts.optString("baseURL")
                     if (base.isEmpty()) continue

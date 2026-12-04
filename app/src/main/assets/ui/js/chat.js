@@ -230,6 +230,19 @@ O.chatInit=root=>{
       O.toast(d.message||O.tr('WARP IP rotation failed','Не удалось сменить IP через WARP'),3500);
     }
   });
+  // Manual rotation goes through the same native path as auto-rotation. The waiter both
+  // returns the real exit IP to the caller and keeps the generic toast above from firing twice.
+  O.rotateIpNow=()=>new Promise(resolve=>{
+    if(!O.native||!O.native.warpRotate){resolve({ok:false,message:O.tr('WARP is unavailable','WARP недоступен')});return}
+    if(warpWaiter){resolve({ok:false,message:O.tr('IP rotation already in progress','Смена IP уже выполняется')});return}
+    const tm=setTimeout(()=>{warpWaiter=null;resolve({ok:false,message:O.tr('IP rotation timed out','Истекло время смены IP')})},30000);
+    warpWaiter=d=>{
+      clearTimeout(tm);
+      if(d&&d.ok)resolve(d);
+      else resolve({ok:false,message:(d&&d.message)||O.tr('WARP IP rotation failed','Не удалось сменить IP через WARP')});
+    };
+    O.native.warpRotate('');
+  });
   bus.on('serror',p=>{if(p&&(!p.sessionID||p.sessionID===S.sid)){const e=p.error;const t=e&&(e.data&&e.data.message||e.name);if(t&&e.name!=='MessageAbortedError'){
     const kind=O.errorKind(e,t);
     // ContextOverflow mid-run is a signal for the core's auto-compaction, not a user-facing error.
