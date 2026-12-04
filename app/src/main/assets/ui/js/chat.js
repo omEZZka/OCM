@@ -1875,7 +1875,19 @@ function permCard(p){const btns=[];
       diff?h('details',{style:{marginTop:'6px'}},h('summary',{class:'s'},'Показать изменения'),O.unifiedEl(diff)):null),
     h('div',{class:'hud-dock-footer'},btns));
 }
-function questionCard(q){const qs=q.questions||[];const sel=qs.map(()=>new Set());const custom=qs.map(()=>'');
+const openedGraphRequests=new Set();
+function questionCard(q){const qs=q.questions||[];
+  if(qs.length===1&&qs[0].header==='OCM Graph'){
+    const open=()=>O.openGraphs(q);
+    if(!openedGraphRequests.has(q.id)){
+      openedGraphRequests.add(q.id);
+      requestAnimationFrame(()=>{if(S.sid===q.sessionID&&S.questions.some(x=>x.id===q.id))open()});
+    }
+    return h('div',{class:'hud-dock-card'},h('b',null,qs[0].question),h('div',{class:'hud-dock-footer'},
+      h('button',{class:'btn-dock-skip',onclick:async()=>{try{await api('POST','/question/'+q.id+'/reject',{});S.questions=S.questions.filter(x=>x.id!==q.id);renderDock()}catch(e){O.toast(e.message)}}},'Пропустить'),
+      h('button',{class:'btn-dock-submit',onclick:open},'Открыть схему')));
+  }
+  const sel=qs.map(()=>new Set());const custom=qs.map(()=>'');
   qs.forEach((x,i)=>{
     if(Array.isArray(x.default))x.default.forEach(d=>sel[i].add(d));
     else if(typeof x.default==='string'&&x.default)sel[i].add(x.default);
@@ -2467,6 +2479,7 @@ async function onSend(modelOverride,fromQueue){
   const parts=[];
   // (10) Answer style: a short instruction rides along as a synthetic part (not shown as user text).
   const styleTxt=O.answerStyleText?O.answerStyleText():'';
+  parts.push({type:'text',synthetic:true,text:'Если пользователь хочет показать ожидания от продукта на схеме или схема поможет уточнить неоднозначный сценарий, вызови инструмент question с одним вопросом: header="OCM Graph", question=короткий вопрос о поведении продукта, options=[{label:"Открыть схему",description:"Нарисовать ожидания"}]. OCM открывает редактор и возвращает схему как ответ инструмента. Интерпретируй блоки самостоятельно.'});
   if(styleTxt)parts.push({type:'text',text:'[Стиль ответа: '+styleTxt+']',synthetic:true});
   // Personal memory (020) + project template (009): hidden instructions ride along every prompt.
   const factsTxt=O.userFactsText?O.userFactsText():'';
