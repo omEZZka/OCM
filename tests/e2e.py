@@ -65,6 +65,7 @@ try:
     chk('prompt has model object',body.get('model',{}).get('modelID')=='big-pickle')
     chk('prompt agent build',body.get('agent')=='build')
     chk('prompt text part',body.get('parts',[{}])[0].get('text')=='refactor main.py')
+    chk('ordinary prompt excludes graph workflow instructions',not any('OCM Graph' in (part.get('text') or '') for part in body.get('parts',[])))
     chk('directory param added',all('directory=' in c['q'] for c in pg.evaluate("__srv.calls") if c['p']=='/session' and c['method']=='GET'))
     chk('single user bubble (optimistic replaced)',pg.locator('.msg.user').count()==1)
     chk('user text',pg.inner_text('.msg.user .m-body').strip()=='refactor main.py')

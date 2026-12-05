@@ -195,8 +195,8 @@ class MainActivity : ComponentActivity() {
                         val guestPath = try {
                             String(android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP))
                         } catch (_: Exception) { "" }
-                        val f = if (guestPath.isEmpty()) null else Runtime.hostPath(this@MainActivity, uid(), guestPath)
-                        if (f != null && f.isFile && f.length() < 512L * 1024 * 1024) {
+                        val f = if (guestPath.isEmpty()) null else resolveMediaFile(guestPath)
+                        if (f != null && f.length() < 30_000_000L) {
                             val mime = when (f.extension.lowercase()) {
                                 "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
                                 "webp" -> "image/webp"; "gif" -> "image/gif"

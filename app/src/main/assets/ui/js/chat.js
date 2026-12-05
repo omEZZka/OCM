@@ -2494,7 +2494,6 @@ async function onSend(modelOverride,fromQueue){
   const parts=[];
   // (10) Answer style: a short instruction rides along as a synthetic part (not shown as user text).
   const styleTxt=O.answerStyleText?O.answerStyleText():'';
-  parts.push({type:'text',synthetic:true,text:'Когда пользователь просит составить схему, заполни её по разговору, для графа проекта изучи исходники. '+O.graphDraftGuide+' Если пользователь хочет нарисовать ожидания сам, используй тот же header и options=[{label:"Открыть схему",description:"Нарисовать ожидания"}].'});
   if(styleTxt)parts.push({type:'text',text:'[Стиль ответа: '+styleTxt+']',synthetic:true});
   // Personal memory (020) + project template (009): hidden instructions ride along every prompt.
   const factsTxt=O.userFactsText?O.userFactsText():'';
