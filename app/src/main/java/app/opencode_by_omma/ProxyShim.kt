@@ -15,6 +15,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -42,10 +43,16 @@ object ProxyShim {
         .retryOnConnectionFailure(true)
         .build()
     private val streamClient = client.newBuilder()
-        .readTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .build()
     private val pool = Executors.newCachedThreadPool()
     private val seq = AtomicLong(0)
+    private val recentErrors = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
+    private fun noteError(msg: String) {
+        recentErrors.add("${System.currentTimeMillis()}: ${msg.take(300)}")
+        while (recentErrors.size > 20) recentErrors.poll()
+    }
 
     @Volatile private var server: ServerSocket? = null
     @Volatile private var running = false
@@ -119,7 +126,8 @@ object ProxyShim {
                 val body = readBody(input, headers)
                 val path = target.substringBefore('?')
                 if (method == "GET" && (path == "/health" || path == "/")) {
-                    writeJson(out, 200, JSONObject().put("ok", true).put("port", port))
+                    writeJson(out, 200, JSONObject().put("ok", true).put("port", port)
+                        .put("errors", JSONArray(recentErrors.toList())))
                     return
                 }
                 if (method == "POST" && path == "/instance/rotate-ip") {
@@ -175,6 +183,7 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
             else writeJson(out, 502, error(msg))
             return
         }
+        val streaming = body.optBoolean("stream", true)
         val chatBody = responsesToChat(body)
         val req = Request.Builder()
             .url(chatUrl(up.baseURL))
@@ -187,47 +196,97 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
             try { req.header(k, v) } catch (_: Exception) {}
         }
         if (!hasAuth && up.apiKey.isNotEmpty()) req.header("Authorization", "Bearer ${up.apiKey}")
-        val call = try { (if (body.optBoolean("stream", true)) streamClient else client).newCall(req.build()) } catch (e: Exception) {
+        val call = try {
+            val httpClient = if (streaming) streamClient.newBuilder()
+                .readTimeout(up.idleTimeoutMs, TimeUnit.MILLISECONDS).build() else client
+            httpClient.newCall(req.build())
+        } catch (e: Exception) {
             writeJson(out, 500, error(e.message ?: e.toString())); return
         }
-        try {
-            call.execute().use { r ->
+        val maxAttempts = up.maxRetries.coerceIn(0, 5) + 1
+        val deadline = System.currentTimeMillis() + 15 * 60 * 1000L
+        var translator: Translator? = null
+        var skipChars = 0
+        var lastError = "unknown error"
+        for (attempt in 0 until maxAttempts) {
+            var response: okhttp3.Response? = null
+            try {
+                response = call.clone().execute()
+                val r = response
                 if (!r.isSuccessful) {
                     val txt = try { r.body?.string() ?: "" } catch (_: Exception) { "" }
-                    val msg = "upstream ${r.code}: ${txt.take(800)}"
-                    if (body.optBoolean("stream", true)) writeFailedStream(out, model, msg)
-                    else writeJson(out, r.code, error(msg))
+                    lastError = "upstream ${r.code}: ${txt.take(800)}"
+                    noteError("$model attempt ${attempt + 1}: $lastError")
+                    if (r.code == 429 || r.code in 500..599) {
+                        if (attempt + 1 < maxAttempts) { r.close(); backoff(attempt); continue }
+                    }
+                    if (streaming && translator != null) translator!!.fail(lastError)
+                    else if (streaming) writeFailedStream(out, model, lastError)
+                    else writeJson(out, r.code, error(lastError))
                     return
                 }
-                if (body.optBoolean("stream", true)) {
-                    writeStreamHeaders(out)
-                    val t = Translator(out, model, up.baseURL)
-                    t.created()
-                    val src = r.body?.source()
-                    if (src == null) { t.fail("empty upstream body"); return }
-                    while (true) {
-                        val line = src.readUtf8Line() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val data = line.substring(5).trim()
-                        if (data == "[DONE]") break
-                        val chunk = try { JSONObject(data) } catch (_: Exception) { continue }
-                        t.chunk(chunk)
-                    }
-                    t.finish()
-                } else {
+                if (!streaming) {
                     val txt = r.body?.string() ?: "{}"
                     val resp = try { JSONObject(txt) } catch (e: Exception) {
-                        writeJson(out, 502, error("bad upstream json: ${e.message}")); return
+                        lastError = "bad upstream json: ${e.message}"
+                        noteError("$model attempt ${attempt + 1}: $lastError")
+                        if (attempt + 1 < maxAttempts) { backoff(attempt); continue }
+                        writeJson(out, 502, error(lastError)); return
                     }
                     writeJson(out, 200, chatToResponse(resp, model))
+                    return
                 }
+                if (translator == null) {
+                    writeStreamHeaders(out)
+                    translator = Translator(out, model, up.baseURL)
+                    translator!!.created()
+                } else {
+                    translator!!.prepareRetry(skipChars)
+                }
+                val t = translator!!
+                val src = r.body?.source()
+                if (src == null) throw IllegalStateException("empty upstream body")
+                var sawDone = false
+                while (true) {
+                    if (System.currentTimeMillis() > deadline) throw IllegalStateException("stream timeout")
+                    val line = try {
+                        src.readUtf8Line()
+                    } catch (e: SocketTimeoutException) {
+                        t.heartbeat()
+                        continue
+                    } ?: break
+                    if (!line.startsWith("data:")) continue
+                    val data = line.substring(5).trim()
+                    if (data == "[DONE]") { sawDone = true; break }
+                    val chunk = try { JSONObject(data) } catch (_: Exception) { continue }
+                    t.chunk(chunk)
+                }
+                if (sawDone) {
+                    t.finish()
+                    return
+                }
+                lastError = "upstream stream interrupted before [DONE]"
+                noteError("$model attempt ${attempt + 1}: $lastError")
+            } catch (e: Exception) {
+                lastError = e.message ?: e.toString()
+                noteError("$model attempt ${attempt + 1}: $lastError")
+            } finally {
+                try { response?.close() } catch (_: Exception) {}
             }
-        } catch (e: Exception) {
-            if (body.optBoolean("stream", true)) {
-                try { writeFailedStream(out, model, e.message ?: e.toString()) } catch (_: Exception) {}
-            } else writeJson(out, 502, error(e.message ?: e.toString()))
+            if (attempt + 1 < maxAttempts) {
+                skipChars = translator?.emittedTextLength() ?: 0
+                backoff(attempt)
+            }
         }
-    }
+        val msg = "$lastError (после $maxAttempts попыток)"
+        if (streaming) {
+            if (translator != null) translator!!.fail(msg) else writeFailedStream(out, model, msg)
+        } else writeJson(out, 502, error(msg))
+     }
+
+     private fun backoff(attempt: Int) {
+         try { Thread.sleep(500L * (1 shl attempt.coerceAtMost(3))) } catch (_: InterruptedException) {}
+     }
 
     private fun passthrough(c: Context, uid: String, headers: Map<String, String>, raw: String, out: BufferedOutputStream, path: String, target: String) {
         val body = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
@@ -246,18 +305,33 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
         if (!hasAuth && up.apiKey.isNotEmpty()) req.header("Authorization", "Bearer ${up.apiKey}")
         try {
             client.newCall(req.build()).execute().use { r ->
-                val bytes = r.body?.bytes() ?: ByteArray(0)
-                val hdr = "HTTP/1.1 ${r.code} ${r.message.ifEmpty { "OK" }}\r\n" +
-                    "Content-Type: ${r.header("Content-Type") ?: "application/json"}\r\n" +
-                    "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-                out.write(hdr.toByteArray()); out.write(bytes); out.flush()
+                val ct = r.header("Content-Type") ?: "application/json"
+                if (ct.contains("text/event-stream", true)) {
+                    val hdr = "HTTP/1.1 ${r.code} ${r.message.ifEmpty { "OK" }}\r\n" +
+                        "Content-Type: $ct\r\nCache-Control: no-cache\r\nConnection: close\r\nX-Accel-Buffering: no\r\n\r\n"
+                    out.write(hdr.toByteArray(Charsets.UTF_8)); out.flush()
+                    val input = r.body?.byteStream() ?: return
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        out.flush()
+                    }
+                } else {
+                    val bytes = r.body?.bytes() ?: ByteArray(0)
+                    val hdr = "HTTP/1.1 ${r.code} ${r.message.ifEmpty { "OK" }}\r\n" +
+                        "Content-Type: $ct\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                    out.write(hdr.toByteArray()); out.write(bytes); out.flush()
+                }
             }
-        } catch (e: Exception) { writeJson(out, 502, error(e.message ?: e.toString())) }
+        } catch (e: Exception) { noteError("passthrough: ${e.message}"); writeJson(out, 502, error(e.message ?: e.toString())) }
     }
 
     // ---- upstream resolution ----
 
-    private class Upstream(val baseURL: String, val apiKey: String)
+    private class Upstream(val baseURL: String, val apiKey: String, val maxRetries: Int, val idleTimeoutMs: Long)
 
     private fun resolveUpstream(c: Context, uid: String, auth: String, model: String): Upstream? {
         val home = Runtime.home(c, uid)
@@ -282,6 +356,8 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
                 if (upstream.isEmpty()) continue
                 if (upstream.contains("127.0.0.1") || upstream.contains("localhost") || upstream.contains("[::1]")) continue
                 val key = opts.optString("apiKey")
+                val maxRetries = opts.optInt("maxRetries", 3)
+                val idleTimeoutMs = opts.optLong("streamIdleTimeoutMs", 20_000L).coerceIn(5_000L, 120_000L)
                 var score = 0
                 if (key.isNotEmpty() && bearer.isNotEmpty() && key == bearer) score = 3
                 else if (key.isNotEmpty() && bearer.contains(key)) score = 2
@@ -294,7 +370,7 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
                     val models = p.optJSONObject("models")
                     if (models != null && models.has(model)) score = 1
                 }
-                if (score > bestScore) { bestScore = score; best = Upstream(upstream, key) }
+                if (score > bestScore) { bestScore = score; best = Upstream(upstream, key, maxRetries, idleTimeoutMs) }
             }
         }
         return best
@@ -490,6 +566,8 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
         private val items = LinkedHashMap<Int, JSONObject>()
         private var usage: JSONObject? = null
         private var failed = false
+        private var skipRemaining = 0
+        private var retrying = false
 
         private class ToolState(val key: Int) {
             var itemId = ""
@@ -508,6 +586,20 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
             emit("response.in_progress", JSONObject().put("type", "response.in_progress").put("sequence_number", ProxyShim.seq.incrementAndGet()).put("response", r))
         }
 
+        fun prepareRetry(skip: Int) {
+            skipRemaining = skip
+            retrying = true
+        }
+
+        fun emittedTextLength(): Int = text.length
+
+        fun heartbeat() {
+            try {
+                out.write(": ping\n\n".toByteArray(Charsets.UTF_8))
+                out.flush()
+            } catch (_: Exception) { failed = true }
+        }
+
         fun chunk(c: JSONObject) {
             if (failed) return
             val u = c.optJSONObject("usage")
@@ -518,7 +610,7 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
             val content = d.opt("content") as? String ?: ""
             if (content.isNotEmpty()) textDelta(content)
             val calls = d.optJSONArray("tool_calls")
-            if (calls != null) for (i in 0 until calls.length()) {
+            if (calls != null && !retrying) for (i in 0 until calls.length()) {
                 val tc = calls.optJSONObject(i) ?: continue
                 val key = if (tc.has("index")) tc.optInt("index") else i
                 val st = tools.getOrPut(key) { ToolState(key) }
@@ -545,6 +637,13 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
 
         private fun textDelta(t: String) {
             if (textDone) return
+            var delta = t
+            if (skipRemaining > 0) {
+                val n = minOf(skipRemaining, delta.length)
+                skipRemaining -= n
+                delta = delta.substring(n)
+                if (delta.isEmpty()) return
+            }
             if (!textOpen) {
                 textId = "msg_" + System.currentTimeMillis().toString(36)
                 textIndex = outIndex++
@@ -561,10 +660,10 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
                     .put("item_id", textId).put("output_index", textIndex).put("content_index", 0).put("part", part))
                 textOpen = true
             }
-            text.append(t)
+            text.append(delta)
             emit("response.output_text.delta", JSONObject()
                 .put("type", "response.output_text.delta").put("sequence_number", ProxyShim.seq.incrementAndGet())
-                .put("item_id", textId).put("output_index", textIndex).put("content_index", 0).put("delta", t))
+                .put("item_id", textId).put("output_index", textIndex).put("content_index", 0).put("delta", delta))
         }
 
         private fun addTool(st: ToolState) {
