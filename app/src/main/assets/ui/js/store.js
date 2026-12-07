@@ -973,10 +973,17 @@ O.setSessionJailbreak=(sid,ids)=>{
   bus.emit('sessionJailbreak',sid);
   bus.emit('sessions');
 };
-// File tree cached per session+dir: { sid, dir, at, text, count }
-O.fileTreeFor=sid=>O.store.get('fileTree.'+(sid||S.sid),null);
-O.setFileTreeFor=(sid,tree)=>O.store.set('fileTree.'+(sid||S.sid),tree);
-O.dropFileTreeFor=sid=>{sid=sid||S.sid;O.store.remove('fileTree.'+sid);O.store.remove('ft.sent.'+sid)};
+// File tree cached per project+dir: { sid, dir, at, text, count }.
+// Sessions of one project share a single snapshot — the tree is memory of the project, not of a
+// chat, so a new session inside a project starts with the same picture of the code base.
+O.memoryKey=sid=>{
+  if(!sid)return S.sid;
+  const pid=O.sessionFolderOf(sid);
+  return pid?('p:'+pid):sid;
+};
+O.fileTreeFor=sid=>O.store.get('fileTree.'+O.memoryKey(sid),null);
+O.setFileTreeFor=(sid,tree)=>O.store.set('fileTree.'+O.memoryKey(sid),tree);
+O.dropFileTreeFor=sid=>{const k=O.memoryKey(sid);O.store.remove('fileTree.'+k);O.store.remove('ft.sent.'+k);O.store.remove('pm.sent.'+k)};
 
 // ---- per-session project directory ----
 // Each chat can live in its own folder instead of everything sharing the global S.dir.
@@ -1356,10 +1363,12 @@ O.openBranchTree=()=>{
   };
   if(tree)walk(tree,0);else body.append(h('div',{class:'note'},O.tr('No branches','Веток нет')));
   body.append(h('button',{class:'btn pri wide',style:{marginTop:'10px'},onclick:async()=>{
+    s.close();
     try{
+      if(O.forkSession){await O.forkSession(S.sid,{});return}
       const r=await O.api('POST','/session/'+S.sid+'/fork',{});
       O.noteFork(r.id,S.sid);
-      await O.loadSessions();s.close();await O.openSession(r.id);
+      await O.loadSessions();await O.openSession(r.id);
       O.toast(O.tr('Branch created','Ветка создана'),1500);
     }catch(e){O.toast(e.message,4000)}
   }},O.icon('branch'),O.tr('New branch from here','Новая ветка отсюда')));
@@ -1633,7 +1642,9 @@ O.openSession=async(sid,fresh)=>{
   }).catch(()=>{});
   if(fresh)return;
   const prevCount=s.list.length,prevLast=s.list.length?s.list[s.list.length-1].info.id:'';
-  const sdir=O.sessionDir(sid);
+  // messages live where the server stored the session; a chat moved into a project of another
+  // folder must still be read from its own directory
+  const sdir=O.sessionServerDir?O.sessionServerDir(sid):O.sessionDir(sid);
   // NOTIFICATION-OPEN FIX: opening from a notification right after a cold start raced the booting
   // server — one failed fetch flipped the whole app to "offline". Retry a few times with a short
   // pause, and only a persistent failure means offline.
@@ -1802,7 +1813,7 @@ O.runHook=(name,...args)=>{
 // ---- data migrations ----
 // Small, explicit steps run once per version. Without them a format change silently corrupts old
 // data (messages, folders, drafts), which is exactly what happened before.
-const SCHEMA=2;
+const SCHEMA=3;
 O.migrateData=async()=>{
   const cur=O.store.get('schema',1);
   if(cur>=SCHEMA)return;
@@ -1828,6 +1839,13 @@ O.migrateData=async()=>{
       // per-session directories: default everything to the current project
       const dirs=O.store.get('sessionDirs',null);
       if(!dirs)O.store.set('sessionDirs',{});
+    }
+    if(cur<3){
+      // v3: the drawer lists projects instead of a flat session list. Existing chats start outside
+      // any project; old folders survive as projects (folder, rules and notes intact) but empty.
+      const map=O.store.get('sessionFolderOf',{});
+      if(map&&Object.keys(map).length)O.store.set('sessionFolderOf',{});
+      O.store.set('projectsMigrated',1);
     }
     O.store.set('schema',SCHEMA);
   }catch(_){}

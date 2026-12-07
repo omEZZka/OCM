@@ -4167,3 +4167,17 @@ html.night-lamp #msgs { filter: brightness(.92) sepia(.14); }
 @keyframes ocm-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
 .t2i-pill { border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--fg,#e7e7ea); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
 .t2i-pill.on { border-color: #a78bfa; background: rgba(167,139,250,.2); color: #ddd6fe; }
+
+/* ---- projects in the sessions drawer ---- */
+.drawer-new-row { display: flex; gap: 8px; margin-bottom: 10px; }
+.drawer-new-row .drawer-new { margin-bottom: 0; min-width: 0; }
+.proj-head { display: flex; align-items: center; gap: 2px; margin: 8px 0 2px; padding: 2px 2px 2px 4px;
+  border-radius: 10px; background: var(--bg3); border: 1px solid var(--line); }
+.proj-head.on { border-color: color-mix(in srgb, var(--acc) 45%, var(--line)); }
+.proj-head-main { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; padding: 8px 4px;
+  background: none; border: none; font: inherit; color: var(--fg); text-align: left; cursor: pointer; }
+.proj-head-main .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.proj-head-main .ic svg { width: 14px; height: 14px; color: var(--mut); }
+.proj-head .ibtn.s.on { color: var(--acc); }
+.mem-pill { border: 1px solid var(--line); }
+.mem-pill.on { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }

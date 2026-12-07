@@ -58,6 +58,8 @@ async function ensureFork(){
   // the side session must not raise "answer ready" notifications of its own
   try{if(window.OC&&OC.silentSession)OC.silentSession(sid)}catch(_){}
   try{if(O.noteFork)O.noteFork(sid,S.sid)}catch(_){}
+  // an internal side fork is not a new chat: it stays in the project of its parent
+  try{if(O.projectOf&&O.setProject)O.setProject(sid,O.projectOf(S.sid))}catch(_){}
   try{await O.loadSessions()}catch(_){}
   return sid;
 }
@@ -221,6 +223,8 @@ async function resetSide(){
     state.log=[];state.err='';
     try{if(window.OC&&OC.silentSession)OC.silentSession(sid)}catch(_){}
     try{if(O.noteFork)O.noteFork(sid,S.sid)}catch(_){}
+  // an internal side fork is not a new chat: it stays in the project of its parent
+  try{if(O.projectOf&&O.setProject)O.setProject(sid,O.projectOf(S.sid))}catch(_){}
     try{await O.loadSessions()}catch(_){}
     renderLog();updateNote();
     O.toast(O.tr('Session reset · full tool access','Сессия сброшена · полный доступ к инструментам'),2600);

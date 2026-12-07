@@ -74,8 +74,6 @@ O.openSessions=()=>{
     },260);
   };
   let activeTag=O.sessionTagFilter();
-  let activeFolder='';
-  activeFolderSetter=id=>{activeFolder=id;draw();};
   let filterMode='all';
   const busyCheck=id=>O.isSessionBusy?O.isSessionBusy(id):!!(S.status[id]&&S.status[id].type!=='idle');
   const unreadCheck=id=>{
@@ -90,7 +88,6 @@ O.openSessions=()=>{
     tile('chat',O.tr('Chat','Чат'),()=>O.setTab('chat')),
     tile('folder',O.tr('Files','Файлы'),()=>O.setTab('files')),
     tile('branch',O.tr('Changes','Правки'),()=>O.setTab('changes')),
-    tile('folder',O.tr('Projects','Проекты'),()=>O.openProjects()),
     tile('branch',O.tr('Graphs','Графы'),()=>O.openGraphs()),
     tile('search',O.tr('Search','Поиск'),()=>O.openGlobalSearch()),
     tile('image',O.tr('Photo','Фото'),()=>O.openMedia&&O.openMedia('image')),
@@ -129,9 +126,11 @@ O.openSessions=()=>{
   let moreOpen=false;
   const moreBtn=h('button',{class:'drawer-more-btn',onclick:()=>{moreOpen=!moreOpen;moreBox.classList.toggle('hide',!moreOpen);moreBtn.classList.toggle('on',moreOpen)}},
     O.icon('dots'),h('span',null,O.tr('More','Ещё')),O.icon('chevD','drawer-more-chev'));
-  const newBtn=h('button',{class:'btn pri wide drawer-new',onclick:async()=>{s.close();try{await O.newSession()}catch(e){O.toast(e.message)}}},O.icon('plus'),O.tr('New session','Новая сессия'));
+  const newBtn=h('button',{class:'btn pri grow drawer-new',onclick:async()=>{s.close();try{await O.newSession()}catch(e){O.toast(e.message)}}},O.icon('plus'),O.tr('New session','Новая сессия'));
+  const projBtn=h('button',{class:'btn grow drawer-new',onclick:()=>O.openCreateProject&&O.openCreateProject()},O.icon('folder'),O.tr('New project','Создать проект'));
+  const newRow=h('div',{class:'drawer-new-row'},newBtn,projBtn);
   const offs=[];
-  const s=O.sheet(O.tr('Sessions','Сессии'),h('div',{class:'drawer-v2'},newBtn,q,sessSummary,tagBar,navGrid,moreBtn,moreBox,h('div',{class:'drawer-sess-head'},O.icon('chat'),h('b',null,O.tr('Recent sessions','Недавние сессии'))),list,hits),{drawer:true,
+  const s=O.sheet(O.tr('Projects','Проекты'),h('div',{class:'drawer-v2'},newRow,q,sessSummary,tagBar,navGrid,moreBtn,moreBox,h('div',{class:'drawer-sess-head'},O.icon('folder'),h('b',null,O.tr('Projects','Проекты'))),list,hits),{drawer:true,
     onClose:()=>{clearTimeout(hitTimer);offs.splice(0).forEach(f=>{try{f()}catch(_){}})}});
   function drawTags(){
     tagBar.textContent='';
@@ -177,6 +176,47 @@ O.openSessions=()=>{
       stateChip('archived',O.tr('Archived','Архив')),
       stateChip('all',O.tr('Everything','Все')));
   };
+  // One session row, reused by the pinned block, the project bodies and the standalone section.
+  const row=x=>{
+    const st=S.status[x.id],b=st&&st.type!=='idle',sm=x.summary,tag=O.sessionTag(x.id);
+    const unread=unreadCheck(x.id);
+    const isWork=O.isWorkSession(x.id);
+    const pend=O.sessionPending(x.id);
+    const pin=O.isPinned(x.id);
+    return h('div',{class:'settings-row sess-row'+(x.id===S.sid?' on':'')},
+      h('button',{class:'settings-row-text',onclick:()=>{s.close();(O.openSessionSmart||O.openSession)(x.id)}},
+        h('b',{style:{display:'flex',alignItems:'center',gap:'6px'}},
+          unread>0?h('span',{class:'sess-unread',title:O.tr('New answer','Новый ответ')}):null,
+          unread>0?h('span',{class:'sess-pill unread'},unread>1?O.tr('New · '+unread,'Новое · '+unread):O.tr('New reply','Новый ответ')):null,
+          pin?O.icon('pin','pin-ic'):null,h('span',{class:'sess-title'},O.sessionTitle(x)),isWork?h('span',{class:'sess-badge work',title:O.tr('Working set','Рабочая сессия')},O.icon('star')):null,x.local?h('span',{class:'mut s'},'· offline'):null),
+        h('span',{class:'sess-sub'},(tag?'#'+tag+'  ':'')+(sm&&(sm.additions||sm.deletions)?'+'+sm.additions+' -'+sm.deletions:'')+sessionStatBit(x))),
+      pend.q?h('span',{class:'sess-badge q',title:O.tr('Question pending','Ждёт ответа на вопрос')},O.icon('at'),pend.q>1?h('i',null,pend.q):null):null,
+      pend.p?h('span',{class:'sess-badge p',title:O.tr('Permission pending','Ждёт разрешения')},O.icon('excl'),pend.p>1?h('i',null,pend.p):null):null,
+      b?h('span',{class:'spin',style:{flex:'none'}}):null,
+      x.parentID?h('span',{class:'sess-badge sub',title:O.tr('Subagent session','Сессия субагента')},O.icon('bot')):null,
+      h('span',{class:'sess-time',title:O.tr('Last activity','Последняя активность')},O.ago(x.time&&x.time.updated)),
+      h('button',{class:'ibtn s',style:{flex:'none'},onclick:()=>sessActions(x)},O.icon('dots')));
+  };
+  // Project header: chevron + name + counters, plus memory / new session / menu buttons.
+  const projHead=(p,sessions,expanded)=>{
+    const unreadN=sessions.filter(x=>unreadCheck(x.id)>0).length;
+    const busyN=sessions.filter(x=>busyCheck(x.id)).length;
+    const tree=O.projectTree?O.projectTree(p.id):null;
+    const fresh=!!(tree&&Date.now()-tree.at<10*60*1000);
+    const pinned=O.isProjectPinned&&O.isProjectPinned(p.id);
+    return h('div',{class:'proj-head'+(expanded?' on':'')},
+      h('button',{class:'proj-head-main',onclick:()=>{O.toggleProjectExpanded(p.id);draw()}},
+        O.icon(expanded?'chevD':'chevR'),
+        O.icon(p.icon||'folder'),
+        h('span',{class:'grow'},p.name),
+        pinned?O.icon('pin','pin-ic'):null,
+        busyN?h('span',{class:'spin',style:{flex:'none'}}):null,
+        unreadN?h('span',{class:'sess-unread',title:O.tr('New answer','Новый ответ')}):null,
+        h('span',{class:'mut s'},String(sessions.length))),
+      h('button',{class:'ibtn s'+(fresh?' on':''),title:tree?(O.tr('Project memory: ','Память проекта: ')+tree.count+' '+O.tr('entries','записей')+' · '+O.ago(tree.at)):O.tr('Project memory is not built yet','Память проекта ещё не собрана'),onclick:()=>O.openProjectMemory&&O.openProjectMemory(p.id)},O.icon('memory')),
+      h('button',{class:'ibtn s',title:O.tr('New session in project','Новая сессия в проекте'),onclick:async()=>{s.close();try{await O.newSessionInProject(p.id)}catch(e){O.toast(e.message)}}},O.icon('plus')),
+      h('button',{class:'ibtn s',title:O.tr('Project menu','Меню проекта'),onclick:()=>O.openProjectMenu&&O.openProjectMenu(p.id)},O.icon('dots')));
+  };
   function draw(){list.textContent='';drawState();drawTags();runHitSearch();const f=q.value.toLowerCase();
     sessSummary.textContent='';
     const all=(S.sessions||[]);
@@ -190,76 +230,64 @@ O.openSessions=()=>{
     }else{
       filterMode='all';sessSummary.style.display='none';
     }
-    let items=all.filter(x=>O.sessionTitle(x).toLowerCase().includes(f)&&(!activeTag||O.sessionTag(x.id)===activeTag));
-    if(activeFolder)items=items.filter(x=>O.sessionFolderOf(x.id)===activeFolder);
-    // state filter: archived chats are hidden unless the user explicitly looks at them
     const runningOf=x=>{const st=S.status[x.id];return !!(st&&st.type!=='idle')};
-    if(stateGroup==='active')items=items.filter(x=>!O.isArchived(x.id));
-    else if(stateGroup==='archived')items=items.filter(x=>O.isArchived(x.id));
-    else if(stateGroup==='run')items=items.filter(x=>!O.isArchived(x.id)&&runningOf(x));
-    else if(stateGroup==='idle')items=items.filter(x=>!O.isArchived(x.id)&&!runningOf(x));
-    if(filterMode==='unread')items=items.filter(x=>unreadCheck(x.id)>0);
+    // One filter for the current directory and for sessions of projects living elsewhere.
+    const match=x=>{
+      if(!O.sessionTitle(x).toLowerCase().includes(f))return false;
+      if(activeTag&&O.sessionTag(x.id)!==activeTag)return false;
+      if(stateGroup==='archived')return O.isArchived(x.id);
+      if(stateGroup==='active'&&O.isArchived(x.id))return false;
+      if(stateGroup==='run'&&(O.isArchived(x.id)||!runningOf(x)))return false;
+      if(stateGroup==='idle'&&(O.isArchived(x.id)||runningOf(x)))return false;
+      if(filterMode==='unread'&&!(unreadCheck(x.id)>0))return false;
+      return true;
+    };
+    const items=all.filter(match);
     list.append(stateBar);
-    // Pinned: one flat block ordered by user priority (pin array order), never split by days.
+    const byTime=(a,b)=>(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0);
     const pinOrder=O.pinnedSessions();
     const pinRank=id=>{const i=pinOrder.indexOf(id);return i<0?1e9:i};
-    items.sort((a,b)=>{const pa=O.isPinned(a.id),pb=O.isPinned(b.id);
+    const sortRows=arr=>arr.slice().sort((a,b)=>{const pa=O.isPinned(a.id),pb=O.isPinned(b.id);
       if(pa&&pb)return pinRank(a.id)-pinRank(b.id);
       if(pa!==pb)return pa?-1:1;
-      return (b.time&&b.time.updated||0)-(a.time&&a.time.updated||0)});
-    if(!items.length)list.append(h('div',{class:'mut',style:{padding:'20px',textAlign:'center'}},O.tr('No sessions yet','Сессий пока нет')));
-    // Folder toolbar: create a folder and browse by folder.
-    const folders=O.sessionFolders();
-    const folderBar=h('div',{style:{display:'flex',gap:'6px',overflowX:'auto',margin:'6px 0'}});
-    folderBar.append(h('button',{class:'chip'+(activeFolder===''?' on':''),onclick:()=>{activeFolder='';draw()}},O.icon('list'),O.tr('All','Все')));
-    folders.forEach(f=>{
-      const n=items.filter(x=>O.sessionFolderOf(x.id)===f.id).length;
-      const c=h('button',{class:'chip'+(activeFolder===f.id?' on':''),onclick:()=>{activeFolder=f.id;draw()}},
-        O.icon(f.icon||'folder'),h('span',null,f.name+(n?' '+n:'')));
-      O.longPress(c,()=>folderMenu(f),500);
-      folderBar.append(c);
+      return byTime(a,b)});
+    // Pinned chats stay one flat block above the projects, ordered by user priority.
+    const pinned=items.filter(x=>O.isPinned(x.id)).sort((a,b)=>pinRank(a.id)-pinRank(b.id));
+    if(pinned.length){
+      list.append(h('div',{class:'grp',style:{marginTop:'0'}},O.tr('Pinned','Закреплённые')));
+      pinned.forEach(x=>list.append(row(x)));
+    }
+    const rest=items.filter(x=>!O.isPinned(x.id));
+    const inProject=new Set();
+    const projs=(O.projects?O.projects():[]).slice();
+    const activity=pid=>{
+      const l=O.projectSessionList?O.projectSessionList(pid):[];
+      return l.reduce((m,x)=>Math.max(m,(x.time&&x.time.updated)||0),0);
+    };
+    projs.sort((a,b)=>{
+      const pa=O.isProjectPinned&&O.isProjectPinned(a.id),pb=O.isProjectPinned&&O.isProjectPinned(b.id);
+      if(pa!==pb)return pa?-1:1;
+      const aa=activity(a.id),ab=activity(b.id);
+      if(aa!==ab)return ab-aa;
+      return (a.order||0)-(b.order||0);
     });
-    folderBar.append(h('button',{class:'chip',onclick:async()=>{
-      const nm=await O.ask(O.tr('New folder','Новая папка'),O.tr('Folder name','Название папки'));
-      if(!nm)return;const f=O.createSessionFolder(nm);activeFolder=f.id;draw();
-    }},O.icon('plus')));
-    list.append(folderBar);
-
-    // grouping is applied only while browsing (no search) and never to pinned rows
-    let lastGroup=null,pinHeadShown=false;
-    items.forEach(x=>{
-      const pin=O.isPinned(x.id);
-      if(!f&&!pin){
-        const fid=O.sessionFolderOf(x.id);
-        const g=fid?(O.sessionFolders().find(ff=>ff.id===fid)||{}).name||O.tr('Folder','Папка')
-                  :(O.isArchived(x.id)?O.tr('Archived','Архив')
-                    :(O.isWorkSession(x.id)?O.tr('Working set','Рабочие')
-                    :(runningOf(x)?O.tr('In progress','В работе'):O.tr('Idle','Простой'))));
-        if(g!==lastGroup){
-          lastGroup=g;
-          list.append(h('div',{class:'grp',style:{marginTop:'10px'}},g));
-        }
-      }else if(!f&&pin&&!pinHeadShown){
-        pinHeadShown=true;lastGroup=null;
-        list.append(h('div',{class:'grp',style:{marginTop:'0'}},O.tr('Pinned','Закреплённые')));
-      }
-      const st=S.status[x.id],b=st&&st.type!=='idle',sm=x.summary,tag=O.sessionTag(x.id);
-      const unread=unreadCheck(x.id);
-      const isWork=O.isWorkSession(x.id);
-      const pend=O.sessionPending(x.id);
-      list.append(h('div',{class:'settings-row sess-row'+(x.id===S.sid?' on':'')},
-        h('button',{class:'settings-row-text',onclick:()=>{s.close();O.openSession(x.id)}},
-          h('b',{style:{display:'flex',alignItems:'center',gap:'6px'}},
-            unread>0?h('span',{class:'sess-unread',title:O.tr('New answer','Новый ответ')}):null,
-            unread>0?h('span',{class:'sess-pill unread'},unread>1?O.tr('New · '+unread,'Новое · '+unread):O.tr('New reply','Новый ответ')):null,
-            pin?O.icon('pin','pin-ic'):null,h('span',{class:'sess-title'},O.sessionTitle(x)),isWork?h('span',{class:'sess-badge work',title:O.tr('Working set','Рабочая сессия')},O.icon('star')):null,x.local?h('span',{class:'mut s'},'· offline'):null),
-          h('span',{class:'sess-sub'},(tag?'#'+tag+'  ':'')+(sm&&(sm.additions||sm.deletions)?'+'+sm.additions+' -'+sm.deletions:'')+sessionStatBit(x))),
-        pend.q?h('span',{class:'sess-badge q',title:O.tr('Question pending','Ждёт ответа на вопрос')},O.icon('at'),pend.q>1?h('i',null,pend.q):null):null,
-        pend.p?h('span',{class:'sess-badge p',title:O.tr('Permission pending','Ждёт разрешения')},O.icon('excl'),pend.p>1?h('i',null,pend.p):null):null,
-        b?h('span',{class:'spin',style:{flex:'none'}}):null,
-        x.parentID?h('span',{class:'sess-badge sub',title:O.tr('Subagent session','Сессия субагента')},O.icon('bot')):null,
-        h('span',{class:'sess-time',title:O.tr('Last activity','Последняя активность')},O.ago(x.time&&x.time.updated)),
-        h('button',{class:'ibtn s',style:{flex:'none'},onclick:()=>sessActions(x)},O.icon('dots'))))})}
+    projs.forEach(p=>{
+      const dir=O.projectDir?O.projectDir(p.id):null;
+      if(dir&&dir!==S.dir&&O.loadProjectSessions)O.loadProjectSessions(p.id);
+      const own=(O.projectSessionList?O.projectSessionList(p.id):[]).filter(match);
+      own.forEach(x=>inProject.add(x.id));
+      // A search looks inside every project, so collapsed groups open themselves.
+      const expanded=!!f||(O.isProjectExpanded?O.isProjectExpanded(p.id):true);
+      list.append(projHead(p,own,expanded));
+      if(expanded)sortRows(own).forEach(x=>list.append(row(x)));
+    });
+    if(!projs.length)list.append(h('div',{class:'mut',style:{padding:'10px 16px 2px'}},O.tr('No projects yet — create one so its sessions share memory','Проектов пока нет — создайте проект, чтобы его сессии делили общей памятью')));
+    // Sessions outside any project: always visible, never collapsible.
+    const loose=sortRows(rest.filter(x=>!inProject.has(x.id)&&!(O.projectOf&&O.projectOf(x.id))));
+    list.append(h('div',{class:'grp',style:{marginTop:'10px'}},O.tr('No project','Без проекта')));
+    if(loose.length)loose.forEach(x=>list.append(row(x)));
+    else list.append(h('div',{class:'mut',style:{padding:'8px 16px'}},O.tr('No sessions outside projects','Сессий вне проектов нет')));
+  }
   draw();offs.push(bus.on('sessions',()=>{if(s.root.isConnected)draw()}),bus.on('perm',()=>{if(s.root.isConnected)draw()}))};
 function exportAllSessionsFile(){
   const json=O.exportAllSessionsJson();
@@ -290,30 +318,6 @@ async function restartApp(){
   O.toast(O.tr('Restarting...','Перезапускаю...'),4000);
   try{OC.hardRestart()}catch(e){try{OC.restartServer()}catch(_){}}
 }
-function folderMenu(f){
-  const n=O.sessions.filter(x=>O.sessionFolderOf(x.id)===f.id).length;
-  const curDir=O.sessionFolderDir(f.id).replace(/^\/root/, '~');
-  O.actions(f.name,[
-    {label:O.tr('Open folder','Открыть папку'),icon:'folder',fn:()=>{activeFolderSetter(f.id)}},
-    {label:O.tr('Rename folder','Переименовать папку'),icon:'edit',fn:async()=>{
-      const v=await O.ask(O.tr('Folder name','Название папки'),null,f.name);
-      if(v){O.renameSessionFolder(f.id,v);bus.emit('sessions')}
-    }},
-    {label:O.tr('Working directory','Рабочая папка'),sub:curDir,icon:'folder',fn:()=>{
-      O.browseDir(O.sessionFolderDir(f.id),dir=>{O.setSessionFolderDir(f.id,dir);O.toast(O.tr('Working folder: ','Рабочая папка: ')+dir,1800)});
-    }},
-    {label:O.tr('Folder rules','Правила папки'),sub:O.sessionFolderRules(f.id).slice(0,60)||O.tr('none','нет'),icon:'rule',fn:async()=>{
-      const cur=O.sessionFolderRules(f.id);
-      const v=await O.ask(O.tr('Folder rules','Правила папки'),O.tr('Rules applied to all sessions in this folder','Правила, применяемые ко всем сессиям в этой папке'),cur);
-      if(v!=null){O.setSessionFolderRules(f.id,v);O.toast(O.tr('Rules saved','Правила сохранены'),1600);}
-    }},
-    {label:O.tr('Move up','Выше'),icon:'up',fn:()=>{O.moveSessionFolder(f.id,-1)}},
-    {label:O.tr('Move down','Ниже'),icon:'down',fn:()=>{O.moveSessionFolder(f.id,1)}},
-    {label:O.tr('Delete folder','Удалить папку'),sub:O.tr(n+' chats stay, folder only','Чаты останутся, удалится только папка'),icon:'trash',danger:true,fn:()=>{O.deleteSessionFolder(f.id);bus.emit('sessions')}}
-  ]);
-}
-// The drawer owns the active folder; the menu needs a way to switch it.
-let activeFolderSetter=()=>{};
 function sessActions(x){const pin=O.isPinned(x.id);const po=O.pinnedSessions();const pi=po.indexOf(x.id);
   O.actions(O.sessionTitle(x),[
   {label:pin?O.tr('Unpin','Открепить'):O.tr('Pin','Закрепить'),icon:'star',fn:()=>{O.togglePin(x.id)}},
@@ -329,18 +333,13 @@ function sessActions(x){const pin=O.isPinned(x.id);const po=O.pinnedSessions();c
     O.actions(O.tr('Folder / tag','Папка / тег'),opts);
   }},
   {label:O.tr('Session settings','Настройки сессии'),sub:O.tr('Jailbreak, folder, file tree — this chat only','Джейлбрейк, папка, дерево — только для этого чата'),icon:'sliders',fn:()=>O.openSessionSettings&&O.openSessionSettings(x.id)},
-  {label:O.tr('Move to folder','Переместить в папку'),sub:(O.sessionFolders().find(f=>f.id===O.sessionFolderOf(x.id))||{}).name||O.tr('no folder','без папки'),icon:'folder',fn:()=>{
-    const cur=O.sessionFolderOf(x.id);
-    const items=[{label:O.tr('No folder','Без папки'),icon:'x',fn:()=>O.setSessionFolder(x.id,'')}];
-    O.sessionFolders().filter(f=>f.id!==cur).forEach(f=>items.push({label:f.name,icon:f.icon||'folder',fn:()=>O.setSessionFolder(x.id,f.id)}));
-    items.push({label:O.tr('New folder…','Новая папка…'),icon:'plus',fn:async()=>{
-      const nm=await O.ask(O.tr('New folder','Новая папка'),O.tr('Folder name','Название папки'));
-      if(nm){const f=O.createSessionFolder(nm);O.setSessionFolder(x.id,f.id)}
-    }});
-    O.actions(O.tr('Move to folder','Переместить в папку'),items);
-  }},
+  {label:O.tr('Move to project','Переместить в проект'),sub:(O.projects&&O.projectOf(x.id))?O.projectName(O.projectOf(x.id)):O.tr('no project','без проекта'),icon:'folder',fn:()=>O.pickProjectForSession(x.id)},
   {label:O.tr('Project folder','Папка проекта'),sub:O.sessionDir(x.id).replace(/^\/root/, '~'),icon:'folder',fn:()=>{
-    O.browseDir(O.sessionDir(x.id),dir=>{O.setSessionDir(x.id,dir);O.toast(O.tr('Folder: ','Папка: ')+dir,1800)});
+    const pid=O.projectOf?O.projectOf(x.id):'';
+    O.browseDir(O.sessionDir(x.id),dir=>{
+      if(pid){O.setProjectDir(pid,dir).then(()=>O.refreshProjectMemory(pid,true));O.toast(O.tr('Project folder: ','Папка проекта: ')+dir,1800)}
+      else{O.setSessionDir(x.id,dir);O.toast(O.tr('Folder: ','Папка: ')+dir,1800)}
+    });
   }},
   {label:O.tr('Rename','Переименовать'),icon:'edit',fn:async()=>{const v=await O.ask(O.tr('Rename session','Переименование сессии'),null,O.sessionTitle(x));if(!v)return;if(x.local){x.title=v;O.saveLocalSession(x);bus.emit('sessions');return}try{await api('PATCH','/session/'+x.id,{title:v})}catch(e){O.toast(e.message)}}},
   {label:O.tr('Export session (JSON)','Экспорт сессии (JSON)'),icon:'down',fn:()=>{
@@ -350,7 +349,7 @@ function sessActions(x){const pin=O.isPinned(x.id);const po=O.pinnedSessions();c
       {label:O.tr('Share','Поделиться'),icon:'share',fn:()=>{if(O.native&&O.native.share)O.native.share(json);else O.native.copy(json)}}]);
   }},
   {label:x.share?O.tr('Stop sharing','Отключить шаринг'):O.tr('Share','Поделиться'),icon:'share',fn:async()=>{try{if(x.share){await api('DELETE','/session/'+x.id+'/share')}else{const r=await api('POST','/session/'+x.id+'/share',{});if(r.share){O.native.copy(r.share.url);O.native.share(r.share.url)}}}catch(e){O.toast(e.message)}}},
-  {label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:async()=>{try{const r=await api('POST','/session/'+x.id+'/fork',{});await O.loadSessions();O.openSession(r.id)}catch(e){O.toast(e.message)}}},
+  {label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:async()=>{try{await O.forkSession(x.id,{})}catch(e){O.toast(e.message)}}},
   {label:O.isArchived(x.id)?O.tr('Restore from archive','Вернуть из архива'):O.tr('Archive','В архив'),icon:'down',fn:()=>{
     O.archiveSession(x.id,!O.isArchived(x.id));
     O.toast(O.isArchived(x.id)?O.tr('Archived','В архиве'):O.tr('Restored','Восстановлено'),1400);
@@ -364,44 +363,12 @@ function sessActions(x){const pin=O.isPinned(x.id);const po=O.pinnedSessions();c
     }
   }},
   {label:O.tr('Delete','Удалить'),icon:'trash',danger:true,fn:async()=>{if(!await O.confirm(O.tr('Delete session?','Удалить сессию?'),O.sessionTitle(x),O.tr('Delete','Удалить'),true))return;
-    if(x.local){O.removeLocalSession(x.id);if(S.sid===x.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);return}
-    try{await api('DELETE','/session/'+x.id);S.sessions=S.sessions.filter(y=>y.id!==x.id);if(S.sid===x.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);bus.emit('sessions')}catch(e){O.toast(e.message)}}}])}
+    if(x.local){O.removeLocalSession(x.id);if(O.forgetSession)O.forgetSession(x.id);if(S.sid===x.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);return}
+    try{await api('DELETE','/session/'+x.id);if(O.forgetSession)O.forgetSession(x.id);S.sessions=S.sessions.filter(y=>y.id!==x.id);if(S.sid===x.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);bus.emit('sessions')}catch(e){O.toast(e.message)}}}])}
 
-// ---- workspaces + folder browser ----
-O.openProjects=()=>{
-  const body=h('div');
-  const s=O.sheet(O.tr('Workspaces','Рабочие пространства'),body,{full:true});
-  const off=bus.on('workspace',()=>{if(s.root&&s.root.isConnected)draw();else off()});
-  const draw=()=>{
-    body.textContent='';
-    body.append(h('div',{class:'note'},O.tr('Projects keep their folder, model and agent. Chats stay attached to the project folder.','У каждого проекта своя папка, модель и агент. Чаты остаются привязаны к папке проекта.')));
-    body.append(h('button',{class:'btn pri wide',onclick:()=>{s.close();O.browseDir(S.dir,dir=>O.activateWorkspace(dir))}},O.icon('plus'),O.tr('Add project folder','Добавить папку проекта')));
-    const list=O.workspaces();
-    const seen=new Set();
-    const add=w=>{
-      if(!w||!w.dir||seen.has(w.dir))return;seen.add(w.dir);
-      const bits=[w.dir];
-      if(w.model&&w.model.modelID)bits.push(w.model.modelID);
-      if(w.agent)bits.push('@'+w.agent);
-      if(w.openFiles&&w.openFiles.length)bits.push(w.openFiles.length+' '+O.tr('files','файл.'));
-      body.append(h('div',{class:'workspace-card'},
-        h('button',{class:'workspace-main',onclick:async()=>{s.close();await O.activateWorkspace(w.dir,w.name);O.toast(O.workspaceName(w),1200)}},
-          O.icon('folder'),
-          h('div',{class:'settings-row-text'},h('b',null,O.workspaceName(w)),h('span',null,bits.join(' · ')))),
-        h('button',{class:'ibtn s',onclick:()=>O.actions(O.workspaceName(w),[
-          {label:O.tr('Rename','Переименовать'),icon:'edit',fn:async()=>{const n=await O.ask(O.tr('Workspace name','Название проекта'),null,O.workspaceName(w));if(n){O.saveWorkspace(Object.assign({},w,{name:n}));draw()}}},
-          {label:O.tr('Remove from list','Убрать из списка'),icon:'trash',danger:true,fn:()=>{O.deleteWorkspace(w.dir);draw()}}
-        ])},O.icon('dots'))));
-    };
-    list.forEach(add);
-    // Discover projects reported by the server as well; selecting one saves it as a workspace.
-    (S.projects||[]).forEach(x=>add({dir:x.worktree,name:O.basename(x.worktree)||x.worktree}));
-    (O.store.get('recent',[])||[]).forEach(dir=>add({dir}));
-    add({dir:S.dir});add({dir:'/root',name:'Home'});
-    if(!seen.size)body.append(h('div',{class:'mut',style:{padding:'16px'}},O.tr('No workspaces yet','Проектов пока нет')));
-  };
-  draw();
-};
+// ---- folder browser ----
+// The old "workspaces" sheet is gone: projects live in the sessions drawer now.
+O.openProjects=()=>O.openSessions();
 O.browseDir=(start,cb)=>{let path=start||'/root';
   const crumbs=h('div',{class:'mono s mut',style:{wordBreak:'break-all',margin:'6px 2px'}}),list=h('div');
   const short=(l,p)=>h('button',{class:'chip',onclick:()=>{path=p;load()}},O.icon('folder'),h('span',null,l));

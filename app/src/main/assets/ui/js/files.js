@@ -433,8 +433,9 @@ O.openFileTreeForSession=async sid=>{
   if(!sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
   const body=h('div');
   const s=O.sheet(O.tr('Project file tree','Дерево файлов проекта'),body,{full:true});
+  const pid=O.projectOf?O.projectOf(sid):'';
   const dir=O.sessionDir(sid);
-  body.append(h('div',{class:'note'},O.tr('This outline is cached for the chat and sent with every prompt — it saves tokens versus exploring directories.','Этот обзор кэшируется для чата и прикладывается к каждому запросу — экономит токены вместо обхода папок.')));
+  body.append(h('div',{class:'note'},O.tr('This outline is shared by every session of the project and sent with every prompt — it saves tokens versus exploring directories.','Этот обзор общий для всех сессий проекта и прикладывается к каждому запросу — экономит токены вместо обхода папок.')));
   let tree=null;
   try{tree=await O.ensureFileTree(sid,true)}catch(_){}
   if(!s.root.isConnected)return;
@@ -446,7 +447,8 @@ O.openFileTreeForSession=async sid=>{
     tree?h('pre',{class:'code-pre',style:{maxHeight:'52vh'}},tree.text):h('div',{class:'note'},O.tr('No files found.','Файлы не найдены.')),
     h('div',{style:{display:'flex',gap:'8px',marginTop:'10px'}},
       h('button',{class:'btn grow',onclick:async()=>{
-        const t=await O.ensureFileTree(sid,true);if(t)O.toast(O.tr('Tree updated: ','Дерево обновлено: ')+t.count,1800);
+        const t=pid&&O.refreshProjectMemory?await O.refreshProjectMemory(pid,true):await O.ensureFileTree(sid,true);
+        if(t)O.toast(O.tr('Tree updated: ','Дерево обновлено: ')+t.count,1800);
         if(t)s.close(),O.openFileTreeForSession(sid);
       }},O.icon('refresh'),O.tr('Rebuild','Пересобрать')),
       h('button',{class:'btn grow',onclick:()=>{if(tree)O.native.copy(tree.text)}},O.icon('copy'),O.tr('Copy','Копировать')),

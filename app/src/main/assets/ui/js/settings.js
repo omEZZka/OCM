@@ -1205,61 +1205,51 @@ O.openSessionSettings=sid=>{
       O.listRow('shield',O.tr('Jailbreak for this chat','Джейлбрейк этого чата'),
         own?O.tr('own set: ','свой набор: ')+(jbNames.join(', ')||'—'):O.tr('follows the global set','следует глобальному набору'),
         O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openSessionJailbreaks(sid),150)}),
-      // 2) project folder
+      // 2) project folder: inside a project the folder belongs to the project, not to the chat
       O.listRow('folder',O.tr('Project folder','Папка проекта'),dir,O.icon('chevR'),()=>{
         s.close();
-        O.browseDir(dir,d=>{O.setSessionDir(sid,d).then(async()=>{
-          await O.ensureFileTree&&O.ensureFileTree(sid,true);
-          O.toast(O.tr('Folder set, file tree rebuilt','Папка задана, дерево файлов собрано'),2000);
-          O.openSessionSettings(sid);
-        })});
-      }),
-// 4) folder working directory (only when this chat lives in a session folder)
-      (()=>{
-        const fid=O.sessionFolderOf(sid);
-        if(!fid)return null;
-        const fd=O.sessionFolderDir(fid);
-        const f=O.sessionFolders().find(x=>x.id===fid);
-        return O.listRow('folder',O.tr('Folder working directory','Рабочая папка папки'),fd,O.icon('chevR'),()=>{
-          s.close();
-          O.browseDir(fd,d=>{O.setSessionFolderDir(fid,d).then(async()=>{
-            await O.ensureFileTree&&O.ensureFileTree(sid,true);
-            O.toast(O.tr('Folder working directory set','Рабочая папка папки задана'),2000);
+        const pid=O.projectOf?O.projectOf(sid):'';
+        O.browseDir(dir,d=>{
+          const done=async()=>{
+            if(pid){if(O.refreshProjectMemory)await O.refreshProjectMemory(pid,true)}
+            else if(O.ensureFileTree)await O.ensureFileTree(sid,true);
+            O.toast(O.tr('Folder set, file tree rebuilt','Папка задана, дерево файлов собрано'),2000);
             O.openSessionSettings(sid);
-          })});
+          };
+          if(pid&&O.setProjectDir)O.setProjectDir(pid,d).then(done);else O.setSessionDir(sid,d).then(done);
         });
-      })(),
-      // 5) folder rules (only when this chat lives in a session folder)
+      }),
+      // 3) project of this chat
+      O.listRow('folder',O.tr('Project','Проект'),
+        (O.sessionFolders().find(f=>f.id===O.sessionFolderOf(sid))||{}).name||O.tr('no project','без проекта'),
+        O.icon('chevR'),()=>{
+          const items=[{label:O.tr('No project','Без проекта'),icon:'x',fn:()=>{O.setSessionFolder(sid,'');draw()}}];
+          O.sessionFolders().forEach(f=>items.push({label:f.name,icon:f.icon||'folder',fn:()=>{O.setSessionFolder(sid,f.id);draw()}}));
+          items.push({label:O.tr('New project…','Новый проект…'),icon:'plus',fn:()=>O.openCreateProject&&O.openCreateProject(p=>{if(p){O.setSessionFolder(sid,p.id);draw()}})});
+          O.actions(O.tr('Project','Проект'),items);
+        }),
+      // 4) project rules (only when this chat lives in a project)
       (()=>{
         const fid=O.sessionFolderOf(sid);
         if(!fid)return null;
         const rules=O.sessionFolderRules?O.sessionFolderRules(fid):'';
-        return O.listRow('rule',O.tr('Folder rules','Правила папки'),rules||O.tr('none','нет'),O.icon('chevR'),()=>{
+        return O.listRow('doc',O.tr('Project rules','Правила проекта'),rules||O.tr('none','нет'),O.icon('chevR'),()=>{
           s.close();
-          const cur=rules;
-          O.ask(O.tr('Folder rules','Правила папки'),O.tr('Rules applied to all sessions in this folder','Правила, применяемые ко всем сессиям в этой папке'),cur).then(v=>{
+          O.ask(O.tr('Project rules','Правила проекта'),O.tr('Applied to every session of the project','Применяются ко всем сессиям проекта'),rules,true).then(v=>{
             if(v!=null){O.setSessionFolderRules(fid,v);draw();O.toast(O.tr('Rules saved','Правила сохранены'),1600);}
           });
         });
       })(),
-      // 3) file tree
+      // 5) file tree
       O.listRow('branch',O.tr('File tree in the prompt','Дерево файлов в запросе'),
         tree?(tree.count+' '+O.tr('entries','записей')+' · '+O.ago(tree.at)):O.tr('not built yet','ещё не собрано'),
         O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openFileTreeForSession(sid),150)}),
-      // 5) folder in the sessions list
-      O.listRow('folder',O.tr('List folder','Папка в списке сессий'),
-        (O.sessionFolders().find(f=>f.id===O.sessionFolderOf(sid))||{}).name||O.tr('no folder','без папки'),
-        O.icon('chevR'),()=>{
-          const items=[{label:O.tr('No folder','Без папки'),icon:'x',fn:()=>{O.setSessionFolder(sid,'');draw()}}];
-          O.sessionFolders().forEach(f=>items.push({label:f.name,icon:f.icon||'folder',fn:()=>{O.setSessionFolder(sid,f.id);draw()}}));
-          items.push({label:O.tr('New folder…','Новая папка…'),icon:'plus',fn:async()=>{
-            const nm=await O.ask(O.tr('New folder','Новая папка'),O.tr('Folder name','Название папки'));
-            if(nm){const f=O.createSessionFolder(nm);O.setSessionFolder(sid,f.id);draw()}
-          }});
-          O.actions(O.tr('List folder','Папка в списке'),items);
-        }),
       h('div',{style:{display:'flex',gap:'8px',marginTop:'12px'}},
-        h('button',{class:'btn grow',onclick:()=>O.buildFileTree&&O.buildFileTree(O.sessionDir(sid),sid).then(t=>{O.toast(O.tr('Tree: ','Дерево: ')+t.count,1800);draw()})},O.icon('refresh'),O.tr('Rebuild tree','Пересобрать дерево')),
+        h('button',{class:'btn grow',onclick:()=>{
+          const pid=O.projectOf?O.projectOf(sid):'';
+          const pr=pid&&O.refreshProjectMemory?O.refreshProjectMemory(pid):(O.buildFileTree?O.buildFileTree(O.sessionDir(sid),sid):null);
+          if(pr)pr.then(t=>{if(t)O.toast(O.tr('Tree: ','Дерево: ')+t.count,1800);draw()});
+        }},O.icon('refresh'),O.tr('Rebuild tree','Пересобрать дерево')),
         h('button',{class:'btn grow',onclick:()=>{O.dropFileTreeFor(sid);O.toast(O.tr('Tree removed','Дерево убрано'),1600);draw()}},O.icon('x'),O.tr('Remove tree','Убрать дерево')))
     );
   };

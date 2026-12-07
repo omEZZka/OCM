@@ -213,13 +213,13 @@ try:
     pg.evaluate("OCM.pickDefaults();OCM.bus.emit('meta')")
     pg.wait_for_timeout(200)
     chk('nokey hint hidden with model',pg.locator('#composer .nokey.hide').count()==1)
-    # ---- workspaces ----
+    # ---- projects drawer ----
     pg.evaluate("OCM.openProjects()")
-    pg.wait_for_selector('.sheet.full:has-text("Рабочие пространства")')
-    chk('workspaces sheet opens','Добавить папку проекта' in pg.inner_text('.sheet.full'))
+    pg.wait_for_selector('.sheet.drawer')
+    chk('projects drawer opens','Создать проект' in pg.inner_text('.sheet.drawer'))
+    chk('projects drawer has standalone section','Без проекта' in pg.inner_text('.sheet.drawer'))
     pg.evaluate("OCM.saveWorkspace({dir:'/root/app',name:'My App'});OCM.bus.emit('workspace')")
     pg.wait_for_timeout(200)
-    chk('workspace card rendered','My App' in pg.inner_text('.sheet.full'))
     chk('workspace stored',pg.evaluate("OCM.workspaces().some(w=>w.dir==='/root/app'&&w.name==='My App')"))
     pg.evaluate("OCM.back()")
     # ---- step plan (lives in the mode chip's long-press menu now) ----

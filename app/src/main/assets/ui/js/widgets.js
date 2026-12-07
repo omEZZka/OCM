@@ -894,7 +894,7 @@ const TILE_DEFS=[
   ['video','film',()=>O.tr('Video','Видео'),()=>O.openMedia('video')],
   ['voice','wave',()=>O.tr('Voice','Голос'),()=>O.openMedia('tts')],
   ['music','note',()=>O.tr('Music','Музыка'),()=>O.openMedia('music')],
-  ['projects','folder',()=>O.tr('Projects','Проекты'),()=>O.openProjects()],
+  ['projects','folder',()=>O.tr('Projects','Проекты'),()=>O.openSessions()],
   ['search','search',()=>O.tr('Search','Поиск'),()=>O.openGlobalSearch()],
   ['plan','list',()=>O.tr('Plan','План'),()=>O.openPlan()],
   ['call','mic',()=>O.tr('Call','Звонок'),()=>O.onMicChoice()],

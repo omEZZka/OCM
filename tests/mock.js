@@ -30,9 +30,11 @@ const route=(method,path,body)=>{const u=new URL('http://x'+path),p=u.pathname;c
  if(p==='/project')return[{id:'p1',worktree:'/root/app'}];
  if(p==='/vcs')return{branch:'main'};
  if(p==='/session'&&method==='GET')return srv.sessions;
- if(p==='/session'&&method==='POST'){const s={id:'ses_'+(srv.sessions.length+1),title:'New session - 2026',time:{created:Date.now(),updated:Date.now()},directory:'/root'};srv.sessions.unshift(s);srv.msgs[s.id]=[];return s}
+ if(p==='/session'&&method==='POST'){const s={id:'ses_'+(srv.sessions.length+1),title:'New session - 2026',time:{created:Date.now(),updated:Date.now()},directory:u.searchParams.get('directory')||'/root'};srv.sessions.unshift(s);srv.msgs[s.id]=[];return s}
  if(p==='/session/status')return window.__status||{};
  if(/^\/session\/[^/]+$/.test(p)&&method==='GET'){const id=p.split('/')[2];return srv.sessions.find(s=>s.id===id)||{}}
+ if(/^\/session\/[^/]+$/.test(p)&&method==='PATCH'){const id=p.split('/')[2];const s=srv.sessions.find(x=>x.id===id)||{};if(parsedBody&&parsedBody.title)s.title=parsedBody.title;return s}
+ if(/^\/session\/[^/]+$/.test(p)&&method==='DELETE'){const id=p.split('/')[2];srv.sessions=srv.sessions.filter(s=>s.id!==id);delete srv.msgs[id];return true}
  if(/\/session\/[^/]+\/message$/.test(p))return srv.msgs[p.split('/')[2]]||[];
  if(/\/(todo|diff)$/.test(p))return[];
  if(p==='/permission'||p==='/question')return[];
@@ -42,7 +44,7 @@ const route=(method,path,body)=>{const u=new URL('http://x'+path),p=u.pathname;c
  if(p==='/mcp')return{ctx7:{status:'connected'},broken:{status:'failed',error:'spawn error'}};
  if(p==='/lsp')return[];
  if(p==='/find/file')return['main.py','src/'];
- if(/\/session\/[^/]+\/fork$/.test(p)&&method==='POST'){const s={id:'ses_fork_'+(srv.sessions.length+1),title:'Fork',parentFork:p.split('/')[2],time:{created:Date.now(),updated:Date.now()},directory:'/root'};srv.sessions.unshift(s);srv.msgs[s.id]=[];return s}
+ if(/\/session\/[^/]+\/fork$/.test(p)&&method==='POST'){const s={id:'ses_fork_'+(srv.sessions.length+1),title:'Fork',parentFork:p.split('/')[2],time:{created:Date.now(),updated:Date.now()},directory:u.searchParams.get('directory')||'/root'};srv.sessions.unshift(s);srv.msgs[s.id]=[];return s}
  if(/prompt_async$/.test(p)&&/^ses_fork_/.test(p.split('/')[2])){const fs=p.split('/')[2],b=JSON.parse(body);(window.__asidePrompts=window.__asidePrompts||[]).push(b);
    if(window.__asideFail)throw new Error('side agent down');
    srv.msgs[fs].push({info:{id:b.messageID,role:'user',sessionID:fs},parts:b.parts});

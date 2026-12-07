@@ -30,12 +30,12 @@ function build(){
     const s=S.sid&&S.sessions.find(x=>x.id===S.sid);if(!s)return;
     O.actions(O.sessionTitle(s),[
       {label:O.tr('Rename','Переименовать'),icon:'edit',fn:()=>{O.ask(O.tr('Rename session','Переименование сессии'),null,O.sessionTitle(s)).then(v=>{if(v)api('PATCH','/session/'+s.id,{title:v}).catch(e=>O.toast(e.message))})}},
-      {label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:async()=>{try{const r=await api('POST','/session/'+s.id+'/fork',{});if(O.noteFork)O.noteFork(r.id,s.id);await O.loadSessions();O.openSession(r.id);O.toast(O.tr('Session duplicated','Сессия дублирована'),1500)}catch(e){O.toast(e.message)}}},
+      {label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:async()=>{try{if(O.forkSession){await O.forkSession(s.id,{});return}const r=await api('POST','/session/'+s.id+'/fork',{});if(O.noteFork)O.noteFork(r.id,s.id);await O.loadSessions();O.openSession(r.id);O.toast(O.tr('Session duplicated','Сессия дублирована'),1500)}catch(e){O.toast(e.message)}}},
       {label:O.tr('Branches','Ветки диалога'),icon:'branch',fn:()=>O.openBranchTree&&O.openBranchTree()},
       {label:O.tr('Jailbreaks for this chat','Джейлбрейки этого чата'),sub:(O.sessionJbIds&&O.sessionJbIds(s.id))?O.tr('session-only set active','свой набор активен'):O.tr('follows global set','следует глобальному'),icon:'shield',fn:()=>O.openSessionJailbreaks&&O.openSessionJailbreaks(s.id)},
-      {label:O.tr('Fork from here','Форк отсюда'),icon:'branch',fn:async()=>{try{const m=O.visibleMsgs(s.id).filter(x=>x.info.role==='user');if(!m.length)return O.toast(O.tr('No user messages to fork from','Нет сообщений для форка'));const last=m[m.length-1];const r=await api('POST','/session/'+s.id+'/fork',{messageID:last.info.id});if(O.noteFork)O.noteFork(r.id,s.id);await O.loadSessions();O.openSession(r.id);O.toast(O.tr('Forked from message','Форк от сообщения'),1500)}catch(e){O.toast(e.message)}}},
+      {label:O.tr('Fork from here','Форк отсюда'),icon:'branch',fn:async()=>{try{const m=O.visibleMsgs(s.id).filter(x=>x.info.role==='user');if(!m.length)return O.toast(O.tr('No user messages to fork from','Нет сообщений для форка'));const last=m[m.length-1];if(O.forkSession){await O.forkSession(s.id,{messageID:last.info.id});return}const r=await api('POST','/session/'+s.id+'/fork',{messageID:last.info.id});if(O.noteFork)O.noteFork(r.id,s.id);await O.loadSessions();O.openSession(r.id);O.toast(O.tr('Forked from message','Форк от сообщения'),1500)}catch(e){O.toast(e.message)}}},
       {label:s.share?O.tr('Stop sharing','Отключить шаринг'):O.tr('Share','Поделиться'),icon:'share',fn:async()=>{try{if(s.share){await api('DELETE','/session/'+s.id+'/share');O.toast(O.tr('Sharing stopped','Шаринг остановлен'))}else{const r=await api('POST','/session/'+s.id+'/share',{});if(r.share){O.native.copy(r.share.url);O.native.share(r.share.url);O.toast(O.tr('Link copied','Ссылка скопирована'),1500)}}}catch(e){O.toast(e.message)}}},
-      {label:O.tr('Delete','Удалить'),icon:'trash',danger:true,fn:async()=>{if(await O.confirm(O.tr('Delete session?','Удалить сессию?'),O.sessionTitle(s),O.tr('Delete','Удалить'),true))try{await api('DELETE','/session/'+s.id);S.sessions=S.sessions.filter(y=>y.id!==s.id);if(S.sid===s.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);bus.emit('sessions')}catch(e){O.toast(e.message)}}}
+      {label:O.tr('Delete','Удалить'),icon:'trash',danger:true,fn:async()=>{if(await O.confirm(O.tr('Delete session?','Удалить сессию?'),O.sessionTitle(s),O.tr('Delete','Удалить'),true))try{await api('DELETE','/session/'+s.id);if(O.forgetSession)O.forgetSession(s.id);S.sessions=S.sessions.filter(y=>y.id!==s.id);if(S.sid===s.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);bus.emit('sessions')}catch(e){O.toast(e.message)}}}
     ]);
   });
   T.more=h('button',{class:'top-status-btn',title:O.tr('Menu','Меню'),onclick:()=>topMenu()},O.icon('dots'));
@@ -68,7 +68,7 @@ function build(){
     ['changes','branch',()=>O.tr('Changes','Изменения'),()=>O.setTab('changes')],
     ['search','search',()=>O.tr('Search','Поиск'),()=>O.openGlobalSearch()],
     ['memory','memory',()=>O.tr('Memory','Память'),()=>toggleMemory()],
-    ['projects','folder',()=>O.tr('Projects','Проекты'),()=>O.openProjects()],
+    ['projects','folder',()=>O.tr('Projects','Проекты'),()=>O.openSessions()],
     ['sessions','list',()=>O.tr('Sessions','Сессии'),()=>O.openSessions()],
     ['voice','mic',()=>O.tr('Voice','Голос'),()=>O.onMicChoice&&O.onMicChoice()],
     ['clarify','bulb',()=>O.tr('Clarify','Уточнить'),()=>{

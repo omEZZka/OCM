@@ -1,6 +1,6 @@
 (function(){
 const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
-let msgsEl,dockEl,popEl,ta,sendBtn,agentChip,modelChip,t2iChip,varChip,attsEl,jumpEl,statusEl,todoEl,revEl,fileIn,nokeyEl,comp,projChip,vcsChip,projTxt,vcsTxt,footerPrompt,chatRoot,mmProgressEl,mmFloatBtn,stickyEl,agentAvatar;
+let msgsEl,dockEl,popEl,ta,sendBtn,agentChip,modelChip,t2iChip,memChip,varChip,attsEl,jumpEl,statusEl,todoEl,revEl,fileIn,nokeyEl,comp,projChip,vcsChip,projTxt,vcsTxt,footerPrompt,chatRoot,mmProgressEl,mmFloatBtn,stickyEl,agentAvatar;
 const msgEls=new Map(),partEls=new Map(),open=new Set(),timers=new Map();
 // Parts the user expanded/collapsed by hand: survives re-renders, never auto-collapsed.
 const manualParts=new Set();
@@ -75,6 +75,9 @@ O.chatInit=root=>{
   O.longPress(agentAvatar,()=>O.openAgents(),500);
   modelChip=h('button',{class:'hud-pill model-pill',onclick:()=>O.openModels()},h('span',null,O.tr('Select model','Выбрать модель')),O.icon('chevD'));
   t2iChip=h('button',{class:'hud-pill t2i-pill hide',title:O.tr('Toggle T2I photo generation mode','Режим генерации фото (T2I)'),onclick:()=>{t2iOn=!t2iOn;t2iChip.classList.toggle('on',t2iOn);updateChips()}},O.icon('image'),h('span',null,'T2I'));
+  // Project memory chip: shows how big the shared snapshot is and opens the memory screen.
+  memChip=h('button',{class:'hud-pill mem-pill hide',onclick:()=>{const pid=O.projectOf?O.projectOf(S.sid):'';if(pid&&O.openProjectMemory)O.openProjectMemory(pid);else if(O.openSessions)O.openSessions()}},O.icon('memory'),h('span',null,''));
+  bus.on('sessions',()=>updateMemChip());bus.on('open',()=>updateMemChip());
   // Tap: while a call runs it ends it, otherwise a sheet asks what the user wants.
   // Long-press: straight to dictation, the fastest path for a single phrase.
   const micBtn=h('button',{class:'hud-icon-btn mic-btn',onclick:()=>{
@@ -101,7 +104,7 @@ O.chatInit=root=>{
   },500);
   // Composer chips: ONLY + / mode / model / voice / send. Outline, context, plan and the avatar
   // moved into the mode chip's long-press menu — the row overflowed on narrow phones.
-  const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip,t2iChip);
+  const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip,t2iChip,memChip);
   // Zen IP rotation chip (only for OpenCode provider models): manual rotate on tap.
   const zenIpBtn=h('button',{class:'hud-icon-btn zen-ip-btn hide',title:O.tr('Rotate IP for Zen models','Сменить IP для моделей Zen'),onclick:async()=>{
     if(O.rotateZenIp){await O.rotateZenIp();return}
@@ -1533,7 +1536,8 @@ async function editAndRetry(m){
   setTimeout(()=>{if(O.chat&&O.chat.sendText)O.chat.sendText(edited.trim())},250);
 }
 
-async function forkAt(m){try{const s=await api('POST','/session/'+S.sid+'/fork',{messageID:m.info.id});if(O.noteFork)O.noteFork(s.id,S.sid);await O.loadSessions();await O.openSession(s.id)}catch(e){O.toast(e.message)}}
+async function forkAt(m){try{if(O.forkSession){await O.forkSession(S.sid,{messageID:m.info.id});return}
+  const s=await api('POST','/session/'+S.sid+'/fork',{messageID:m.info.id});if(O.noteFork)O.noteFork(s.id,S.sid);await O.loadSessions();await O.openSession(s.id)}catch(e){O.toast(e.message)}}
 
 // ---- tools ----
 function toolMeta(p){const st=p.state||{},i=st.input||{},r=O.rel;
@@ -1770,6 +1774,7 @@ O.openContextPreview=()=>{
   body.append(h('div',{class:'settings-card'},
     row('bot',O.tr('Mode / agent','Режим / агент'),mmA?(O.tr('Team: ','Команда: ')+mmA.name):(ag?ag.name:S.agent)),
     row('cpu',O.tr('Model','Модель'),S.model?S.model.providerID+'/'+S.model.modelID:O.tr('not selected','не выбрана')),
+    row('folder',O.tr('Project','Проект'),O.projectOf&&O.projectOf(S.sid)?O.projectName(O.projectOf(S.sid)):O.tr('none','нет')),
     row('folder',O.tr('Project folder','Папка проекта'),O.sessionDir?O.sessionDir(S.sid):(S.dir||'/root'))));
   const caps=S.model&&O.modelCapsOf?O.modelCapsOf(S.model.providerID,S.model.modelID):null;
   if(caps)body.append(h('div',{class:'settings-card'},
@@ -1780,8 +1785,7 @@ O.openContextPreview=()=>{
   if(styleTxt)extras.push(O.tr('Answer style','Стиль ответа'));
   if(O.dryRun&&O.dryRun())extras.push('Dry-run');
   if(mmA&&mmA.memory!==false&&O.mmMemory(mmA))extras.push(O.tr('Team memory','Память команды'));
-  const folderRules=O.folderRulesFor?O.folderRulesFor(S.sid):'';
-  if(folderRules)extras.push(O.tr('Folder rules','Правила папки'));
+  if(O.projectMemoryText&&O.projectMemoryText(S.sid))extras.push(O.tr('Project memory','Память проекта'));
   if(extras.length)body.append(h('div',{class:'settings-card'},row('edit',O.tr('Extra instructions','Доп. инструкции'),extras.join(' · '))));
   const used=mentions.filter(m=>ta.value.includes(m.tok));
   if(used.length||atts.length){
@@ -2006,7 +2010,19 @@ function onMic(){
   const lang=O.store.get('lang','ru')==='en'?'en-US':'ru-RU';
   if(window.OC&&window.OC.startVoiceInput)window.OC.startVoiceInput(lang);
 }
+function updateMemChip(){
+  if(!memChip)return;
+  const pid=O.projectOf?O.projectOf(S.sid):'';
+  memChip.classList.toggle('hide',!pid);
+  if(!pid)return;
+  const tree=O.projectTree?O.projectTree(pid):null;
+  const sp=memChip.querySelector('span');
+  if(sp)sp.textContent=tree?String(tree.count):'—';
+  memChip.classList.toggle('on',!!(tree&&Date.now()-tree.at<10*60*1000));
+  memChip.title=tree?(O.tr('Project memory: ','Память проекта: ')+tree.count+' '+O.tr('entries','записей')+' · '+O.ago(tree.at)):O.tr('Project memory is not built yet','Память проекта ещё не собрана');
+}
 function updateChips(){
+  updateMemChip();
   const m=S.model,mi=m&&O.modelInfo(m.providerID,m.modelID);
   const ag=S.agents.find(a=>a.name===S.agent);
   const mmA=O.mmActive&&O.mmActive();
@@ -2135,7 +2151,7 @@ const BUILTINS=[
  {n:'sessions',d:'Переключить сессию',i:'list',run:()=>O.openSessions()},
  {n:'models',d:'Выбрать модель',i:'cpu',run:()=>O.openModels()},
   {n:'plan',d:'Пошаговый план задачи',i:'list',run:()=>O.openPlan()},
-  {n:'projects',d:'Рабочие пространства',i:'folder',run:()=>O.openProjects()},
+  {n:'projects',d:'Проекты и сессии',i:'folder',run:()=>O.openSessions()},
  {n:'agents',d:'Выбрать агента',i:'bot',run:()=>O.openAgents()},
  {n:'widgets',d:'Интерактивные виджеты HUD',i:'sliders',run:()=>O.openWidgetsModal()},
  {n:'preview',d:'Веб-предпросмотр проекта',i:'globe',run:arg=>O.openPreview(arg)},
@@ -2500,9 +2516,23 @@ async function onSend(modelOverride,fromQueue){
   if(factsTxt)parts.push({type:'text',text:factsTxt,synthetic:true});
   const tplTxt=O.tplTextFor?O.tplTextFor(S.sid):'';
   if(tplTxt)parts.push({type:'text',text:tplTxt,synthetic:true});
-  // Folder rules: injected for every session inside a session folder.
-  const folderRules=O.folderRulesFor?O.folderRulesFor(S.sid):'';
-  if(folderRules)parts.push({type:'text',text:folderRules,synthetic:true});
+  // Project memory (rules, notes, map pointer) + the shared file tree: keyed by PROJECT, so every
+  // session of a project gets the same block and only when it actually changed.
+  const injectMemory=sid=>{
+    if(!sid||!O.projectMemoryText)return;
+    const txt=O.projectMemoryText(sid);
+    if(txt){
+      const k='pm.sent.'+O.memoryKey(sid),hs=O.projectMemoryHash(sid);
+      if(O.store.get(k,'')!==hs){parts.push({type:'text',text:txt,synthetic:true});O.store.set(k,hs)}
+    }
+    const ft=O.fileTreeFor?O.fileTreeFor(sid):null;
+    if(ft&&ft.text){
+      const fk='ft.sent.'+O.memoryKey(sid);
+      const fh=String(ft.text.length)+':'+ft.text.slice(0,120)+':'+ft.text.slice(-120);
+      if(O.store.get(fk,'')!==fh){parts.push({type:'text',text:'[Дерево файлов проекта '+ft.dir+']\n'+ft.text,synthetic:true});O.store.set(fk,fh)}
+    }
+  };
+  injectMemory(S.sid);
   // Session-scoped jailbreak: injected here (not into the shared AGENTS.md), so it only ever
   // applies to this chat.
   const jbTxt=O.jailbreakPromptFor?O.jailbreakPromptFor(S.sid):'';
@@ -2517,17 +2547,6 @@ async function onSend(modelOverride,fromQueue){
     if(a._ocr)parts.push({type:'text',text:'[Текст с изображения '+a.filename+']:\n'+a._ocr.slice(0,8000),synthetic:true});
   });
   // Screenshots the agent took mid-turn (phone shot) ride along THIS prompt as real attachments.
-  // Lightweight file tree cached for this session's project folder (token-cheap navigation).
-  // Send only when changed/missing to avoid repeating the full tree in every message (context bloat).
-  const ft=O.fileTreeFor&&O.fileTreeFor(S.sid);
-  if(ft&&ft.text){
-    const ftKey='ft.sent.'+S.sid;
-    const ftHash=String(ft.text.length)+':'+ft.text.slice(0,120)+':'+ft.text.slice(-120);
-    if(O.store.get(ftKey,'')!==ftHash){
-      parts.push({type:'text',text:'[Дерево файлов проекта '+ft.dir+']\n'+ft.text,synthetic:true});
-      O.store.set(ftKey,ftHash);
-    }
-  }
   if(O.takeVisionQueue){
     const vq=O.takeVisionQueue();
     vq.forEach(v=>{parts.push(v);atts.push(v)});
@@ -2550,6 +2569,8 @@ async function onSend(modelOverride,fromQueue){
     const sid=await sess();
     // a chat can live in its own folder; the request must use that directory, not the global one
     if(O.sessionDir&&O.dir!==O.sessionDir(sid)){try{O.dir=O.sessionDir(sid);S.dir=O.dir}catch(_){}}
+    // the session may have been created just now: its project memory still has to ride along
+    injectMemory(sid);
     O.maybeAutoTitle(sid,text);
     const chain=[sendModel].filter(Boolean).concat(modelOverride?[]:O.fallbackChain());
     const rotTries={};
