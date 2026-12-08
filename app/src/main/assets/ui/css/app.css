@@ -465,15 +465,16 @@ a:hover {
   flex: none;
   margin-left: 7px;
   border-radius: 50%;
+  position: relative;
   background: #38bdf8;
   box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.6);
-  animation: topdot 1.4s ease-out infinite;
 }
-@keyframes topdot {
-  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55); }
-  70% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+.top-title-dot::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%;
+  border: 1.5px solid var(--acc);
+  animation: topdot 1.4s ease-out infinite; will-change: transform, opacity;
 }
+@keyframes topdot { 0%{transform:scale(1);opacity:.9} 100%{transform:scale(2.6);opacity:0} }
 #app[data-mode=wide] .top-title {
   max-width: 30vw;
 }
@@ -1370,7 +1371,7 @@ a:hover {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  transition: all 0.12s;
+  transition: background 0.12s, border-color 0.12s, border-radius 0.12s;
 }
 .dock-opt-indicator.check {
   border-radius: 5px;
@@ -1575,9 +1576,7 @@ a:hover {
 .sh-back {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.9);
   opacity: 0;
   transition: opacity 0.25s ease;
 }
@@ -2353,7 +2352,7 @@ a:hover {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background 0.12s ease, transform 0.12s ease;
 }
 .btn-widget-action:active {
   background: rgba(255, 255, 255, 0.12);
@@ -2375,7 +2374,7 @@ a:hover {
   border-radius: 12px;
   text-align: left;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
 }
 .quick-tile:active {
   background: rgba(255, 255, 255, 0.08);
@@ -2410,7 +2409,7 @@ a:hover {
   border: 1px solid rgba(255, 255, 255, 0.08);
   color: #f4f4f5;
   cursor: pointer;
-  transition: all 0.12s;
+  transition: background 0.12s, border-color 0.12s, transform 0.12s;
 }
 .btn-sound-card:active {
   background: rgba(245, 158, 11, 0.2);
@@ -2477,7 +2476,7 @@ a:hover {
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: none;
   vertical-align: middle;
 }
 .inline-preview-chip:active {
@@ -2499,7 +2498,7 @@ a:hover {
   font-weight: 600;
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-  transition: all 0.12s;
+  transition: background 0.12s, transform 0.12s;
 }
 .inline-action-btn:active {
   background: #27272a;
@@ -2542,7 +2541,7 @@ a:hover {
   font-weight: 500;
   cursor: pointer;
   outline: none;
-  transition: all 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
   line-height: 1;
   box-sizing: border-box;
 }
@@ -2608,19 +2607,7 @@ a:hover {
 
 
 /* ---- Message & UI animations (2.2.0) ---- */
-@keyframes msgIn {
-  from { opacity: 0; transform: translateY(8px) scale(0.995); }
-  to   { opacity: 1; transform: translateY(0) scale(1); }
-}
-.msg { animation: msgIn 0.22s ease-out; }
-@media (prefers-reduced-motion: reduce) {
-  .msg { animation: none; }
-}
-@keyframes partFade {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-.part { animation: partFade 0.18s ease-out; }
+.part { animation: none; }
 @keyframes chipPop {
   0% { transform: scale(0.9); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }
@@ -2631,7 +2618,6 @@ a:hover {
 .settings-row:active { background: var(--bg3); }
 .btn { transition: transform 0.1s ease, background 0.15s, opacity 0.15s; }
 .btn:active { transform: scale(0.97); }
-.sh-root .sheet { will-change: transform; }
 @media (prefers-reduced-motion: reduce) {
   .part { animation: none; }
   .btn:active, .chip:active { transform: none; }
@@ -2677,8 +2663,9 @@ a:hover {
 .mm-graph-node.done .mm-graph-state{fill:#22c55e}
 .mm-graph-node.err .mm-graph-state{fill:#f87171}
 .mm-graph-link{fill:none;stroke:var(--line);stroke-width:1.6}
-.mm-graph-link.active{stroke:#38bdf8;stroke-dasharray:5 4;animation:mmDash 0.9s linear infinite}
+.mm-graph-link.active{stroke:#38bdf8;stroke-dasharray:5 4;animation:mmDash .9s linear 20}
 .mm-graph-link.done{stroke:#22c55e}
+#mm-progress.collapsed .mm-graph-link.active{animation:none}
 @keyframes mmDash{to{stroke-dashoffset:-18}}
 .mm-graph-dot{fill:var(--acc)}
 .mm-graph-legend{display:flex;gap:12px;justify-content:center;margin-top:8px;font-size:11px;color:var(--mut)}
@@ -2697,8 +2684,7 @@ a:hover {
 .mm-pill{
   display:inline-flex;align-items:center;gap:6px;
   height:30px;padding:0 10px;border-radius:15px;
-  border:1px solid var(--line);background:rgba(20,20,23,0.78);
-  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  border:1px solid var(--line);background:rgba(20,20,23,0.92);
   color:var(--fg);font-size:12px;font-weight:600;
   box-shadow:0 4px 14px rgba(0,0,0,0.4);opacity:.8;
   max-width:52vw;overflow:hidden;
@@ -3123,17 +3109,16 @@ input, textarea, select { font-size: 16px; } /* prevents iOS-style zoom-on-focus
 .sh-h { padding: 14px 16px 12px; }
 .sh-h b { font-size: 16.5px; letter-spacing: -.01em; }
 .sh-b { padding: 12px 14px calc(22px + env(safe-area-inset-bottom, 0px)); }
-.sh-back { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 
 /* --- top bar & bottom bar: breathing room --- */
 #top { padding: 8px 12px; min-height: 54px; }
 #bottom-bar { padding: 6px 16px calc(10px + env(safe-area-inset-bottom, 0px)); gap: 10px; }
 
 /* --- scrollbars: thin, quiet, theme-aware --- */
-* { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
-*::-webkit-scrollbar { width: 5px; height: 5px; }
-*::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 3px; }
-*::-webkit-scrollbar-track { background: transparent; }
+#msgs, .sh-b, .hud-dock-body, #tree, .aa-list, .mm-graph-wrap, .graph-view, .sheet, .sh-root, textarea, pre { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+#msgs::-webkit-scrollbar, .sh-b::-webkit-scrollbar, .hud-dock-body::-webkit-scrollbar, #tree::-webkit-scrollbar, .aa-list::-webkit-scrollbar, .mm-graph-wrap::-webkit-scrollbar, .graph-view::-webkit-scrollbar, .sheet::-webkit-scrollbar, .sh-root::-webkit-scrollbar, textarea::-webkit-scrollbar, pre::-webkit-scrollbar { width: 5px; height: 5px; }
+#msgs::-webkit-scrollbar-thumb, .sh-b::-webkit-scrollbar-thumb, .hud-dock-body::-webkit-scrollbar-thumb, #tree::-webkit-scrollbar-thumb, .aa-list::-webkit-scrollbar-thumb, .mm-graph-wrap::-webkit-scrollbar-thumb, .graph-view::-webkit-scrollbar-thumb, .sheet::-webkit-scrollbar-thumb, .sh-root::-webkit-scrollbar-thumb, textarea::-webkit-scrollbar-thumb, pre::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 3px; }
+#msgs::-webkit-scrollbar-track, .sh-b::-webkit-scrollbar-track, .hud-dock-body::-webkit-scrollbar-track, #tree::-webkit-scrollbar-track, .aa-list::-webkit-scrollbar-track, .mm-graph-wrap::-webkit-scrollbar-track, .graph-view::-webkit-scrollbar-track, .sheet::-webkit-scrollbar-track, .sh-root::-webkit-scrollbar-track, textarea::-webkit-scrollbar-track, pre::-webkit-scrollbar-track { background: transparent; }
 
 /* --- focus visibility for keyboard/switch users --- */
 /* Keyboard focus ring only for buttons/links — never for text fields: an outer outline around
@@ -3296,11 +3281,6 @@ button:focus:not(:focus-visible), input:focus:not(:focus-visible) { outline: non
 /* --- header: title + one ⋮ menu, no MM pill --- */
 .top-mm-btn { display: none !important; }
 .top-title-dot { background: var(--acc); box-shadow: 0 0 0 0 color-mix(in srgb, var(--acc) 60%, transparent); }
-@keyframes topdot {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--acc) 55%, transparent); }
-  70% { box-shadow: 0 0 0 6px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
 
 /* --- bottom bar: three compact destinations --- */
 #bottom-bar { justify-content: center; gap: 6px; padding: 6px 14px calc(8px + env(safe-area-inset-bottom, 0px)); }
@@ -3558,8 +3538,8 @@ html[data-theme=light] {
   margin-left: 3px; vertical-align: text-bottom;
   border-radius: 2px;
   background: var(--acc);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--acc) 80%, transparent), 0 0 18px color-mix(in srgb, var(--acc) 45%, transparent);
-  animation: caretBlink 1s ease-in-out infinite;
+  animation: caretBlink 1s steps(1) infinite;
+  will-change: opacity;
 }
 @keyframes caretBlink { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
 .streaming p:last-child { animation: none; }
@@ -3602,7 +3582,7 @@ html[data-theme=light] {
   animation: avatarWave 1.8s ease-out infinite; pointer-events: none;
 }
 .agent-pill.waiting { border-color: var(--warn); color: var(--warn); }
-.top-title-dot.busy-pulse { animation: topdot 1.6s infinite; }
+.top-title-dot.busy-pulse::after { animation-duration: 1.6s; }
 
 /* 05: cinematic scroll */
 #msgs { scroll-behavior: auto; overscroll-behavior: contain; }
@@ -3613,9 +3593,8 @@ html[data-theme=light] {
   z-index: 6; pointer-events: none;
   font-size: 11px; font-weight: 700; letter-spacing: .04em;
   color: var(--mut);
-  background: color-mix(in srgb, var(--bg2) 86%, transparent);
+  background: var(--bg2);
   border: 1px solid var(--line);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   padding: 4px 12px; border-radius: 999px;
   box-shadow: var(--shadow-1);
 }
@@ -3637,10 +3616,9 @@ html.night-lamp #pane-chat { position: relative; }
 html.night-lamp #pane-chat::after {
   content: ''; position: absolute; inset: 0; z-index: 40;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(255,147,41,.10), rgba(255,120,20,.16));
-  mix-blend-mode: multiply;
+  background: rgba(255,140,40,.10);
+  mix-blend-mode: normal;
 }
-html.night-lamp #msgs { filter: brightness(.92) sepia(.14); }
 .lamp-btn.on { color: #ffb74d; background: color-mix(in srgb, #ffb74d 16%, transparent); border-radius: 50%; }
 
 /* 34: selection → ask-about-fragment floating button */
@@ -3847,9 +3825,8 @@ html.night-lamp #msgs { filter: brightness(.92) sepia(.14); }
 .fm-footer {
   position: sticky; bottom: 0; display: flex; align-items: center; gap: 3px;
   padding: 8px; margin: 0 -4px -6px;
-  background: color-mix(in srgb, var(--bg2) 94%, transparent);
+  background: var(--bg2);
   border-top: 1px solid var(--line);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   border-radius: 12px;
 }
 .fm-selcount { font-size: 12.5px; font-weight: 600; }
@@ -4095,7 +4072,7 @@ html.night-lamp #msgs { filter: brightness(.92) sepia(.14); }
 .sess-pill.busy { background: rgba(161, 161, 170, .14); color: var(--mut); border: 1px solid rgba(161, 161, 170, .30); }
 .sess-dot { width: 9px; height: 9px; border-radius: 50%; margin: 6px 4px 0; flex: none; }
 .sess-dot.current { background: var(--acc); box-shadow: 0 0 8px var(--acc-ring); }
-.sess-dot.unread { background: var(--ok); box-shadow: 0 0 8px rgba(74, 222, 128, .6); animation: ocmPulse 1.6s ease-in-out infinite; }
+.sess-dot.unread { background: var(--ok); box-shadow: 0 0 8px rgba(74, 222, 128, .6); animation: ocmPulse 1.6s ease-in-out 3; will-change: opacity; }
 .sess-ic { width: 18px; height: 18px; display: inline-grid; place-items: center; color: var(--mut); margin-top: 2px; flex: none; }
 .sess-spin { width: 15px; height: 15px; margin-top: 3px; border-top-color: var(--acc); flex: none; }
 .sess-info { flex: 1; min-width: 0; }
@@ -4163,7 +4140,7 @@ html.night-lamp #msgs { filter: brightness(.92) sepia(.14); }
   content: ''; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px;
   border-radius: 50%; background: #6ee7a8; box-shadow: 0 0 0 2px rgba(10, 10, 12, .9);
 }
-.top-menu-btn.has-busy::after { background: #fbbf24; animation: ocm-pulse 1.2s ease-in-out infinite; }
+.top-menu-btn.has-busy::after { background: #fbbf24; animation: ocm-pulse 1.2s ease-in-out 3; will-change: opacity; }
 @keyframes ocm-pulse { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
 .t2i-pill { border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--fg,#e7e7ea); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
 .t2i-pill.on { border-color: #a78bfa; background: rgba(167,139,250,.2); color: #ddd6fe; }

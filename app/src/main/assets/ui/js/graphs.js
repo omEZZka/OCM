@@ -55,7 +55,8 @@ O.openGraphs=request=>{
   const dir=O.S.dir,key='ocm.graphs.1:'+dir;
   let graphs;try{graphs=JSON.parse(localStorage.getItem(key)||'[]')}catch{O.toast('Не удалось прочитать графы');return}
   const list=h('div');const library=O.sheet('Графы',list,{full:true});
-  function save(){try{localStorage.setItem(key,JSON.stringify(graphs))}catch{throw Error('Не удалось сохранить граф. Проверьте свободное место.')}}
+  const saveDeb=O.debounce(()=>{try{localStorage.setItem(key,JSON.stringify(graphs))}catch{O.toast('Не удалось сохранить граф. Проверьте свободное место.')}},400);
+  const save=()=>saveDeb();
   function newGraph(name,data){return {id:id(),name,data,snapshots:[],runs:[]}}
   function refresh(){list.replaceChildren(row(btn('Создать новый',create)),...graphs.map(g=>row(btn(g.name,()=>edit(g)))))}
   function create(){

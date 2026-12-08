@@ -176,8 +176,9 @@ class OpenCodeService : Service() {
 
     /** Best-effort human title for a session, used in notifications. */
     private val titleCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val newSessionRe = Regex("(?i)^(New session|Child session|Новая сессия)")
     private fun cleanTitle(t: String): String =
-        if (t.isEmpty() || Regex("(?i)^(New session|Child session|Новая сессия)").containsMatchIn(t)) "" else t
+        if (t.isEmpty() || newSessionRe.containsMatchIn(t)) "" else t
     private fun sessionTitle(sid: String): String {
         if (sid.isEmpty()) return ""
         titleCache[sid]?.let { return it }

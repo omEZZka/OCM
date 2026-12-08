@@ -4,10 +4,20 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import app.opencode_by_omma.widget.CoreStatusWidget
 
 /** Publishes live task state to the home-screen status widget. */
 object WidgetUpdater {
+    // Status events arrive many times per second while an agent works; rebuilding RemoteViews and
+    // broadcasting an update for each one is pure overhead. Coalesce to 2 updates per second and
+    // always flush the last state, so the widget never stays stale.
+    private const val MIN_GAP_MS = 500L
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var lastRefresh = 0L
+    @Volatile private var pending: Runnable? = null
+
     fun set(context: Context, title: String, subtitle: String, running: Boolean, progress: Int = -1) {
         Prefs.put(context, "widget_title", title)
         Prefs.put(context, "widget_sub", subtitle)
@@ -22,6 +32,20 @@ object WidgetUpdater {
     }
 
     fun refresh(context: Context) {
+        val now = System.currentTimeMillis()
+        val since = now - lastRefresh
+        if (since < MIN_GAP_MS) {
+            if (pending == null) {
+                val app = context.applicationContext
+                val r = Runnable { pending = null; lastRefresh = 0L; refresh(app) }
+                pending = r
+                main.postDelayed(r, MIN_GAP_MS - since)
+            }
+            return
+        }
+        pending?.let { main.removeCallbacks(it) }
+        pending = null
+        lastRefresh = now
         try {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, CoreStatusWidget::class.java))

@@ -128,25 +128,30 @@ O.projectMemoryState=pid=>{
 // GET /session is directory-scoped, so a project whose folder differs from the current one has to be
 // listed separately. The cache is short-lived and refreshed while the drawer is open.
 const projCache=new Map();
+// The snapshot map is parsed ONCE per `sessions` event (and lazily otherwise), mutated in memory
+// and written back once: the old code did a localStorage parse + stringify per session.
+let snapCache=null,snapDirty=false;
+const snapGet=()=>snapCache||(snapCache=O.store.get('sessSnap',{}));
+const snapFlush=()=>{if(snapDirty&&snapCache){O.store.set('sessSnap',snapCache);snapDirty=false}};
 // GET /session is directory-scoped, so a chat that was created in one folder and then moved into a
 // project of another folder is not listed for the project directory. A small snapshot per session
 // keeps it visible (and tells us which directory the server really stores it in).
 O.rememberSession=(s,dir)=>{
   if(!s||!s.id)return;
-  const m=O.store.get('sessSnap',{});
+  const m=snapGet();
   const cur=m[s.id];
   const upd=(s.time&&s.time.updated)||0;
   const d=dir||S.dir;
   if(cur&&cur.dir===d&&(cur.time&&cur.time.updated||0)>=upd&&cur.title===s.title)return;
   m[s.id]={id:s.id,title:s.title,time:s.time,local:!!s.local,parentID:s.parentID,dir:d,at:Date.now()};
-  O.store.set('sessSnap',m);
+  snapDirty=true;
 };
 O.forgetSession=id=>{
-  const m=O.store.get('sessSnap',{});
-  if(m[id]){delete m[id];O.store.set('sessSnap',m)}
+  const m=snapGet();
+  if(m[id]){delete m[id];snapDirty=true;snapFlush()}
 };
 O.pruneSessionSnap=()=>{
-  const m=O.store.get('sessSnap',{});
+  const m=snapGet();
   const have=new Set((S.sessions||[]).map(x=>x.id));
   let ch=false;
   for(const id in m){const e=m[id];if(e&&e.dir===S.dir&&!have.has(id)){delete m[id];ch=true}}
@@ -155,23 +160,26 @@ O.pruneSessionSnap=()=>{
     keys.sort((a,b)=>(m[a].at||0)-(m[b].at||0));
     keys.slice(0,keys.length-500).forEach(k=>{delete m[k];ch=true});
   }
-  if(ch)O.store.set('sessSnap',m);
+  if(ch)snapDirty=true;
 };
 // The directory the server keeps the session in (not necessarily the project folder).
 O.sessionServerDir=sid=>{
-  const e=O.store.get('sessSnap',{})[sid];
+  const e=snapGet()[sid];
   return (e&&e.dir)||O.sessionDir(sid);
 };
 bus.on('sessions',()=>{
+  snapFlush(); // never drop pending mutations before re-reading
+  snapCache=O.store.get('sessSnap',{});snapDirty=false;
   (S.sessions||[]).forEach(s=>O.rememberSession(s,S.dir));
   O.pruneSessionSnap();
+  snapFlush();
 });
 O.projectSessionList=pid=>{
   const dir=O.projectDir(pid);
   let base;
   if(!dir||dir===S.dir)base=O.projectSessions(pid);
   else{const c=projCache.get(pid);base=c&&Array.isArray(c.list)?c.list.filter(x=>O.projectOf(x.id)===pid):[]}
-  const snap=O.store.get('sessSnap',{});
+  const snap=snapGet();
   const seen=new Set(base.map(x=>x.id));
   const extra=[];
   for(const id in snap){if(seen.has(id))continue;if(O.projectOf(id)!==pid)continue;extra.push(snap[id])}
@@ -187,6 +195,7 @@ O.loadProjectSessions=async(pid,force)=>{
     const list=(l||[]).filter(s=>!s.parentID)
       .sort((a,b)=>(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0));
     list.forEach(s=>O.rememberSession(s,dir));
+    snapFlush();
     projCache.set(pid,{at:Date.now(),list});
     bus.emit('sessions');
   }catch(_){}
@@ -209,6 +218,7 @@ O.newSessionInProject=async pid=>{
   const s=await api('POST','/session',{},dir?{dir}:undefined);
   if(!S.sessions.some(x=>x.id===s.id))S.sessions.unshift(s);
   O.rememberSession(s,dir||S.dir);
+  snapFlush();
   if(pid)O.setSessionFolder(s.id,pid);
   bus.emit('sessions');
   await O.openSession(s.id,true);
@@ -217,6 +227,7 @@ O.newSessionInProject=async pid=>{
 O.moveSessionToProject=async(sid,pid)=>{
   const cur=(S.sessions||[]).find(x=>x.id===sid);
   if(cur)O.rememberSession(cur,O.sessionServerDir(sid));
+  snapFlush();
   O.setProject(sid,pid||'');
   if(pid)O.dropProjectSessionCache(pid);
   if(sid===S.sid){
@@ -252,6 +263,7 @@ O.forkSession=async(sid,body,opts)=>{
   const r=await api('POST','/session/'+sid+'/fork',body||{});
   if(O.noteFork)O.noteFork(r.id,sid);
   O.rememberSession(r,O.sessionServerDir(sid));
+  snapFlush();
   await O.loadSessions();
   let pid=O.projectOf(sid);
   if(opts.ask!==false){

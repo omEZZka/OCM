@@ -371,8 +371,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        try { if (::web.isInitialized) web.onResume() } catch (_: Exception) {}
         unlockHighRefreshRate()
         emit("perms", JSONObject())
+    }
+
+    override fun onPause() {
+        // Stop rendering while the activity is not visible: the JS timers keep running, but the
+        // WebView no longer competes for the GPU with whatever is in the foreground.
+        try { if (::web.isInitialized) web.onPause() } catch (_: Exception) {}
+        super.onPause()
     }
 
     private fun startOverlay() {
@@ -420,6 +428,7 @@ class MainActivity : ComponentActivity() {
         voiceRec = null
         Net.sseStop()
         if (warpReady) WarpManager.setOnChange(null)
+        try { (web.parent as? android.view.ViewGroup)?.removeView(web) } catch (_: Exception) {}
         web.destroy()
         super.onDestroy()
     }
@@ -442,6 +451,9 @@ class MainActivity : ComponentActivity() {
     }
 
     @Volatile private var webReady = true
+    @Volatile private var resStatsCache = ""
+    @Volatile private var resStatsAt = 0L
+    @Volatile private var resStatsBusy = false
 
     /** Tells the UI when the server comes up or goes down. */
     private fun watch() {
@@ -793,6 +805,9 @@ class MainActivity : ComponentActivity() {
     // ---------- OpenApp & Web Preview helpers ----------
 
     private fun checkOpenAppTrigger() {
+        // The whole probe (mkdirs + stat + the recursive preview copy) runs off the main thread;
+        // only the launch / preview result is posted back to the UI.
+        thread {
         try {
             val root = Runtime.rootfs(this)
             val home = Runtime.home(this, uid())
@@ -821,15 +836,14 @@ class MainActivity : ComponentActivity() {
                 if (f.exists()) {
                     val path = f.readText().trim()
                     prevFiles.forEach { runCatching { it.delete() } }
-                    ui.post {
-                        val url = prepareWebPreview(path)
-                        emit("preview", JSONObject().put("path", path).put("url", url))
-                    }
+                    val url = prepareWebPreview(path)
+                    emit("preview", JSONObject().put("path", path).put("url", url))
                     break
                 }
             }
         } catch (_: Exception) {}
         ui.postDelayed({ checkOpenAppTrigger() }, 250)
+        }
     }
 
     fun launchApp(target: String): Boolean {
@@ -1974,8 +1988,24 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun readLog(): String = try { File(filesDir, "server.log").readText().takeLast(60_000) } catch (_: Exception) { "" }
 
-        /** (59) Live resource snapshot: app CPU/RAM, device RAM, storage of the profile dirs. */
-        @JavascriptInterface fun resourceStats(): String = try {
+        /** (59) Live resource snapshot: app CPU/RAM, device RAM, storage of the profile dirs.
+         *  Walking the rootfs is expensive, so the snapshot is cached for 2 s and recomputed on a
+         *  background thread; the JS thread never blocks on the directory walk. */
+        @JavascriptInterface fun resourceStats(): String {
+            val now = System.currentTimeMillis()
+            val cached = resStatsCache
+            if (cached.isNotEmpty() && now - resStatsAt < 2000) return cached
+            if (!resStatsBusy) {
+                resStatsBusy = true
+                thread {
+                    try { resStatsCache = computeResourceStats(); resStatsAt = System.currentTimeMillis() } catch (_: Exception) {}
+                    resStatsBusy = false
+                }
+            }
+            return if (cached.isNotEmpty()) cached else computeResourceStats()
+        }
+
+        private fun computeResourceStats(): String = try {
             val o = JSONObject()
             val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
             val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }

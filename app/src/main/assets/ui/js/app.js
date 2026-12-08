@@ -148,7 +148,8 @@ function build(){
   }
 
   addEventListener('resize',O.debounce(layout,100));
-  ['open','session','sessions','msg','vcs','dir','meta','diff','status','idle'].forEach(e=>bus.on(e,O.debounce(updateTop,120)));
+  const topDeb=O.debounce(updateTop,120);
+  ['open','session','sessions','msg','vcs','dir','meta','diff','status','idle'].forEach(e=>bus.on(e,topDeb));
   bus.on('mm',O.debounce(updateTop,60));
   bus.on('conn',updateBanner);
   bus.on('status',O.debounce(updateBanner,400));

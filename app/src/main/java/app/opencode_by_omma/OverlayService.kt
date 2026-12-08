@@ -378,7 +378,11 @@ class OverlayService : Service() {
             }
 
         var stateColor: Int = IDLE
-            set(v) { field = v; invalidate() }
+            set(v) {
+                if (field == v) return
+                field = v
+                invalidate()
+            }
 
         var jobs: List<String> = emptyList()
             set(v) {

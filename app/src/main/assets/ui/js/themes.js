@@ -172,7 +172,8 @@ O.openThemes=()=>{
     shown.forEach(t=>grid.append(mkCard(t)));
     if(!shown.length)grid.append(h('div',{class:'mut',style:{padding:'16px',textAlign:'center'}},O.tr('Nothing matches','Ничего не найдено')));
   };
-  search.oninput=()=>{needle=search.value;renderGrid()};
+  let gridT=0;
+  search.oninput=()=>{clearTimeout(gridT);gridT=setTimeout(()=>{needle=search.value;renderGrid()},180)};
   renderGrid();
   body.append(h('div',{class:'grp'},O.tr('Themes — light/dark, tap to apply','Темы — светлые/тёмные, тап применить')),search,countEl,famRow,grid,
     h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{s.close();setTimeout(()=>O.openThemeEditor(null),200)}},O.icon('plus'),O.tr('Create custom theme','Создать свою тему')),

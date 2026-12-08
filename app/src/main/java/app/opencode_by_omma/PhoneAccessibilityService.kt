@@ -42,6 +42,8 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private val ui = Handler(Looper.getMainLooper())
+    // Screenshot callbacks decode and PNG-encode a full frame: keep that off the main thread.
+    private val shotExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     @Volatile var lastPackage: String = ""
     @Volatile var lastWindow: String = ""
 
@@ -432,7 +434,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         return try {
             val latch = CountDownLatch(1)
             var result = JSONObject().put("ok", false).put("err", "timeout")
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            takeScreenshot(Display.DEFAULT_DISPLAY, shotExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
                     try {
                         val bmp = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)

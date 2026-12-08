@@ -1739,6 +1739,16 @@ O.lastAssistant=(sid)=>{
   }
   return null;
 };
+// Same lookup without building the joined text: callers that only need the message object.
+O.lastAssistantMsg=(sid)=>{
+  const l=O.visibleMsgs(sid||S.sid);
+  for(let i=l.length-1;i>=0;i--){
+    const m=l[i];
+    if(m.info.role!=='assistant')continue;
+    return m;
+  }
+  return null;
+};
 
 O.replyPermission=async(p,r)=>{
   const tries=[()=>api('POST','/permission/'+p.id+'/reply',{reply:r}),()=>api('POST','/session/'+p.sessionID+'/permissions/'+p.id,{response:r}),()=>api('POST','/api/session/'+p.sessionID+'/permission/'+p.id+'/reply',{reply:r})];

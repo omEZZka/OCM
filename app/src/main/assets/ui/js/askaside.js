@@ -282,6 +282,9 @@ function build(){
     const t=e.touches?e.touches[0]:e;
     const r=win.getBoundingClientRect();
     drag={dx:t.clientX-r.left,dy:t.clientY-r.top};
+    // only the active drag needs a non-passive move listener
+    addEventListener('pointermove',move,{passive:false});
+    addEventListener('touchmove',move,{passive:false});
     if(e.cancelable)e.preventDefault();
   };
   const move=e=>{
@@ -294,11 +297,13 @@ function build(){
     state.pos={x,y};
     if(e.cancelable)e.preventDefault();
   };
-  const up=()=>{if(drag){drag=null;O.store.set('askAsidePos',state.pos)}};
+  const up=()=>{
+    if(!drag)return;
+    drag=null;O.store.set('askAsidePos',state.pos);
+    removeEventListener('pointermove',move);removeEventListener('touchmove',move);
+  };
   head.addEventListener('pointerdown',down);
   head.addEventListener('touchstart',down,{passive:false});
-  addEventListener('pointermove',move,{passive:false});
-  addEventListener('touchmove',move,{passive:false});
   addEventListener('pointerup',up);addEventListener('touchend',up);
 }
 function dictate(){

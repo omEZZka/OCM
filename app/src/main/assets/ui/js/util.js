@@ -143,6 +143,10 @@ O.sheet=(title,body,opts)=>{opts=opts||{};
   if(!opts.full){
     const isDrawer=!!opts.drawer;
     let startX=0,startY=0,dragging=false,cur=0,axis=null,startT=0,moved=false;
+    // The tracking listener stays passive; a non-passive blocker is attached only between
+    // start() and end() and only fires while the drag actually took over the gesture.
+    let blockMoves=false;
+    const blockMove=e=>{if(blockMoves&&e.cancelable)e.preventDefault()};
     const size=()=>isDrawer?(box.offsetWidth||340):(box.offsetHeight||400);
     const setProgress=p=>{back.style.opacity=String(Math.max(0,Math.min(1,p)))};
     const apply=v=>{
@@ -152,10 +156,12 @@ O.sheet=(title,body,opts)=>{opts=opts||{};
     };
     const start=(x,y)=>{
       dragging=true;axis=null;cur=0;moved=false;startX=x;startY=y;startT=Date.now();
+      blockMoves=false;box.addEventListener('touchmove',blockMove,{passive:false});
       box.style.transition='none';
     };
     const move=(x,y,e)=>{
       if(!dragging)return;
+      blockMoves=false;
       const dy=y-startY,dx=x-startX;
       if(axis===null){
         if(Math.abs(dy)<3&&Math.abs(dx)<3)return;
@@ -174,10 +180,11 @@ O.sheet=(title,body,opts)=>{opts=opts||{};
         if(dy<0){apply(0);return} // upward: let the list scroll natively
         apply(dy);
       }
-      if(e&&e.cancelable)e.preventDefault();
+      blockMoves=true;
     };
     const end=(x,y)=>{
       if(!dragging)return;dragging=false;
+      box.removeEventListener('touchmove',blockMove);blockMoves=false;
       box.style.transition='';
       const dist=isDrawer?-cur:cur;
       const dt=Math.max(1,Date.now()-startT);
@@ -202,7 +209,7 @@ O.sheet=(title,body,opts)=>{opts=opts||{};
     const onMouseMove=e=>move(e.clientX,e.clientY,e);
     const onMouseUp=e=>end(e.clientX,e.clientY);
     box.addEventListener('touchstart',e=>{const t=e.touches[0];if(t&&shouldStart(e.target))start(t.clientX,t.clientY)},{passive:true});
-    box.addEventListener('touchmove',e=>{const t=e.touches[0];if(t)move(t.clientX,t.clientY,e)},{passive:false});
+    box.addEventListener('touchmove',e=>{const t=e.touches[0];if(t)move(t.clientX,t.clientY,e)},{passive:true});
     box.addEventListener('touchend',e=>{const t=e.changedTouches[0];if(t)end(t.clientX,t.clientY)});
     box.addEventListener('touchcancel',e=>{const t=e.changedTouches[0];if(t)end(t.clientX,t.clientY)});
     box.addEventListener('mousedown',e=>{if(shouldStart(e.target))start(e.clientX,e.clientY)});

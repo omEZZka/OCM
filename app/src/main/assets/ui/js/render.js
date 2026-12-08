@@ -101,7 +101,11 @@ O.renderMediaCard=opts=>{
 };
 
 // ---- markdown ----
-O.md=t=>{try{return DOMPurify.sanitize(marked.parse(t||'',{gfm:true}),{USE_PROFILES:{html:true},FORBID_TAGS:['style','form','textarea','select'],FORBID_ATTR:['onerror','onload'],ADD_TAGS:['button','action','openapp'],ADD_ATTR:['data-action','data-target','data-path','type','target']})}catch{return'<pre>'+O.esc(t)+'</pre>'}};
+// The parser options and the sanitizer config never change: hoist them out of O.md so a streamed
+// answer does not allocate two option objects per delta.
+const MD_OPTS={gfm:true};
+const PURIFY_CFG={USE_PROFILES:{html:true},FORBID_TAGS:['style','form','textarea','select'],FORBID_ATTR:['onerror','onload'],ADD_TAGS:['button','action','openapp'],ADD_ATTR:['data-action','data-target','data-path','type','target']};
+O.md=t=>{try{return DOMPurify.sanitize(marked.parse(t||'',MD_OPTS),PURIFY_CFG)}catch{return'<pre>'+O.esc(t)+'</pre>'}};
 O.enhance=(el,opts)=>{
   const lite=opts&&opts.lite;
   const shownMedia=new Set();
@@ -230,6 +234,9 @@ O.mdInto=(el,t,opts)=>{
   };
   const apply=()=>{
     st.timer=null;
+    // nothing new since the last paint: skip markdown, DOMPurify and every layout read
+    if(st.applied===st.txt&&!o.final)return;
+    st.applied=st.txt;
     st.at=Date.now();
     const sc=scrollParent();
     const before=sc?sc.scrollHeight-sc.scrollTop:0;

@@ -81,6 +81,7 @@ class SpeechInput(private val context: Context, private val emit: (String, JSONO
         }
         recognizer = r
         emittedSpeech = false
+        var lastLevelAt = 0L
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 emit("stt", JSONObject().put("t", "ready"))
@@ -90,6 +91,11 @@ class SpeechInput(private val context: Context, private val emit: (String, JSONO
                 emit("stt", JSONObject().put("t", "begin"))
             }
             override fun onRmsChanged(rmsdB: Float) {
+                // The engine reports 10-30 times per second; 20 Hz is plenty for the level meter and
+                // keeps the bridge from flooding the WebView main thread.
+                val now = System.currentTimeMillis()
+                if (now - lastLevelAt < 50) return
+                lastLevelAt = now
                 emit("stt", JSONObject().put("t", "level").put("v", rmsdB.toInt()))
             }
             override fun onBufferReceived(buffer: ByteArray?) {}

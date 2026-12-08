@@ -9,6 +9,8 @@ let atts=[],mentions=[],stick=true,revKey='',trail=[],t2iOn=false,lastModelKey='
 // intermediate positions as "user scrolled away" (that killed pinning mid-inflation and left the
 // session opened in the middle).
 let suppressScroll=false;
+// Scroll events fire far faster than we can paint: coalesce them into one animation frame.
+let scRaf=0;
 let histIdx=-1;
 let pendingHead=[],loadingOlder=false;
 const RENDER_TAIL=28, RENDER_CHUNK=24;
@@ -20,13 +22,15 @@ const busy=()=>{const s=S.status[S.sid];return !!s&&s.type!=='idle'};
 O.chatInit=root=>{
   chatRoot=root;
   msgsEl=h('div',{id:'msgs',class:'sel',onscroll:()=>{
-    if(suppressScroll)return; // our own programmatic scroll, not the user's finger
-    const nb=nearBottom();
-    if(!nb&&stick){stick=false;if(pinT){clearInterval(pinT);pinT=null}}
-    else if(nb&&!stick)stick=true;
-    jumpEl.classList.toggle('hide',stick);
-    maybeLoadOlder();
-    scheduleSticky();saveReadPos();
+    if(suppressScroll||scRaf)return; // our own programmatic scroll, not the user's finger
+    scRaf=requestAnimationFrame(()=>{scRaf=0;
+      const nb=nearBottom();
+      if(!nb&&stick){stick=false;if(pinT){clearInterval(pinT);pinT=null}}
+      else if(nb&&!stick)stick=true;
+      jumpEl.classList.toggle('hide',stick);
+      maybeLoadOlder();
+      scheduleSticky();saveReadPos();
+    });
   }});
   // Any real touch inside the list cancels bottom-pinning immediately: the finger wins.
   msgsEl.addEventListener('touchstart',()=>{if(pinT){clearInterval(pinT);pinT=null}},{passive:true});
@@ -161,8 +165,8 @@ O.chatInit=root=>{
   bus.on('part-removed',(sid,m,pid)=>{dropTimer(pid);const e=partEls.get(pid);if(e){e.remove();partEls.delete(pid)}});
   bus.on('status',sid=>{const st=S.status[sid];if(O._fallback&&O._fallback.sid===sid&&(!st||st.type==='idle'))O._fallback=null;if(sid===S.sid){renderStatus();updateSend();syncAgentPulse();
     // status flips can change placeholders / auto-fold state without any part change
-    const last=O.lastAssistant&&O.lastAssistant(sid);
-    if(last){const el=msgEls.get(last.msg.info.id);if(el){el._sig='';ensureMsg(last.msg)}}
+    const last=O.lastAssistantMsg&&O.lastAssistantMsg(sid);
+    if(last){const el=msgEls.get(last.info.id);if(el){el._sig='';ensureMsg(last)}}
   }if(O.mm.run)renderMmProgress()});
   bus.on('perm',renderDock);bus.on('todo',sid=>{if(sid===S.sid)renderTodos()});
   bus.on('queue',sid=>{if(sid===S.sid)renderQueueBar()});
@@ -390,8 +394,13 @@ const pinBottom=ms=>{
     if(Date.now()>until){clearInterval(pinT);pinT=null;return}
     if(!stick){clearInterval(pinT);pinT=null;return}
     suppressScroll=true;
-    msgsEl.scrollTop=msgsEl.scrollHeight;
-    requestAnimationFrame(()=>{suppressScroll=false});
+    requestAnimationFrame(()=>{
+      // already pinned: reading scrollHeight already forces a layout, skip the write when nothing moves
+      const t=msgsEl.scrollHeight-msgsEl.clientHeight;
+      if(Math.abs(msgsEl.scrollTop-t)<1){suppressScroll=false;return}
+      msgsEl.scrollTop=msgsEl.scrollHeight;
+      requestAnimationFrame(()=>{suppressScroll=false});
+    });
   },100);
 };
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
@@ -483,9 +492,13 @@ function agentCard(){
 // ---- pinch-to-zoom font size (44) ----
 function initPinch(){
   let d0=0,fs0=0,pinching=false;
+  // Pinch prevention is only needed while two fingers are down: attach the blocking listener
+  // for that window only, so the ordinary (passive) touchmove path stays scroll-friendly.
+  const blockPinch=e=>{if(e.cancelable)e.preventDefault()};
   msgsEl.addEventListener('touchstart',e=>{
     if(e.touches.length===2){
       pinching=true;
+      msgsEl.addEventListener('touchmove',blockPinch,{passive:false});
       const dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;
       d0=Math.hypot(dx,dy);fs0=S.opts.fs||14;
     }
@@ -498,9 +511,8 @@ function initPinch(){
     const fs=Math.max(11,Math.min(24,Math.round(fs0*d/d0)));
     if(fs!==S.opts.fs){S.opts.fs=fs;document.documentElement.style.setProperty('--fs',fs+'px');
       if(fsTip)fsTip.textContent=fs+'px';}
-    if(e.cancelable)e.preventDefault();
-  },{passive:false});
-  const end=()=>{if(!pinching)return;pinching=false;O.saveOpts();
+  },{passive:true});
+  const end=()=>{if(!pinching)return;pinching=false;msgsEl.removeEventListener('touchmove',blockPinch);O.saveOpts();
     if(fsTip){fsTip.classList.add('show');clearTimeout(fsTip._t);fsTip._t=setTimeout(()=>fsTip.classList.remove('show'),900)}};
   msgsEl.addEventListener('touchend',end);
   msgsEl.addEventListener('touchcancel',end);
@@ -800,7 +812,7 @@ function msgSig(m){
   const tail=t=>{t=String(t||'');let x=t.length;for(let k=Math.max(0,t.length-48);k<t.length;k++)x=(x*31+t.charCodeAt(k))|0;return x};
   for(const p of m.parts){
     if(p.type==='text'||p.type==='reasoning'){const t=String(p.text||p.reasoning||'');s+='|'+p.id+':'+t.length+':'+tail(t)+':'+(p.time&&p.time.end?1:0)}
-    else if(p.type==='tool'){const st=p.state||{};s+='|'+p.id+':'+(st.status||'')+':'+String(st.output!=null?st.output:'').length+':'+((st.metadata&&st.metadata.diff)||'').length+':'+(st.input?JSON.stringify(st.input).length:0)+':'+(st.error?String(st.error).length:0)}
+    else if(p.type==='tool'){const st=p.state||{};const inLen=st.input?(st.input._ocmLen!=null?st.input._ocmLen:(st.input._ocmLen=JSON.stringify(st.input).length)):0;s+='|'+p.id+':'+(st.status||'')+':'+String(st.output!=null?st.output:'').length+':'+((st.metadata&&st.metadata.diff)||'').length+':'+inLen+':'+(st.error?String(st.error).length:0)}
     else s+='|'+p.id+':'+p.type;
   }
   return s;
