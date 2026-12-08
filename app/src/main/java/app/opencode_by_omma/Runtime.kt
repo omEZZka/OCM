@@ -21,6 +21,8 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.SecureRandom
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 object Prefs {
     private fun sp(c: Context) = c.getSharedPreferences("oc", Context.MODE_PRIVATE)
@@ -607,6 +609,53 @@ object Runtime {
                 }
                 if (changed) f.writeText(obj.toString(2))
             }
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Pushes the on-disk provider definitions into the RUNNING server. The server caches its
+     * resolved global config, so rewriting opencode.json alone leaves it talking to the old shim
+     * port: every request (parallel subagent calls included) then fails with a connect error until
+     * the next restart. PATCH /global/config invalidates that cache and re-creates the instances.
+     */
+    fun hotReloadProviders(c: Context, uid: String) {
+        try {
+            val port = ServerState.port
+            val pw = ServerState.password
+            val shim = ProxyShim.currentPort(c)
+            if (port <= 0 || pw.isEmpty() || shim <= 0) return
+            val f = File(home(c, uid), ".config/opencode/opencode.json")
+            if (!f.exists()) return
+            val obj = try { org.json.JSONObject(ProxyShim.stripJsoncPublic(f.readText())) } catch (_: Exception) { return }
+            val prov = obj.optJSONObject("provider") ?: return
+            val patch = org.json.JSONObject()
+            val it = prov.keys()
+            while (it.hasNext()) {
+                val id = it.next()
+                val p = prov.optJSONObject(id) ?: continue
+                val base = p.optJSONObject("options")?.optString("baseURL", "") ?: ""
+                if (!base.contains("127.0.0.1:$shim")) continue
+                patch.put(id, p)
+            }
+            if (patch.length() == 0) return
+            // HttpURLConnection rejects PATCH on Android, so this goes through OkHttp.
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val json = "application/json; charset=utf-8".toMediaType()
+            val patchReq = okhttp3.Request.Builder()
+                .url("http://127.0.0.1:$port/global/config")
+                .header("Authorization", basic(pw))
+                .patch(org.json.JSONObject().put("provider", patch).toString().toRequestBody(json))
+                .build()
+            try { client.newCall(patchReq).execute().use { } } catch (_: Exception) {}
+            val disposeReq = okhttp3.Request.Builder()
+                .url("http://127.0.0.1:$port/instance/dispose")
+                .header("Authorization", basic(pw))
+                .post("null".toRequestBody(json))
+                .build()
+            try { client.newCall(disposeReq).execute().use { } } catch (_: Exception) {}
         } catch (_: Exception) {}
     }
 

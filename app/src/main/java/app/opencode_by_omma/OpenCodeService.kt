@@ -71,6 +71,7 @@ class OpenCodeService : Service() {
                 WidgetUpdater.idle(this)
                 ServerTileService.sync(this)
                 startWatcher(port, pw)
+                startShimWatchdog(uid)
                 p.waitFor()
                 ServerState.ready = false
                 ServerState.phase = "down"
@@ -114,6 +115,29 @@ class OpenCodeService : Service() {
 
     @Volatile private var watcherGen = 0
     @Volatile private var watcherConn: HttpURLConnection? = null
+
+    /**
+     * The shim is the only route for every LLM request: when its accept loop dies, the running
+     * server keeps calling a dead port and every turn — parallel subagent calls above all — fails
+     * with "ENOSYS / ECONNRESET" until the next restart. Probe it and heal it in place.
+     */
+    private fun startShimWatchdog(uid: String) {
+        thread(isDaemon = true) {
+            while (!stopping && ServerState.ready) {
+                try { Thread.sleep(10_000) } catch (_: InterruptedException) { return@thread }
+                if (stopping || !ServerState.ready) break
+                try {
+                    val (p, changed) = ProxyShim.ensure(this, uid)
+                    if (p > 0 && changed) {
+                        // The server still points at the old port: rewrite the config and push it
+                        // through the hot-reload path so requests recover without a restart.
+                        Runtime.rewriteOpenAiProviders(this, uid)
+                        Runtime.hotReloadProviders(this, uid)
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
 
     private fun startWatcher(port: Int, pw: String) {
         // Interrupting the previous thread does not unblock a socket read, so an old watcher could

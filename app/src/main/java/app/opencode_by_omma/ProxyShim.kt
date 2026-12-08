@@ -20,6 +20,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 
 /**
  * Local Responses -> Chat Completions bridge.
@@ -57,6 +58,8 @@ object ProxyShim {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var running = false
     @Volatile private var port = 0
+    @Volatile private var stopping = false
+    @Volatile private var probeFails = 0
 
     fun currentPort(c: Context): Int {
         if (port > 0) return port
@@ -70,9 +73,42 @@ object ProxyShim {
         return if (p > 0) "http://127.0.0.1:$p" else ""
     }
 
+    /** The accept loop is alive and its socket is still bound. */
+    fun healthy(): Boolean {
+        val ss = server
+        return running && ss != null && ss.isBound && !ss.isClosed
+    }
+
+    /** Real check: the port accepts a TCP connection right now. */
+    fun accepts(): Boolean {
+        val p = port
+        if (p <= 0) return false
+        return try {
+            Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", p), 400); true }
+        } catch (_: Exception) { false }
+    }
+
+    /** Restart the shim when its accept loop died. Returns the port and whether it changed. */
+    @Synchronized
+    fun ensure(c: Context, uid: String): Pair<Int, Boolean> {
+        val before = port
+        if (healthy()) {
+            if (accepts()) { probeFails = 0; return before to false }
+            // A full accept backlog can refuse a probe for a moment: restarting the shim would cut
+            // live streams, so only act when the port stays unreachable.
+            probeFails++
+            if (probeFails < 3) return before to false
+        }
+        probeFails = 0
+        try { stop() } catch (_: Exception) {}
+        val p = try { start(c, uid) } catch (_: Exception) { 0 }
+        return p to (p != before)
+    }
+
     @Synchronized
     fun start(c: Context, uid: String): Int {
-        if (running && port > 0) return port
+        if (running && port > 0 && server?.isClosed == false) return port
+        stopping = false
         val preferred = Prefs.get(c, PREF_PORT).toIntOrNull() ?: 0
         var candidate: ServerSocket? = null
         if (preferred in 1024..65535) {
@@ -88,17 +124,39 @@ object ProxyShim {
         port = ss.localPort
         running = true
         Prefs.put(c, PREF_PORT, port.toString())
-        pool.execute {
-            while (running) {
+        pool.execute { acceptLoop(c, uid, ss) }
+        return port
+    }
+
+    private fun acceptLoop(c: Context, uid: String, ss: ServerSocket) {
+        try {
+            while (running && server === ss && !ss.isClosed) {
                 val s = try { ss.accept() } catch (_: Exception) { break }
-                pool.execute { handle(c, uid, s) }
+                // A rejected task must never take the loop down with it: the shim is the only route
+                // for every LLM request, so a dead loop means every turn and every parallel subagent
+                // call fails to connect until the next server restart.
+                try { pool.execute { handle(c, uid, s) } } catch (_: Exception) { try { s.close() } catch (_: Exception) {} }
+            }
+        } catch (_: Exception) {
+        } finally {
+            if (server === ss) {
+                running = false
+                server = null
+                try { ss.close() } catch (_: Exception) {}
+                if (!stopping) {
+                    // Self-heal: re-bind the same port so the running server keeps working.
+                    thread(isDaemon = true) {
+                        try { Thread.sleep(300) } catch (_: InterruptedException) { return@thread }
+                        if (!running && !stopping) try { start(c, uid) } catch (_: Exception) {}
+                    }
+                }
             }
         }
-        return port
     }
 
     @Synchronized
     fun stop() {
+        stopping = true
         running = false
         try { server?.close() } catch (_: Exception) {}
         server = null
