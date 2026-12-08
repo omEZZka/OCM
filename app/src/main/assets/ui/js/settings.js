@@ -257,6 +257,9 @@ O.openSettings=()=>{
   panes.agent.append(h('div',{class:'settings-section-title'},O.tr('Agents, MCP & Rules','Агенты, MCP и правила')));
   const agentCard=h('div',{class:'settings-card'});
   agentCard.append(
+    O.toggleRow('shield',O.tr('Allow all agent actions','Разрешить все действия агента'),
+      O.tr('Automatically approve tool requests, including shell commands and file changes.','Автоматически подтверждать запросы инструментов, включая команды и изменения файлов.'),
+      O.autoApproveAgentActions(),O.setAutoApproveAgentActions),
     O.listRow('doc',O.tr('Agents & Rules','Агенты и правила'),O.tr('Modes, subagents, AGENTS.md rules, skills — create with AI','Режимы, субагенты, правила AGENTS.md, навыки — создание с ИИ'),O.icon('chevR'),()=>O.openAgentsRules()),
     O.listRow('plus',O.tr('New mode / agent','Новый режим / агент'),O.tr('Describe the result — AI writes the prompt','Опишите результат — ИИ напишет промпт'),O.icon('chevR'),()=>O.openAgentEditor('primary',null)),
     O.listRow('server',O.tr('MCP Servers','Серверы MCP'),O.tr('Configure tools and integrations','Добавить, изменить, подключить'),O.icon('chevR'),()=>O.openMcp()),

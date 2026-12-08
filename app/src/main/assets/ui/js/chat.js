@@ -201,17 +201,13 @@ O.chatInit=root=>{
       }
     }
     flushPartTimers();
-    // final exact pass: streaming used throttled renders, the settled message must be exact.
-    // FIX (turn merge): merged cards must re-sync as a whole turn, not per source message —
-    // otherwise a settled pack kept stale streaming text of its merged parts.
-    const seenEls=new Set();
-    for(const m of (S.sid?O.msgs(S.sid).list:[])){
-      const el=msgEls.get(m.info.id);if(!el||seenEls.has(el))continue;
-      seenEls.add(el);
-      if(m.info.role==='assistant'&&toolView()!=='cards'){
-        el._sig='';ensureMsg(m);continue;
+    for(const el of partEls.values()){
+      const p=el._p;
+      if(!p)continue;
+      if(p.type==='text'&&el.classList.contains('p-text')&&!el._final){dropTimer(p.id);render(el,true)}
+      if(p.type==='reasoning'&&el._d&&!el._d.lastChild._final){
+        dropTimer(p.id);renderR(el,el._d.lastChild,true);
       }
-      for(const p of m.parts){const pe=partEls.get(p.id);if(pe&&(p.type==='text'||p.type==='reasoning')){pe._t=null;fillPart(pe,p,m,false)}}
     }
   });
 
@@ -665,7 +661,7 @@ function renderAll(){
   const restored=!active&&restoreReadPos();
   if(!restored){stick=true;scrollEnd(true);pinBottom(active?15000:(list.length>60?6000:4000))}
   scheduleSticky();syncAgentPulse();
-  renderDock();renderStatus();renderRecovery();renderRevert();renderTodos();updateSend();updateChips()}
+  renderDock();renderStatus();renderRecovery();renderRevert();renderTodos();renderQueueBar();updateChips()}
 
 function maybeLoadOlder(){
   if(loadingOlder||!pendingHead.length)return;
@@ -1236,13 +1232,15 @@ function getMsgDiff(m){
   return{added,deleted,found};
 }
 
-function render(el){
-  const p=el._p;if(el._t===p.text)return;el._t=p.text;
+function render(el,settled=false){
+  const p=el._p;
+  const done=settled||!!(p.time&&p.time.end);
+  if(el._t===p.text&&(el._final||!done))return;
+  el._t=p.text;el._final=done;
   let cleanText=p.text||'';
   // Strip trailing "+N -M" line from text so it is not duplicated above the badge!
   cleanText=cleanText.replace(/(?:\r?\n)+\s*[+]\d+\s+[-]\d+\s*$/g,'');
   // Streaming parts render on a short cadence; the completed message is rendered once, exactly.
-  const done=!!(p.time&&p.time.end);
   O.mdInto(el,cleanText,{final:done});
   // Live typing cursor (01): a glowing caret at the end of the streaming answer.
   if(!done&&O.chatAnim&&O.chatAnim()){
@@ -1251,8 +1249,10 @@ function render(el){
   }
   if(O.initCustomWidgets&&!el.classList.contains('streaming'))O.initCustomWidgets(el);
 }
-function renderR(el,b){const p=el._p;const t=p.text||p.reasoning||p.thinking||'';if(b._t===t)return;b._t=t;
-  const run=!(p.time&&p.time.end);
+function renderR(el,b,settled=false){const p=el._p;const t=p.text||p.reasoning||p.thinking||'';
+  const run=!settled&&!(p.time&&p.time.end);
+  if(b._t===t&&(b._final||run))return;
+  b._t=t;b._final=!run;
   // Live reasoning (38): while thinking, the block opens itself and streams; folds when done.
   O.mdInto(b,t,{final:!run});
   el._d.firstChild.textContent=run?'Думает…':'Размышления';
@@ -2116,7 +2116,7 @@ function updateChips(){
     :(hasT2i&&t2iOn?O.tr('Describe image to generate...','Опишите изображение для генерации...'):O.tr('Chat with OpenCode...','Чат с OpenCode...'));
   updateSend();
 }
-let sendKey='',queueSig='';
+let sendKey='';
 function updateSend(){
   const b=busy(),has=!!ta.value.trim()||!!atts.length;
   // the button only has three states: do not rebuild its icon on every keystroke
@@ -2129,15 +2129,10 @@ function updateSend(){
     sendBtn.disabled=!b&&!has;
     sendBtn.title='';
   }
-  renderQueueBar();
 }
 function renderQueueBar(){
   let bar=comp&&comp.querySelector('.queue-bar');
   const items=O.promptQueue?O.promptQueue(S.sid):[];
-  // reading the queue is a localStorage parse: only touch the DOM when the queue really changed
-  const sig=(S.sid||'')+'|'+items.length+'|'+items.map(i=>i.at).join(',');
-  if(sig===queueSig){if(!items.length&&bar)bar.remove();return}
-  queueSig=sig;
   if(!items.length){if(bar)bar.remove();return}
   if(!bar){bar=h('div',{class:'queue-bar'});comp.querySelector('.cbox').prepend(bar)}
   bar.textContent='';
@@ -2444,8 +2439,11 @@ function saveDraftNow(){
   if(O.setDraftEx)O.setDraftEx(S.sid,{atts:atts.slice(0,8),mentions:mentions.slice(0,20)});
 }
 function draftEx(){return{atts:atts.slice(0,8),mentions:mentions.slice(0,20)}}
-function onInput(){autosize();updateSend();const v=ta.value,pos=ta.selectionStart||0,before=v.slice(0,pos);
-  if(S.sid){clearTimeout(draftTimer);draftTimer=setTimeout(()=>{O.setDraft(S.sid,v);saveDraftNow()},300)}
+let composerFrame=0;
+function onInput(){
+  if(!composerFrame)composerFrame=requestAnimationFrame(()=>{composerFrame=0;autosize();updateSend()});
+  const v=ta.value,pos=ta.selectionStart||0,before=v.slice(0,pos),sid=S.sid;
+  if(sid){clearTimeout(draftTimer);draftTimer=setTimeout(()=>{if(S.sid===sid){O.setDraft(sid,v);saveDraftNow()}},300)}
   const sm=/^\/(\S*)$/.exec(before);
   if(sm){const q=sm[1].toLowerCase();
     const srv=(S.commands||[]).filter(c=>!BUILTINS.some(b=>b.n===c.name)).map(c=>({t:'/'+c.name,d:c.description||'Пользовательская команда',icon:O.icon('slash'),f:c.name,pick:()=>{ta.value='/'+c.name+' ';ta.focus();onInput()}}));

@@ -132,15 +132,12 @@ const mergePart=(cur,next)=>{
   }
   return out;
 };
-// Cheap content signature of a part: lengths plus a hash of the tail, so a snapshot part that did
-// not change can be skipped by the periodic resync without re-running mergePart.
-const hashTail=t=>{t=String(t||'');let x=t.length;for(let k=Math.max(0,t.length-64);k<t.length;k++)x=(x*31+t.charCodeAt(k))|0;return x};
-const partSig=p=>{
-  const st=p.state;
-  return p.type+'|'+(p.tool||'')+'|'+hashTail(p.text)+'|'+hashTail(p.reasoning)+'|'+hashTail(p.thinking)+'|'+
-    (st?(st.status||'')+':'+hashTail(st.output)+':'+(st.input?JSON.stringify(st.input).length:0)+':'+(st.metadata?JSON.stringify(st.metadata).length:0)+':'+(st.error?String(st.error).length:0):'')+
-    '|'+(p.time&&p.time.end?1:0);
-};
+function sameJson(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const keys=Object.keys(a);
+  return keys.length===Object.keys(b).length&&keys.every(k=>Object.prototype.hasOwnProperty.call(b,k)&&sameJson(a[k],b[k]));
+}
 O.upsertPart=part=>{const s=O.msgs(part.sessionID);let m=s.idx.get(part.messageID);
   if(!m)m=O.upsertMsg({id:part.messageID,sessionID:part.sessionID,role:'assistant',time:{created:Date.now()}});
   if(m.local){m.parts=[];m.local=false}
@@ -171,20 +168,13 @@ const writeMsgs=sid=>{
   const lastPage=pages?older.slice((pages-1)*ARCH):[];
   const sig=pages+':'+(older.length?older[older.length-1].info.id:'')+':'+lastPage.length+':'+(lastPage.length&&lastPage[lastPage.length-1].parts?lastPage[lastPage.length-1].parts.length:0);
   const unchanged=prevSig.get(sid)===sig;
-  // The hot window is structured-cloned on every save (tool outputs and base64 attachments
-  // included). Skip the put when the tail of the session did not change since the last write.
-  const tail=list.length?list[list.length-1]:null;
-  const hotSig=list.length+':'+(tail?tail.info.id:'')+':'+(tail?tail.parts.length:0)+':'+(tail?tail.parts.reduce((a,p)=>a+String(p.text||'').length+String((p.state&&p.state.output)||'').length,0):0);
-  const hotPrev=writeMsgs._hot||(writeMsgs._hot=new Map());
-  const hotSame=hotPrev.get(sid)===hotSig;
   return tx('readwrite',(s,res,t)=>{
-    t.oncomplete=()=>res(true);t.onabort=t.onerror=()=>res(false);
+    t.oncomplete=()=>{prevSig.set(sid,sig);res(true)};t.onabort=t.onerror=()=>res(false);
     if(!unchanged){
       for(let p=0;p<pages;p++)s.put(older.slice(p*ARCH,(p+1)*ARCH).map(m=>({info:m.info,parts:m.parts})),pageKey(sid,p));
       s.put(pages,'msgs:'+sid+':pages');
-      prevSig.set(sid,sig);
     }
-    if(!hotSame){s.put(hot,'msgs:'+sid);hotPrev.set(sid,hotSig)}
+    s.put(hot,'msgs:'+sid);
   }).catch(()=>false);
 };
 // Loads hot window plus every archive page, oldest first, and prunes duplicates.
@@ -228,15 +218,8 @@ O.dropCachedMsgs=async sid=>{
   for(let p=0;p<pages;p++)await O.kv.del(pageKey(sid,p));
   await O.kv.del('msgs:'+sid+':pages');
 };
-// Trailing-max debounce: a continuous stream of part events used to reset the 2s timer forever, so
-// nothing was persisted while the agent worked and one huge write landed exactly when the user
-// started interacting again.
-const saveAt=new Map();
 const saveMsgs=sid=>{
   if(!sid)return;
-  const now=Date.now(),last=saveAt.get(sid)||0;
-  if(saveTimers.has(sid)&&now-last<2000)return; // a write is already scheduled and recent enough
-  if(now-last>=2000)saveAt.set(sid,now);
   const prev=saveTimers.get(sid);if(prev)clearTimeout(prev);
   saveTimers.set(sid,setTimeout(()=>{
     saveTimers.delete(sid);
@@ -257,46 +240,43 @@ const trimStore=()=>{if(M.size<=24)return;
 
 // ---- server events ----
 let liveSyncTimer=null,lastEventAt=0;
+const pendingSync=new Map();
 O.syncSessionMessages=async(sid)=>{
   if(!sid||sid!==S.sid)return;
+  if(pendingSync.has(sid))return pendingSync.get(sid);
+  const job=syncMessages(sid);
+  pendingSync.set(sid,job);
+  try{await job}finally{pendingSync.delete(sid)}
+};
+async function syncMessages(sid){
+  const store=O.msgs(sid);
   try{
     const arr=await api('GET','/session/'+sid+'/message',null,{timeout:15000,dir:O.sessionDir(sid)});
-    if(!Array.isArray(arr))return;
+    if(!Array.isArray(arr)||M.get(sid)!==store)return;
     // Periodically the UI pulls the whole message list as a safety net. That snapshot can be a
     // little behind the live deltas, so parts are merged (see mergePart) instead of replaced.
     let changed=false;
-    const store=O.msgs(sid);
     for(const m of arr){
       if(!m||!m.info)continue;
       const prev=store.idx.get(m.info.id);
-      const prevN=prev?prev.parts.length:-1;
-      O.upsertMsg(m.info);
+      if(!prev||!sameJson(prev.info,m.info)){O.upsertMsg(m.info);changed=true}
       if(Array.isArray(m.parts)){
+        const known=new Map(!prev||prev.local?[]:prev.parts.map(p=>[p.id,p]));
         for(const pt of m.parts){
           if(!pt||!pt.id)continue;
-          // An unchanged snapshot part needs no merge: the old loop re-ran mergePart (including the
-          // growing-text prefix scan) for every part of every message on every poll.
-          const have=prev?prev.parts.find(x=>x.id===pt.id):null;
-          const src=pt._ocmSrc||(pt._ocmSrc=partSig(pt));
-          if(have&&have._ocmSrc===src)continue;
+          const have=known.get(pt.id);
+          if(sameJson(have,pt))continue;
           O.upsertPart(pt);
-          const cur=store.idx.get(m.info.id);
-          const fresh=cur?cur.parts.find(x=>x.id===pt.id):null;
-          if(fresh)fresh._ocmSrc=src;
           changed=true;
         }
       }
-      const now=store.idx.get(m.info.id);
-      if(now&&now.parts.length!==prevN)changed=true;
     }
     // Incremental merge only. Emitting 'open' here re-rendered the whole chat and force-scrolled
     // to the bottom every 3 s while the user was reading above (the "yanked down" bug).
-    // The resync itself counts as fresh data: it feeds the SSE watchdog below.
-    if(changed)lastEventAt=Date.now();
     if(sid===S.sid&&changed)bus.emit('resync',sid);
-    saveMsgs(sid);
+    if(changed)saveMsgs(sid);
   }catch(e){}
-};
+}
 O.startLiveSync=(sid)=>{
   if(liveSyncTimer)return;
   let busy=false;
@@ -304,14 +284,15 @@ O.startLiveSync=(sid)=>{
   // blip), and without any polling the UI never noticed the agent started until a restart.
   let ticks=0;
   liveSyncTimer=setInterval(async()=>{
-    if(busy)return; // a slow status request used to overlap with the next tick
-    const st0=S.status[S.sid];
+    if(busy||S.sid!==sid)return;
+    const st0=S.status[sid];
     const isIdle=!st0||st0.type==='idle';
     ticks++;
     if(isIdle&&ticks%2!==0)return; // idle: check every 6s, busy: every 3s
     // FREEZE WATCHDOG: the agent is "busy" but no SSE data arrived for 12+ seconds — the stream
     // died silently (proot socket freeze after backgrounding). Kick it and pull a snapshot now,
     // instead of letting the chat sit frozen mid-task until a manual restart.
+    const streamStale=!lastEventAt||Date.now()-lastEventAt>8000;
     if(!isIdle&&lastEventAt&&Date.now()-lastEventAt>12000){
       lastEventAt=Date.now(); // one kick per window; the sync below re-arms it if data flows
       try{OC.sseStart()}catch(_){}
@@ -321,17 +302,18 @@ O.startLiveSync=(sid)=>{
       if(!S.sid){O.stopLiveSync();return}
       try{
         const stMap=await api('GET','/session/status',null,{timeout:4000});
-        if(stMap){
+        if(stMap&&S.sid===sid){
+          const previous=S.status[sid];
           let changed=false;
           for(const k in stMap){
             const ns=normStatus(stMap[k]),old=S.status[k];
             if(!old||old.type!==ns.type){S.status[k]=ns;if(k===S.sid)changed=true}
           }
           if(!stMap[S.sid]||normStatus(stMap[S.sid]).type==='idle'){
-            const was=S.status[S.sid];
             S.status[S.sid]={type:'idle'};
-            if(was&&was.type!=='idle'){
+            if(previous&&previous.type!=='idle'){
               bus.emit('status',S.sid);
+              bus.emit('idle',sid);
               const fl=O.inflight&&O.inflight();if(fl&&fl.sid===S.sid)O.clearInflight();
               O.syncSessionMessages(S.sid);
             }
@@ -341,7 +323,7 @@ O.startLiveSync=(sid)=>{
             if(changed)bus.emit('status',S.sid);
             // The full-transcript pull is only that safety net: while the SSE stream is alive it
             // re-fetched, re-parsed and re-merged the whole session every 3s, which froze long chats.
-            if(!lastEventAt||Date.now()-lastEventAt>8000)await O.syncSessionMessages(S.sid);
+            if(streamStale)await O.syncSessionMessages(S.sid);
           }
         }
       }catch(_){}
@@ -409,7 +391,11 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
     break}
   case'session.idle':{
     // flush any coalesced delta so the settled answer is complete
-    try{for(const [k,rec] of [...deltaQ]){if(rec.t)clearTimeout(rec.t);deltaQ.delete(k);bus.emit('part',p.sessionID,rec.m,rec.pt)}}catch(_){}
+    for(const [k,rec] of deltaQ){
+      if(rec.m.info.sessionID!==p.sessionID)continue;
+      if(rec.t)clearTimeout(rec.t);
+      deltaQ.delete(k);bus.emit('part',p.sessionID,rec.m,rec.pt);
+    }
     const was=S.status[p.sessionID];
     S.status[p.sessionID]={type:'idle'};bus.emit('status',p.sessionID);
     if(activeWork.has(p.sessionID)){activeWork.delete(p.sessionID);O.markSessionUnread(p.sessionID)}
@@ -443,7 +429,10 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
     if(m.info&&m.info.role==='assistant')O.markSessionUnread(p.sessionID,m.info.id);
     emitPartCoalesced(p.sessionID,m,pt,p.sessionID+'|'+p.messageID+'|'+p.partID);break}
   case'message.part.removed':{const m=O.msgs(p.sessionID).idx.get(p.messageID);if(m){m.parts=m.parts.filter(x=>x.id!==p.partID);bus.emit('part-removed',p.sessionID,m,p.partID)}break}
-  case'permission.updated':case'permission.asked':{const q=normPerm(p);if(!S.perms.some(x=>x.id===q.id))S.perms.push(q);bus.emit('perm');break}
+  case'permission.updated':case'permission.asked':{
+    const q=normPerm(p);q.directory=o.directory&&o.directory!=='global'?o.directory:S.dir;
+    if(!q.id||S.perms.some(x=>x.id===q.id))break;
+    S.perms.push(q);bus.emit('perm');break}
   case'permission.replied':{const id=p.permissionID||p.requestID||p.id;S.perms=S.perms.filter(x=>x.id!==id);bus.emit('perm');break}
   case'question.asked':{if(!S.questions.some(x=>x.id===p.id))S.questions.push(p);bus.emit('perm');break}
   case'question.replied':case'question.rejected':{const id=p.requestID||p.id;S.questions=S.questions.filter(x=>x.id!==id);bus.emit('perm');break}
@@ -921,18 +910,22 @@ O.importSessionJson=text=>{
 // Draft persistence per session (text + attachments + mentions survive restarts)
 O.getDraft=sid=>O.store.get('draft.'+sid,'');
 O.setDraft=(sid,text)=>{if(!sid)return;O.store.set('draft.'+sid,text)};
-O.clearDraft=sid=>{if(!sid)return;O.store.remove('draft.'+sid);O.kv.del('draftEx:'+sid);draftExSig.delete(sid)};
+O.clearDraft=sid=>{if(!sid)return;O.store.remove('draft.'+sid);O.kv.del('draftEx:'+sid);draftExtras.delete(sid)};
 O.getDraftEx=sid=>O.kv.get('draftEx:'+sid);
 // Attachments are base64 and can be megabytes each: writing them into IndexedDB on every typing
 // pause structured-cloned the whole payload again. Skip the write while nothing actually changed.
-const draftExSig=new Map();
+const draftExtras=new Map();
 O.setDraftEx=(sid,ex)=>{
   if(!sid)return;
   const atts=(ex&&ex.atts)||[],mentions=(ex&&ex.mentions)||[];
-  if(!atts.length&&!mentions.length){if(draftExSig.get(sid)!==''){draftExSig.set(sid,'');O.kv.del('draftEx:'+sid)}return}
-  const sig=atts.map(a=>((a&&a.url)?a.url.length:0)+':'+((a&&a.filename)||'')).join(',')+'|'+mentions.map(m=>m.tok).join(',');
-  if(draftExSig.get(sid)===sig)return;
-  draftExSig.set(sid,sig);O.kv.set('draftEx:'+sid,ex);
+  const previous=draftExtras.get(sid);
+  if(previous&&sameJson(previous.atts,atts)&&sameJson(previous.mentions,mentions))return;
+  const saved={atts:atts.map(a=>({...a})),mentions:mentions.slice()};
+  draftExtras.delete(sid);
+  draftExtras.set(sid,saved);
+  if(draftExtras.size>4)draftExtras.delete(draftExtras.keys().next().value);
+  const write=atts.length||mentions.length?O.kv.set('draftEx:'+sid,saved):O.kv.del('draftEx:'+sid);
+  write.then(ok=>{if(!ok&&draftExtras.get(sid)===saved)draftExtras.delete(sid)});
 };
 
 // ---- inflight turn journal: survive an app kill mid-generation ----
@@ -1706,7 +1699,8 @@ O.loadSessions=async()=>{
   try{const st=await api('GET','/session/status');for(const k in st)S.status[k]=normStatus(st[k])}catch{}
   bus.emit('sessions')};
 O.loadPending=async()=>{
-  try{const p=await api('GET','/permission');S.perms=(p||[]).map(normPerm)}catch{}
+  const dir=S.dir;
+  try{const p=await api('GET','/permission',null,{dir});if(S.dir===dir)S.perms=(p||[]).map(x=>Object.assign(normPerm(x),{directory:dir}))}catch{}
   try{const q=await api('GET','/question');S.questions=q||[]}catch{}
   bus.emit('perm')};
 O.openSession=async(sid,fresh)=>{
@@ -1865,9 +1859,35 @@ O.lastAssistantMsg=(sid)=>{
 };
 
 O.replyPermission=async(p,r)=>{
-  const tries=[()=>api('POST','/permission/'+p.id+'/reply',{reply:r}),()=>api('POST','/session/'+p.sessionID+'/permissions/'+p.id,{response:r}),()=>api('POST','/api/session/'+p.sessionID+'/permission/'+p.id+'/reply',{reply:r})];
+  const opt={dir:p.directory||O.sessionDir(p.sessionID)};
+  const tries=[()=>api('POST','/permission/'+p.id+'/reply',{reply:r},opt),()=>api('POST','/session/'+p.sessionID+'/permissions/'+p.id,{response:r},opt),()=>api('POST','/api/session/'+p.sessionID+'/permission/'+p.id+'/reply',{reply:r},opt)];
   for(const t of tries){try{await t();S.perms=S.perms.filter(x=>x.id!==p.id);bus.emit('perm');return}catch(e){if(e.status!==404&&e.status!==405&&e.status!==400)throw e}}
   throw new Error('Ответ на разрешение не поддерживается этой версией сервера')};
+
+// Approve each request once, so turning the setting off needs no server-side permission reset.
+const AUTO_APPROVE_KEY='autoApproveAgentActions';
+let autoApprove=O.store.get(AUTO_APPROVE_KEY,false)===true;
+const autoReplies=new WeakSet();
+const replyingIds=new Set();
+O.autoApproveAgentActions=()=>autoApprove;
+O.setAutoApproveAgentActions=enabled=>{
+  autoApprove=enabled;
+  O.store.set(AUTO_APPROVE_KEY,enabled);
+  approvePendingActions();
+};
+function approvePendingActions(){
+  if(!autoApprove||!S.up)return;
+  for(const request of S.perms){
+    if(!request.id||autoReplies.has(request)||replyingIds.has(request.id))continue;
+    autoReplies.add(request);
+    replyingIds.add(request.id);
+    O.replyPermission(request,'once').catch(()=>{
+      // Leave failed requests in the dock for a manual reply.
+    }).finally(()=>replyingIds.delete(request.id));
+  }
+}
+bus.on('perm',approvePendingActions);
+bus.on('conn',approvePendingActions);
 
 // ---- Plugin system ----
 O.plugins=O.store.get('customPlugins',[]);
@@ -1976,7 +1996,7 @@ O.migrateData=async()=>{
 };
 
 // ---- settings export / import (localStorage + opencode.json) ----
-const SETTINGS_SKIP=new Set(['author_token']);
+const SETTINGS_SKIP=new Set(['author_token',AUTO_APPROVE_KEY]);
 O.exportSettings=()=>{
   const ls={};
   try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!k||!k.startsWith('ocm.'))continue;const short=k.slice(4);if(SETTINGS_SKIP.has(short))continue;ls[short]=localStorage.getItem(k)}}catch(_){}
@@ -1988,7 +2008,7 @@ O.importSettings=text=>{
   let o;try{o=JSON.parse(text)}catch(e){throw new Error(O.tr('Invalid JSON','Некорректный JSON'))}
   if(!o||o.format!=='ocm-settings'||typeof o.localStorage!=='object')throw new Error(O.tr('Not an OCM settings file','Это не файл настроек OCM'));
   let n=0;
-  for(const k in o.localStorage){try{localStorage.setItem('ocm.'+k,o.localStorage[k]);n++}catch(_){}}
+  for(const k in o.localStorage){if(k===AUTO_APPROVE_KEY)continue;try{localStorage.setItem('ocm.'+k,o.localStorage[k]);n++}catch(_){}}
   if(typeof o.config==='string'&&o.config.trim()){try{O.native.cfgWrite(o.config)}catch(_){}}
   return n;
 };

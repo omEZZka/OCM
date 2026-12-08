@@ -252,7 +252,7 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
-        checkOpenAppTrigger()
+        triggerWorker.scheduleWithFixedDelay(::checkOpenAppTrigger, 0, 250, java.util.concurrent.TimeUnit.MILLISECONDS)
 
         onBackPressedDispatcher.addCallback(this) {
             web.evaluateJavascript("(window.OCM&&OCM.back&&OCM.back())===true") { r -> if (r != "true") moveTaskToBack(true) }
@@ -421,6 +421,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         webReady = false
+        triggerWorker.shutdownNow()
         ui.removeCallbacksAndMessages(null)
         try { stt?.stop() } catch (_: Exception) {}
         try { tts?.shutdown() } catch (_: Exception) {}
@@ -804,10 +805,9 @@ class MainActivity : ComponentActivity() {
 
     // ---------- OpenApp & Web Preview helpers ----------
 
+    private val triggerWorker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+
     private fun checkOpenAppTrigger() {
-        // The whole probe (mkdirs + stat + the recursive preview copy) runs off the main thread;
-        // only the launch / preview result is posted back to the UI.
-        thread {
         try {
             val root = Runtime.rootfs(this)
             val home = Runtime.home(this, uid())
@@ -821,7 +821,7 @@ class MainActivity : ComponentActivity() {
                     val app = f.readText().trim()
                     f.delete()
                     if (app.isNotEmpty()) {
-                        ui.post { launchApp(app) }
+                        ui.post { if (webReady) launchApp(app) }
                         break
                     }
                 }
@@ -842,8 +842,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } catch (_: Exception) {}
-        ui.postDelayed({ checkOpenAppTrigger() }, 250)
-        }
     }
 
     fun launchApp(target: String): Boolean {
@@ -979,6 +977,7 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
+    @Synchronized
     private fun prepareWebPreview(path: String): String {
         val u = uid()
         val p = path.trim()

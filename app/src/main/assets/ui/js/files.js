@@ -385,8 +385,13 @@ O.buildFileTree=async(root,sid,maxEntries)=>{
   const limit=maxEntries||TREE_MAX_ENTRIES;
   const lines=[];let count=0,truncated=false;
   const seen=new Set();
-  const walk=(path,depth,prefix)=>{
+  let yieldAt=performance.now()+8;
+  const walk=async(path,depth,prefix)=>{
     if(depth>TREE_MAX_DEPTH||count>=limit)return;
+    if(performance.now()>=yieldAt){
+      await new Promise(resolve=>setTimeout(resolve,0));
+      yieldAt=performance.now()+8;
+    }
     const r=O.native.ls(path);
     if(!r||r.ok===false||!r.items||!r.items.length)return;
     const items=r.items.slice().sort((a,b)=>{
@@ -405,7 +410,7 @@ O.buildFileTree=async(root,sid,maxEntries)=>{
         seen.add(p);
         lines.push(prefix+branch+it.name+'/');
         count++;
-        walk(p,depth+1,prefix+(last?'   ':'│  '));
+        await walk(p,depth+1,prefix+(last?'   ':'│  '));
       }else{
         if(TREE_BIN.test(it.name))continue;
         lines.push(prefix+branch+it.name);
@@ -413,7 +418,7 @@ O.buildFileTree=async(root,sid,maxEntries)=>{
       }
     }
   };
-  walk(root,0,'');
+  await walk(root,0,'');
   const text=lines.length?lines.join('\n'):'(empty)';
   const tree={sid,dir:root,at:Date.now(),count,truncated,text:text+(truncated?'\n… (truncated)':'')};
   if(O.setFileTreeFor)O.setFileTreeFor(sid,tree);
