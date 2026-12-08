@@ -109,11 +109,24 @@ O.md=t=>{try{return DOMPurify.sanitize(marked.parse(t||'',MD_OPTS),PURIFY_CFG)}c
 O.enhance=(el,opts)=>{
   const lite=opts&&opts.lite;
   const shownMedia=new Set();
+  // Wrapping a code block is cheap, highlighting it is not: collect the snippets and highlight
+  // them in small slices so a long answer never blocks a frame (typing, taps, scrolling).
+  const toHl=[];
   el.querySelectorAll('pre').forEach(pre=>{if(pre.dataset.e||pre.closest('.codeblock'))return;pre.dataset.e='1';
     const code=pre.querySelector('code');const lang=((code&&code.className.match(/language-([\w+#-]+)/))||[])[1]||'';
-    if(code&&window.hljs&&!lite){try{hljs.highlightElement(code)}catch{}}
+    if(code&&window.hljs&&!lite)toHl.push(code);
     const wrap=h('div',{class:'codeblock'},h('div',{class:'code-bar'},h('span',null,lang||'текст'),h('button',{class:'ibtn s','data-copy':'1'},O.icon('copy'))));
     pre.replaceWith(wrap);wrap.append(pre)});
+  if(toHl.length){
+    const total=toHl.reduce((a,c)=>a+c.textContent.length,0);
+    if(toHl.length<=3&&total<8000){toHl.forEach(c=>{try{hljs.highlightElement(c)}catch{}})}
+    else{
+      let i=0;
+      const step=()=>{const end=Math.min(i+2,toHl.length);for(;i<end;i++){try{hljs.highlightElement(toHl[i])}catch{}}
+        if(i<toHl.length)setTimeout(step,0)};
+      setTimeout(step,0);
+    }
+  }
   // Mermaid diagrams (```mermaid blocks) render offline once the part is final
   if(!lite&&O.renderDiagrams)O.renderDiagrams(el);
 
@@ -260,10 +273,14 @@ O.mdInto=(el,t,opts)=>{
   }
   const now=Date.now();
   const gap=now-st.at;
-  const cadence=O.fastMode&&O.fastMode()?120:160;
+  // Every tick re-parses the whole answer: slow the cadence down for long answers so keystrokes,
+  // taps and scrolling are not queued behind a multi-hundred-millisecond markdown pass.
+  const base=O.fastMode&&O.fastMode()?120:160;
+  const len=st.txt?st.txt.length:0;
+  const cadence=len>12000?base*3:(len>4000?base*2:base);
   if(gap>=cadence){apply();return}
   if(st.timer)return; // a render is already scheduled; it will pick up st.txt
-  st.timer=setTimeout(apply,cadence-gap);
+  st.timer=setTimeout(apply,Math.max(0,cadence-gap));
 };
 
 // ---- diff ----

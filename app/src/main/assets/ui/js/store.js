@@ -132,6 +132,15 @@ const mergePart=(cur,next)=>{
   }
   return out;
 };
+// Cheap content signature of a part: lengths plus a hash of the tail, so a snapshot part that did
+// not change can be skipped by the periodic resync without re-running mergePart.
+const hashTail=t=>{t=String(t||'');let x=t.length;for(let k=Math.max(0,t.length-64);k<t.length;k++)x=(x*31+t.charCodeAt(k))|0;return x};
+const partSig=p=>{
+  const st=p.state;
+  return p.type+'|'+(p.tool||'')+'|'+hashTail(p.text)+'|'+hashTail(p.reasoning)+'|'+hashTail(p.thinking)+'|'+
+    (st?(st.status||'')+':'+hashTail(st.output)+':'+(st.input?JSON.stringify(st.input).length:0)+':'+(st.metadata?JSON.stringify(st.metadata).length:0)+':'+(st.error?String(st.error).length:0):'')+
+    '|'+(p.time&&p.time.end?1:0);
+};
 O.upsertPart=part=>{const s=O.msgs(part.sessionID);let m=s.idx.get(part.messageID);
   if(!m)m=O.upsertMsg({id:part.messageID,sessionID:part.sessionID,role:'assistant',time:{created:Date.now()}});
   if(m.local){m.parts=[];m.local=false}
@@ -162,6 +171,12 @@ const writeMsgs=sid=>{
   const lastPage=pages?older.slice((pages-1)*ARCH):[];
   const sig=pages+':'+(older.length?older[older.length-1].info.id:'')+':'+lastPage.length+':'+(lastPage.length&&lastPage[lastPage.length-1].parts?lastPage[lastPage.length-1].parts.length:0);
   const unchanged=prevSig.get(sid)===sig;
+  // The hot window is structured-cloned on every save (tool outputs and base64 attachments
+  // included). Skip the put when the tail of the session did not change since the last write.
+  const tail=list.length?list[list.length-1]:null;
+  const hotSig=list.length+':'+(tail?tail.info.id:'')+':'+(tail?tail.parts.length:0)+':'+(tail?tail.parts.reduce((a,p)=>a+String(p.text||'').length+String((p.state&&p.state.output)||'').length,0):0);
+  const hotPrev=writeMsgs._hot||(writeMsgs._hot=new Map());
+  const hotSame=hotPrev.get(sid)===hotSig;
   return tx('readwrite',(s,res,t)=>{
     t.oncomplete=()=>res(true);t.onabort=t.onerror=()=>res(false);
     if(!unchanged){
@@ -169,7 +184,7 @@ const writeMsgs=sid=>{
       s.put(pages,'msgs:'+sid+':pages');
       prevSig.set(sid,sig);
     }
-    s.put(hot,'msgs:'+sid);
+    if(!hotSame){s.put(hot,'msgs:'+sid);hotPrev.set(sid,hotSig)}
   }).catch(()=>false);
 };
 // Loads hot window plus every archive page, oldest first, and prunes duplicates.
@@ -213,8 +228,15 @@ O.dropCachedMsgs=async sid=>{
   for(let p=0;p<pages;p++)await O.kv.del(pageKey(sid,p));
   await O.kv.del('msgs:'+sid+':pages');
 };
+// Trailing-max debounce: a continuous stream of part events used to reset the 2s timer forever, so
+// nothing was persisted while the agent worked and one huge write landed exactly when the user
+// started interacting again.
+const saveAt=new Map();
 const saveMsgs=sid=>{
   if(!sid)return;
+  const now=Date.now(),last=saveAt.get(sid)||0;
+  if(saveTimers.has(sid)&&now-last<2000)return; // a write is already scheduled and recent enough
+  if(now-last>=2000)saveAt.set(sid,now);
   const prev=saveTimers.get(sid);if(prev)clearTimeout(prev);
   saveTimers.set(sid,setTimeout(()=>{
     saveTimers.delete(sid);
@@ -243,19 +265,29 @@ O.syncSessionMessages=async(sid)=>{
     // Periodically the UI pulls the whole message list as a safety net. That snapshot can be a
     // little behind the live deltas, so parts are merged (see mergePart) instead of replaced.
     let changed=false;
+    const store=O.msgs(sid);
     for(const m of arr){
       if(!m||!m.info)continue;
-      const prev=O.msgs(sid).idx.get(m.info.id);
+      const prev=store.idx.get(m.info.id);
       const prevN=prev?prev.parts.length:-1;
-      const prevLen=prev?prev.parts.reduce((a,p)=>a+String(p.text||'').length+String((p.state&&p.state.output)||'').length,0):-1;
       O.upsertMsg(m.info);
       if(Array.isArray(m.parts)){
-        for(const pt of m.parts) O.upsertPart(pt);
+        for(const pt of m.parts){
+          if(!pt||!pt.id)continue;
+          // An unchanged snapshot part needs no merge: the old loop re-ran mergePart (including the
+          // growing-text prefix scan) for every part of every message on every poll.
+          const have=prev?prev.parts.find(x=>x.id===pt.id):null;
+          const src=pt._ocmSrc||(pt._ocmSrc=partSig(pt));
+          if(have&&have._ocmSrc===src)continue;
+          O.upsertPart(pt);
+          const cur=store.idx.get(m.info.id);
+          const fresh=cur?cur.parts.find(x=>x.id===pt.id):null;
+          if(fresh)fresh._ocmSrc=src;
+          changed=true;
+        }
       }
-      const now=O.msgs(sid).idx.get(m.info.id);
-      const nowN=now?now.parts.length:-1;
-      const nowLen=now?now.parts.reduce((a,p)=>a+String(p.text||'').length+String((p.state&&p.state.output)||'').length,0):-1;
-      if(nowN!==prevN||nowLen!==prevLen)changed=true;
+      const now=store.idx.get(m.info.id);
+      if(now&&now.parts.length!==prevN)changed=true;
     }
     // Incremental merge only. Emitting 'open' here re-rendered the whole chat and force-scrolled
     // to the bottom every 3 s while the user was reading above (the "yanked down" bug).
@@ -307,7 +339,9 @@ O.startLiveSync=(sid)=>{
             // The poller is the safety net for missed SSE events: without emitting here the UI
             // never learned that the agent started working until a server restart.
             if(changed)bus.emit('status',S.sid);
-            await O.syncSessionMessages(S.sid);
+            // The full-transcript pull is only that safety net: while the SSE stream is alive it
+            // re-fetched, re-parsed and re-merged the whole session every 3s, which froze long chats.
+            if(!lastEventAt||Date.now()-lastEventAt>8000)await O.syncSessionMessages(S.sid);
           }
         }
       }catch(_){}
@@ -755,9 +789,80 @@ O.maybeAutoTitle=(sid,text)=>{
   const s=S.sessions.find(x=>x.id===sid);if(!s||!O.isDefaultTitle(s.title))return;
   if(O.visibleMsgs(sid).some(m=>m.info.role==='user'))return;
   const title=String(text||'').replace(/\s+/g,' ').trim().slice(0,60);if(!title)return;
-  s.title=title;bus.emit('sessions');
+  s.title=title;O.store.set('autoTitle.'+sid,title);bus.emit('sessions');
   if(!String(sid).startsWith('local_'))api('PATCH','/session/'+sid,{title}).catch(()=>{});
 };
+
+// ---- model-generated session title ----
+// Right after the first answer the model reads that exchange and names the chat. It is one short
+// hidden request per session: the helper session is silent (never listed) and deleted right after.
+// A title the user typed by hand is never overwritten.
+O.aiTitles=()=>O.store.get('aiSessionTitles',true);
+O.setAiTitles=v=>{O.store.set('aiSessionTitles',!!v);bus.emit('meta')};
+const aiTitleBusy=new Set(),aiTitleTries=new Map();
+const msgTextOf=m=>(m.parts||[]).filter(p=>p.type==='text'&&!p.synthetic).map(p=>String(p.text||'')).join('\n').trim();
+const cleanModelTitle=t=>{
+  let s=String(t||'').split('\n').map(x=>x.trim()).filter(Boolean)[0]||'';
+  s=s.replace(/^[\s>*-]+/,'').replace(/^(title|заголовок|название|имя)\s*[:—–-]\s*/i,'');
+  s=s.replace(/^["'«»“”`]+|["'«»“”`.]+$/g,'').replace(/[*_`#]/g,'').replace(/\s+/g,' ').trim();
+  return s.length>60?s.slice(0,60).trim():s;
+};
+O.maybeModelTitle=async sid=>{
+  try{
+    if(!O.aiTitles()||!sid||String(sid).startsWith('local_'))return;
+    if(aiTitleBusy.has(sid))return;
+    const done=O.store.get('aiTitled',{});if(done[sid])return;
+    const s=S.sessions.find(x=>x.id===sid);if(!s)return;
+    const auto=O.store.get('autoTitle.'+sid,'');
+    if(!O.isDefaultTitle(s.title)&&s.title!==auto)return; // renamed by hand: leave it alone
+    const list=O.visibleMsgs(sid)||[];
+    const firstUser=list.find(m=>m.info.role==='user');
+    const firstAsst=list.find(m=>m.info.role==='assistant'&&msgTextOf(m));
+    if(!firstUser||!firstAsst){
+      // the answer can still be syncing: retry a few times, then give up for good
+      const n=(aiTitleTries.get(sid)||0)+1;
+      if(firstUser&&n<=3){if(aiTitleTries.size>200)aiTitleTries.clear();aiTitleTries.set(sid,n);setTimeout(()=>{try{O.maybeModelTitle(sid)}catch(_){}},3000)}
+      return;
+    }
+    const mi=firstAsst.info&&firstAsst.info.modelID?{providerID:firstAsst.info.providerID,modelID:firstAsst.info.modelID}:S.model;
+    if(!mi||!mi.modelID)return;
+    const ctx='[User]\n'+msgTextOf(firstUser).slice(0,1200)+'\n\n[Assistant]\n'+msgTextOf(firstAsst).slice(0,1200);
+    const sys='You name chat sessions. Read the excerpt and reply with ONE title only: 2-6 words, no quotes, no markdown, no explanation, no trailing punctuation. Write it in the language of the user message and describe the task, not the answer.';
+    aiTitleBusy.add(sid);
+    let txt='';
+    const tmp=await api('POST','/session',{title:'title-gen'},{timeout:15000});
+    try{
+      try{if(window.OC&&OC.silentSession)OC.silentSession(tmp.id)}catch(_){}
+      const ask=async agent=>{
+        try{await api('POST','/session/'+tmp.id+'/prompt_async',{messageID:O.mid(),agent,model:mi,parts:[{type:'text',text:sys,synthetic:true},{type:'text',text:ctx}]},{timeout:30000})}catch(_){return ''}
+        const deadline=Date.now()+90000;
+        while(Date.now()<deadline){
+          await new Promise(r=>setTimeout(r,1500));
+          const st=await api('GET','/session/status',null,{timeout:5000,cache:false}).catch(()=>null);
+          const x=st&&st[tmp.id],t=typeof x==='string'?x:(x&&x.type);
+          if(!t||t==='idle'||t==='error')break;
+        }
+        const arr=await api('GET','/session/'+tmp.id+'/message',null,{timeout:20000,cache:false}).catch(()=>null);
+        let out='';for(const m of arr||[])if(m.info&&m.info.role==='assistant'){const t2=msgTextOf(m);if(t2)out=t2}
+        return out;
+      };
+      // the server's hidden "title" agent is built for this; any agent works as a fallback
+      txt=await ask('title');
+      if(!txt.trim())txt=await ask(S.agent||'build');
+    }finally{try{await api('DELETE','/session/'+tmp.id)}catch(_){}}
+    const title=cleanModelTitle(txt);
+    if(!title||title.length<3)return;
+    const cur=S.sessions.find(x=>x.id===sid);if(!cur)return;
+    if(!O.isDefaultTitle(cur.title)&&cur.title!==O.store.get('autoTitle.'+sid,''))return; // renamed meanwhile
+    cur.title=title;bus.emit('sessions');
+    api('PATCH','/session/'+sid,{title}).catch(()=>{});
+    const d=O.store.get('aiTitled',{});d[sid]=1;
+    const keys=Object.keys(d);if(keys.length>500)keys.slice(0,keys.length-500).forEach(k=>delete d[k]);
+    O.store.set('aiTitled',d);
+  }catch(_){}
+  finally{aiTitleBusy.delete(sid)}
+};
+bus.on('idle',sid=>{setTimeout(()=>{try{O.maybeModelTitle(sid)}catch(_){}},500)});
 
 // ---- session JSON export / import ----
 // ---- all sessions JSON export / import ----
@@ -816,12 +921,18 @@ O.importSessionJson=text=>{
 // Draft persistence per session (text + attachments + mentions survive restarts)
 O.getDraft=sid=>O.store.get('draft.'+sid,'');
 O.setDraft=(sid,text)=>{if(!sid)return;O.store.set('draft.'+sid,text)};
-O.clearDraft=sid=>{if(!sid)return;O.store.remove('draft.'+sid);O.kv.del('draftEx:'+sid)};
+O.clearDraft=sid=>{if(!sid)return;O.store.remove('draft.'+sid);O.kv.del('draftEx:'+sid);draftExSig.delete(sid)};
 O.getDraftEx=sid=>O.kv.get('draftEx:'+sid);
+// Attachments are base64 and can be megabytes each: writing them into IndexedDB on every typing
+// pause structured-cloned the whole payload again. Skip the write while nothing actually changed.
+const draftExSig=new Map();
 O.setDraftEx=(sid,ex)=>{
   if(!sid)return;
-  const has=ex&&((ex.atts&&ex.atts.length)||(ex.mentions&&ex.mentions.length));
-  if(has)O.kv.set('draftEx:'+sid,ex);else O.kv.del('draftEx:'+sid);
+  const atts=(ex&&ex.atts)||[],mentions=(ex&&ex.mentions)||[];
+  if(!atts.length&&!mentions.length){if(draftExSig.get(sid)!==''){draftExSig.set(sid,'');O.kv.del('draftEx:'+sid)}return}
+  const sig=atts.map(a=>((a&&a.url)?a.url.length:0)+':'+((a&&a.filename)||'')).join(',')+'|'+mentions.map(m=>m.tok).join(',');
+  if(draftExSig.get(sid)===sig)return;
+  draftExSig.set(sid,sig);O.kv.set('draftEx:'+sid,ex);
 };
 
 // ---- inflight turn journal: survive an app kill mid-generation ----
@@ -976,14 +1087,17 @@ O.setSessionJailbreak=(sid,ids)=>{
 // File tree cached per project+dir: { sid, dir, at, text, count }.
 // Sessions of one project share a single snapshot — the tree is memory of the project, not of a
 // chat, so a new session inside a project starts with the same picture of the code base.
+// The parsed snapshot is also kept in memory: the tree text can be hundreds of kB and every send
+// used to re-read and re-parse it from localStorage.
+const ftMemo=new Map();
 O.memoryKey=sid=>{
   if(!sid)return S.sid;
   const pid=O.sessionFolderOf(sid);
   return pid?('p:'+pid):sid;
 };
-O.fileTreeFor=sid=>O.store.get('fileTree.'+O.memoryKey(sid),null);
-O.setFileTreeFor=(sid,tree)=>O.store.set('fileTree.'+O.memoryKey(sid),tree);
-O.dropFileTreeFor=sid=>{const k=O.memoryKey(sid);O.store.remove('fileTree.'+k);O.store.remove('ft.sent.'+k);O.store.remove('pm.sent.'+k)};
+O.fileTreeFor=sid=>{const k=O.memoryKey(sid),m=ftMemo.get(k);if(m)return m;const v=O.store.get('fileTree.'+k,null);if(v)ftMemo.set(k,v);return v};
+O.setFileTreeFor=(sid,tree)=>{const k=O.memoryKey(sid);ftMemo.set(k,tree);O.store.set('fileTree.'+k,tree)};
+O.dropFileTreeFor=sid=>{const k=O.memoryKey(sid);ftMemo.delete(k);O.store.remove('fileTree.'+k);O.store.remove('ft.sent.'+k);O.store.remove('pm.sent.'+k)};
 
 // ---- per-session project directory ----
 // Each chat can live in its own folder instead of everything sharing the global S.dir.

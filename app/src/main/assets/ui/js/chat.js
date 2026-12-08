@@ -804,6 +804,15 @@ function mergedTurnMsg(host){
   });
   return{info,parts,_merged:true,_ids:list.slice(idx).filter(x=>x.info.role==='assistant').map(x=>x.info.id)};
 }
+// Serialized length of a tool input, memoized per object (inputs are replaced, never mutated).
+// A WeakMap keeps the marker out of the object itself, so JSON dumps of the input stay clean.
+const inputLens=new WeakMap();
+const inputLen=o=>{
+  if(!o||typeof o!=='object')return JSON.stringify(o).length;
+  let v=inputLens.get(o);
+  if(v==null){v=JSON.stringify(o).length;inputLens.set(o,v)}
+  return v;
+};
 function msgSig(m){
   const i=m.info;
   let s=i.role+'|'+(i.time&&i.time.completed||0)+'|'+(i.time&&i.time.end||0)+'|'+(i.error?i.error.name||'err':'')+'|'+(i.modelID||'')+'|'+(i.tokens&&(i.tokens.input||0)+(i.tokens.output||0)||0)+'|'+(i.cost||0);
@@ -812,7 +821,7 @@ function msgSig(m){
   const tail=t=>{t=String(t||'');let x=t.length;for(let k=Math.max(0,t.length-48);k<t.length;k++)x=(x*31+t.charCodeAt(k))|0;return x};
   for(const p of m.parts){
     if(p.type==='text'||p.type==='reasoning'){const t=String(p.text||p.reasoning||'');s+='|'+p.id+':'+t.length+':'+tail(t)+':'+(p.time&&p.time.end?1:0)}
-    else if(p.type==='tool'){const st=p.state||{};const inLen=st.input?(st.input._ocmLen!=null?st.input._ocmLen:(st.input._ocmLen=JSON.stringify(st.input).length)):0;s+='|'+p.id+':'+(st.status||'')+':'+String(st.output!=null?st.output:'').length+':'+((st.metadata&&st.metadata.diff)||'').length+':'+inLen+':'+(st.error?String(st.error).length:0)}
+    else if(p.type==='tool'){const st=p.state||{};s+='|'+p.id+':'+(st.status||'')+':'+String(st.output!=null?st.output:'').length+':'+((st.metadata&&st.metadata.diff)||'').length+':'+(st.input?inputLen(st.input):0)+':'+(st.error?String(st.error).length:0)}
     else s+='|'+p.id+':'+p.type;
   }
   return s;
@@ -2107,18 +2116,28 @@ function updateChips(){
     :(hasT2i&&t2iOn?O.tr('Describe image to generate...','Опишите изображение для генерации...'):O.tr('Chat with OpenCode...','Чат с OpenCode...'));
   updateSend();
 }
+let sendKey='',queueSig='';
 function updateSend(){
   const b=busy(),has=!!ta.value.trim()||!!atts.length;
-  sendBtn.className=b&&!has?'stop':(has?'ready':'');
-  sendBtn.textContent='';
-  sendBtn.append(O.icon(b&&!has?'stop':(b&&has?'plus':'send')));
-  sendBtn.disabled=!b&&!has;
-  sendBtn.title='';
+  // the button only has three states: do not rebuild its icon on every keystroke
+  const key=(b?'b':'i')+(has?'h':'n');
+  if(key!==sendKey){
+    sendKey=key;
+    sendBtn.className=b&&!has?'stop':(has?'ready':'');
+    sendBtn.textContent='';
+    sendBtn.append(O.icon(b&&!has?'stop':(b&&has?'plus':'send')));
+    sendBtn.disabled=!b&&!has;
+    sendBtn.title='';
+  }
   renderQueueBar();
 }
 function renderQueueBar(){
   let bar=comp&&comp.querySelector('.queue-bar');
   const items=O.promptQueue?O.promptQueue(S.sid):[];
+  // reading the queue is a localStorage parse: only touch the DOM when the queue really changed
+  const sig=(S.sid||'')+'|'+items.length+'|'+items.map(i=>i.at).join(',');
+  if(sig===queueSig){if(!items.length&&bar)bar.remove();return}
+  queueSig=sig;
   if(!items.length){if(bar)bar.remove();return}
   if(!bar){bar=h('div',{class:'queue-bar'});comp.querySelector('.cbox').prepend(bar)}
   bar.textContent='';
@@ -2151,9 +2170,15 @@ function autosize(){
     probe.style.cssText='position:absolute;visibility:hidden;pointer-events:none;left:-9999px;top:0;overflow:hidden;';
     document.body.append(probe);
   }
-  const cs=getComputedStyle(ta);
-  ['font','fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','padding','border','boxSizing','width','whiteSpace','wordWrap','wordBreak'].forEach(k=>{probe.style[k]=cs[k]});
-  probe.value=ta.value+'\u200b';
+  // getComputedStyle + 13 style writes on every keystroke forced a style recalc per key:
+  // the probe only needs them when the font size, theme or width actually changed.
+  const sig=(S.opts.fs||14)+'|'+(S.opts.theme||'')+'|'+ta.offsetWidth;
+  if(probe._sig!==sig){
+    probe._sig=sig;
+    const cs=getComputedStyle(ta);
+    ['font','fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','padding','border','boxSizing','width','whiteSpace','wordWrap','wordBreak'].forEach(k=>{probe.style[k]=cs[k]});
+  }
+  if(probe._v!==ta.value){probe._v=ta.value;probe.value=ta.value+'\u200b'}
   const want=Math.min(Math.max(probe.scrollHeight,34),180);
   if(ta.offsetHeight!==want){ta.style.height=want+'px';if(stick)scrollEnd()}
 }

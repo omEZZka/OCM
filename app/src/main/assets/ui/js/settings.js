@@ -224,6 +224,7 @@ O.openSettings=()=>{
   const animRow=O.toggleRow('play',O.tr('Chat animations','Анимации чата'),O.tr('Typing caret, smooth follow, fly-away send bubble','Курсор печати, плавный скролл, улетающий пузырь отправки'),O.store.get('chatAnim',true),v=>O.store.set('chatAnim',v));
   const lampRow=O.toggleRow('bulb',O.tr('Night lamp','Ночная лампа'),O.tr('Warm reading filter over the chat','Тёплый фильтр для чтения поверх чата'),O.nightLamp?O.nightLamp():false,v=>O.setNightLamp&&O.setNightLamp(v));
   const stageRow=O.toggleRow('bulb',O.tr('AI stage titles','ИИ-заголовки этапов'),O.tr('The model names each command pack in human words','Модель называет каждую пачку команд человеческими словами'),O.store.get('aiStageTitles',true),v=>O.store.set('aiStageTitles',v));
+  const aiTitleRow=O.toggleRow('edit',O.tr('AI session titles','ИИ-названия сессий'),O.tr('After the first answer the model names the chat from its context','После первого ответа модель называет чат по его контексту'),O.aiTitles?O.aiTitles():O.store.get('aiSessionTitles',true),v=>{if(O.setAiTitles)O.setAiTitles(v);else O.store.set('aiSessionTitles',v)});
   const focusRow=O.toggleRow('eye',O.tr('Focus mode','Фокус-режим'),O.tr('Hide panels — only the conversation','Скрыть панели — только переписка'),O.focusMode(),v=>O.setFocusMode(v));
   const dryRow=O.toggleRow('shield',O.tr('Dry-run mode','Режим Dry-run'),O.tr('Agent proposes commands and diffs without executing','Агент предлагает команды и diff без выполнения'),O.dryRun(),v=>O.setDryRun(v));
   const tourRow=O.listRow('info',O.tr('Feature tour','Обучающий тур'),O.tr('Show the welcome guide again','Показать приветственный гид ещё раз'),O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openTour(),200)});
@@ -232,7 +233,7 @@ O.openSettings=()=>{
   appCard.append(langRow,themeRow,animRow,hapticRow,lampRow);
   panes.main.append(appCard);
   panes.main.append(h('div',{class:'settings-section-title'},O.tr('Chat & Agent behaviour','Чат и поведение агента')));
-  panes.main.append(h('div',{class:'settings-card'},thinkRow,detailRow,planRow,styleRow,fastRow,autoCompactRow,stageRow,focusRow,dryRow));
+  panes.main.append(h('div',{class:'settings-card'},thinkRow,detailRow,planRow,styleRow,fastRow,autoCompactRow,stageRow,aiTitleRow,focusRow,dryRow));
   panes.main.append(h('div',{class:'settings-section-title'},O.tr('Knowledge & Memory','Знания и память')));
   panes.main.append(h('div',{class:'settings-card'},memoryRow,tplRow));
   panes.main.append(h('div',{class:'settings-section-title'},O.tr('Interface layout','Раскладка интерфейса')));
