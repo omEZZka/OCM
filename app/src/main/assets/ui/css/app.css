@@ -1486,6 +1486,43 @@ a:hover {
   opacity: 0.9;
 }
 
+/* Permission stack: N requests in one scrollable card instead of N cards covering the chat */
+.dock-stack { max-height: min(56vh, 520px); }
+.dock-stack .hud-dock-header { gap: 10px; }
+.dock-stack-count {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+  background: rgba(251, 191, 36, 0.18); color: #fbbf24;
+  font-size: 11.5px; font-weight: 700; display: inline-grid; place-items: center;
+}
+.dock-stack-sum {
+  font-size: 11.5px; max-width: 46%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dock-stack-body { gap: 8px; padding: 10px; }
+.dock-stack-body > .hud-dock-card {
+  box-shadow: none; border-radius: 14px; border-color: rgba(255, 255, 255, 0.08);
+}
+.dock-perm-item {
+  flex: 0 0 auto; background: #232326; border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px; overflow: hidden;
+}
+.dock-perm-head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 10px 12px; background: none; border: 0; color: inherit; text-align: left; cursor: pointer;
+}
+.dock-perm-dot { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; flex: none; }
+.dock-perm-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.dock-perm-title b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-perm-meta {
+  flex: none; font-size: 10.5px; color: #a1a1aa; background: rgba(255, 255, 255, 0.07);
+  border-radius: 999px; padding: 2px 7px;
+}
+.dock-perm-head svg { flex: none; color: #a1a1aa; transition: transform 0.15s; }
+.dock-perm-item.open .dock-perm-head svg { transform: rotate(180deg); }
+.dock-perm-item .hud-dock-body { padding: 10px 12px; gap: 8px; }
+.dock-perm-item .hud-dock-footer { padding: 8px 12px 10px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.dock-perm-item .hud-dock-footer .btn-dock-skip,
+.dock-perm-item .hud-dock-footer .btn-dock-submit { height: 34px; font-size: 12.5px; border-radius: 10px; }
+
 .card {
   border: 1px solid var(--line);
   background: var(--card);

@@ -1890,32 +1890,68 @@ function renderStatus(){
     if(lab&&ph2)lab.textContent=ph2.tool+(ph2.detail?': '+ph2.detail:'');
   },1000);
 }
+// Many parallel permission requests used to render as N full cards and cover the whole chat.
+// Above one request they collapse into a single scrollable stack; this Set keeps the expanded ids.
+const permOpen=new Set();
+let permStackTouched=false;
 function renderDock(){dockEl.textContent='';
+  for(const id of [...permOpen])if(!S.perms.some(x=>x.id===id))permOpen.delete(id);
   const curPerms=S.perms.filter(p=>p.sessionID===S.sid);
   const curQuestions=S.questions.filter(q=>q.sessionID===S.sid);
-  curPerms.forEach(p=>dockEl.append(permCard(p)));
-  curQuestions.forEach(q=>dockEl.append(questionCard(q)));
+  const total=curPerms.length+curQuestions.length;
+  if(total>1){
+    if(curPerms.length&&!permOpen.size&&!permStackTouched)permOpen.add(curPerms[0].id);
+    const items=h('div',{class:'hud-dock-body dock-stack-body'});
+    curPerms.forEach(p=>items.append(permCard(p,true)));
+    curQuestions.forEach(q=>items.append(questionCard(q)));
+    const counts={};curPerms.forEach(p=>{const t=p.title||'?';counts[t]=(counts[t]||0)+1});
+    const summary=Object.keys(counts).slice(0,3).map(t=>counts[t]>1?counts[t]+'× '+t:t).join(' · ');
+    dockEl.append(h('div',{class:'hud-dock-card dock-stack'},
+      h('div',{class:'hud-dock-header'},
+        h('div',{class:'hud-dock-header-left'},
+          h('div',{class:'badge-icon',style:{background:'rgba(245,158,11,0.15)',color:'#fbbf24'}},O.icon('shield')),
+          h('b',null,O.tr('Permission requests','Запросы разрешений')),
+          h('span',{class:'dock-stack-count'},String(total))),
+        h('span',{class:'mut dock-stack-sum',title:summary},summary||'')),
+      items));
+  }else{
+    curPerms.forEach(p=>dockEl.append(permCard(p)));
+    curQuestions.forEach(q=>dockEl.append(questionCard(q)));
+  }
   const other=S.perms.filter(p=>p.sessionID!==S.sid)[0]||S.questions.filter(q=>q.sessionID!==S.sid)[0];
   if(other)dockEl.append(h('button',{class:'hud-dock-card',style:{padding:'12px 16px',display:'flex',alignItems:'center',gap:'10px',textAlign:'left',cursor:'pointer'},onclick:()=>O.openSession(other.sessionID)},O.icon('alert','warn'),h('b',null,'Другая сессия ждёт вас')));
   if(chatRoot){chatRoot.classList.toggle('dock-active',curPerms.length>0||curQuestions.length>0)}
   O.updateBadges&&O.updateBadges()}
-function permCard(p){const btns=[];
+function permCard(p,stacked){const btns=[];
   const reply=async r=>{btns.forEach(b=>b.disabled=true);try{await O.replyPermission(p,r)}catch(e){btns.forEach(b=>b.disabled=false);O.toast(e.message)}};
   btns.push(h('button',{class:'btn-dock-skip',style:{color:'#f87171'},onclick:()=>reply('reject')},O.tr('Reject','Отклонить')),
             h('button',{class:'btn-dock-skip',onclick:()=>reply('once')},O.tr('Once','Разрешить раз')),
             h('button',{class:'btn-dock-submit',onclick:()=>reply('always')},O.tr('Always','Всегда')));
   const diff=p.metadata&&typeof p.metadata.diff==='string'?p.metadata.diff:'';
-  return h('div',{class:'hud-dock-card'},
+  const pats=p.patterns||[];
+  const detail=h('div',{class:'hud-dock-body'},
+      h('div',{style:{fontSize:'14px',fontWeight:'600',color:'#ffffff',marginBottom:'4px'}},p.title),
+      pats.length?h('div',{class:'mono s mut',style:{background:'#141416',padding:'8px 10px',borderRadius:'10px',wordBreak:'break-all'}},pats.join('\n')):null,
+      diff?h('details',{style:{marginTop:'6px'}},h('summary',{class:'s'},'Показать изменения'),O.unifiedEl(diff)):null);
+  const footer=h('div',{class:'hud-dock-footer'},btns);
+  if(!stacked)return h('div',{class:'hud-dock-card'},
     h('div',{class:'hud-dock-header'},
       h('div',{class:'hud-dock-header-left'},
         h('div',{class:'badge-icon',style:{background:'rgba(245,158,11,0.15)',color:'#fbbf24'}},O.icon('shield')),
         h('b',null,O.tr('Permission Request','Запрос разрешения'))),
       h('span',{class:'mut',style:{fontSize:'11.5px',background:'rgba(255,255,255,0.06)',padding:'3px 8px',borderRadius:'999px'}},p.title)),
-    h('div',{class:'hud-dock-body'},
-      h('div',{style:{fontSize:'14px',fontWeight:'600',color:'#ffffff',marginBottom:'4px'}},p.title),
-      p.patterns.length?h('div',{class:'mono s mut',style:{background:'#141416',padding:'8px 10px',borderRadius:'10px',wordBreak:'break-all'}},p.patterns.join('\n')):null,
-      diff?h('details',{style:{marginTop:'6px'}},h('summary',{class:'s'},'Показать изменения'),O.unifiedEl(diff)):null),
-    h('div',{class:'hud-dock-footer'},btns));
+    detail,footer);
+  const isOpen=permOpen.has(p.id);
+  return h('div',{class:'dock-perm-item'+(isOpen?' open':'')},
+    h('button',{class:'dock-perm-head',onclick:()=>{
+      permStackTouched=true;
+      if(permOpen.has(p.id))permOpen.delete(p.id);else permOpen.add(p.id);
+      renderDock()}},
+      h('span',{class:'dock-perm-dot'}),
+      h('div',{class:'dock-perm-title'},h('b',null,p.title),pats.length?h('span',{class:'dock-perm-meta'},String(pats.length)):null),
+      O.icon('chevD')),
+    isOpen?detail:null,
+    footer);
 }
 const openedGraphRequests=new Set();
 function questionCard(q){const qs=q.questions||[];
