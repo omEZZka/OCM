@@ -558,7 +558,10 @@ O.openMedia=kind=>{
   const headBtns=h('span',{style:{display:'flex',gap:'2px'}},
     h('button',{class:'ibtn',title:O.tr('History','История'),onclick:()=>O.openMedia('history')},O.icon('list')),
     h('button',{class:'ibtn',title:O.tr('Media settings','Настройки медиа'),onclick:()=>O.openMediaSettings()},O.icon('sliders')));
-  const s=O.sheet(meta.label(),h('div',{class:'media-chat'},feed,composer),{full:true,actions:headBtns});
+  const s=O.sheet(meta.label(),h('div',{class:'media-chat'},feed,composer),{full:true,actions:headBtns,
+    // The two bus listeners below self-remove on the next event, but if no media event ever fires
+    // again they stayed subscribed forever. Unsubscribe deterministically on close.
+    onClose:()=>{try{offMedia();offBus()}catch(_){}}});
 
   const ps=providerSelect(kind);
   const state={provider:ps?ps.cur:null,model:ps?pickInitialModel(ps.cur):'',params:{}};
@@ -847,7 +850,7 @@ O.openVoiceClone=providerId=>{
       h('button',{class:'ibtn s',onclick:()=>{O.store.set('clonedVoices',O.mediaVoices().filter(x=>x.id!==v.id));s.close();O.openVoiceClone(providerId)}},O.icon('trash')),
       ()=>{O.store.set('media.voice',v.id);O.toast(O.tr('Voice selected: ','Выбран голос: ')+v.name,2000);s.close()})));
   }
-  const s=O.sheet(O.tr('Voice cloning','Клонирование голоса'),body,{full:true,onClose:()=>{if(recording){clearInterval(timer);try{O.native.voiceSampleStop()}catch(_){}}}});
+  const s=O.sheet(O.tr('Voice cloning','Клонирование голоса'),body,{full:true,onClose:()=>{if(recording){clearInterval(timer);recording=false;try{O.native.voiceSampleStop()}catch(_){}}}});
 };
 
 // ---- provider editor ----

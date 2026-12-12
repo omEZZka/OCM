@@ -1097,14 +1097,23 @@ class MainActivity : ComponentActivity() {
     // ---------- JS bridge ----------
 
     inner class Bridge {
+        // state() is called on every ready/phase transition from the WebView JS thread. Reading the
+        // rootfs stamp file and the rootfs.id asset synchronously there blocked all JS and repaints.
+        @Volatile private var installedCache: Boolean? = null
+        @Volatile private var assetStampCache: String? = null
+        private fun installed(): Boolean = installedCache ?: Runtime.isInstalled(this@MainActivity).also { installedCache = it }
+        private fun assetStamp(): String = assetStampCache ?: (try {
+            assets.open("rootfs.id").bufferedReader().use { it.readText().trim() }
+        } catch (_: Exception) { "" }).also { assetStampCache = it }
+
         @JavascriptInterface fun state(): String = JSONObject().apply {
             put("version", BuildConfig.VERSION_NAME); put("code", BuildConfig.VERSION_CODE)
             put("user", Prefs.get(this@MainActivity, "email")); put("name", Prefs.get(this@MainActivity, "name"))
             put("guest", Prefs.get(this@MainActivity, "guest") == "1")
             if (Prefs.get(this@MainActivity, "guest") == "1") put("pw", Prefs.get(this@MainActivity, "guestpw"))
             put("googleConfigured", BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotEmpty())
-            put("installed", Runtime.isInstalled(this@MainActivity))
-            put("assetStamp", try { assets.open("rootfs.id").bufferedReader().use { it.readText().trim() } } catch (_: Exception) { "" })
+            put("installed", installed())
+            put("assetStamp", assetStamp())
             put("core", Updater.installedCore(this@MainActivity))
             put("perms", perms()); put("flags", flags()); put("ready", ServerState.ready)
             put("port", ServerState.port); put("serverError", ServerState.error ?: "")
@@ -1174,6 +1183,7 @@ class MainActivity : ComponentActivity() {
             thread {
                 try {
                     Runtime.install(this@MainActivity) { emit("install", JSONObject().put("pct", it)) }
+                    installedCache = null
                     emit("install", JSONObject().put("done", true))
                 } catch (e: Throwable) {
                     emit("install", JSONObject().put("error", e.message ?: e.toString()))
@@ -1191,6 +1201,7 @@ class MainActivity : ComponentActivity() {
                     Runtime.rmrf(File(filesDir, "rootfs.new"))
                     filesDir.listFiles { f -> f.name.startsWith("rootfs.broken") }?.forEach { Runtime.rmrf(it) }
                     Runtime.install(this@MainActivity) { emit("install", JSONObject().put("pct", it)) }
+                    installedCache = null
                     emit("install", JSONObject().put("done", true))
                 } catch (e: Throwable) {
                     emit("install", JSONObject().put("error", e.message ?: e.toString()))
@@ -1292,12 +1303,14 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface fun resetConfig() {
-            runOnUiThread {
+            // sanitizeConfig parses and rewrites opencode.json: heavy file I/O must not run on the
+            // main looper (ANR risk on slow storage), so do it on a worker and restart afterwards.
+            thread {
                 val u = uid()
                 if (u.isNotEmpty()) {
                     Runtime.sanitizeConfig(this@MainActivity, u, forceReset = true)
                 }
-                restartServer()
+                runOnUiThread { restartServer() }
             }
         }
 

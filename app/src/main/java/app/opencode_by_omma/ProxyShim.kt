@@ -47,6 +47,9 @@ object ProxyShim {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
     private val pool = Executors.newCachedThreadPool()
+    // Bounded concurrency: each handler thread can park up to 5 min (soTimeout) on its socket. An
+    // unbounded number of them let a runaway client exhaust threads and file descriptors.
+    private val slots = java.util.concurrent.Semaphore(64)
     private val seq = AtomicLong(0)
     private val recentErrors = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
@@ -135,7 +138,12 @@ object ProxyShim {
                 // A rejected task must never take the loop down with it: the shim is the only route
                 // for every LLM request, so a dead loop means every turn and every parallel subagent
                 // call fails to connect until the next server restart.
-                try { pool.execute { handle(c, uid, s) } } catch (_: Exception) { try { s.close() } catch (_: Exception) {} }
+                if (!slots.tryAcquire()) {
+                    try { s.close() } catch (_: Exception) {}
+                } else {
+                    try { pool.execute { try { handle(c, uid, s) } finally { slots.release() } } }
+                    catch (_: Exception) { slots.release(); try { s.close() } catch (_: Exception) {} }
+                }
             }
         } catch (_: Exception) {
         } finally {

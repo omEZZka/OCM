@@ -30,6 +30,10 @@ object MediaServer {
     /** request id -> callback waiting for the UI's answer. */
     private val pending = ConcurrentHashMap<String, (JSONObject) -> Unit>()
 
+    // Each /generate handler parks for up to ~15 min waiting for the UI. Without a cap an agent
+    // loop could spawn unbounded daemon threads and file descriptors; excess requests get 503.
+    private val slots = java.util.concurrent.Semaphore(6)
+
     fun start(c: Context, emit: (String, JSONObject) -> Unit) {
         if (running) { writeInfo(c); return }
         token = ByteArray(16).let { b ->
@@ -44,7 +48,14 @@ object MediaServer {
         thread(isDaemon = true) {
             while (running) {
                 val sock = try { ss.accept() } catch (_: Exception) { break }
-                thread(isDaemon = true) { handle(sock, emit) }
+                if (!slots.tryAcquire()) {
+                    try {
+                        sock.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        sock.close()
+                    } catch (_: Exception) {}
+                    continue
+                }
+                thread(isDaemon = true) { try { handle(sock, emit) } finally { slots.release() } }
             }
         }
     }

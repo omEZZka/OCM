@@ -59,6 +59,8 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        // Otherwise the single screenshot worker thread outlives the service on every reconnect.
+        shotExecutor.shutdown()
         super.onDestroy()
     }
 

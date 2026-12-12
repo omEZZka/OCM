@@ -364,7 +364,7 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   case'session.created':case'session.updated':{const i=p.info;if(!i)break;
     if(i.parentID){(S.childSessions=S.childSessions||{})[i.id]=i;break}
     const k=S.sessions.findIndex(x=>x.id===i.id);if(k>=0)S.sessions[k]=i;else S.sessions.unshift(i);
-    S.sessions.sort((a,b)=>b.time.updated-a.time.updated);bus.emit('sessions');if(i.id===S.sid)bus.emit('session');break}
+    S.sessions.sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0));bus.emit('sessions');if(i.id===S.sid)bus.emit('session');break}
   case'session.deleted':{
     const did=p.info&&p.info.id;
     S.sessions=S.sessions.filter(x=>x.id!==did);
@@ -373,6 +373,9 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
       O.dropMsgs(did);
       try{O.dropCachedMsgs(did)}catch(_){}
       try{O.clearDraft(did)}catch(_){}
+      // Per-session maps outlive the session otherwise: every opened/deleted chat would keep its
+      // diffs, todos and status forever (a slow leak on a long-running app).
+      delete S.diffs[did];delete S.todos[did];delete S.status[did];
       if(S.childSessions)delete S.childSessions[did];
     }
     bus.emit('sessions');if(did===S.sid){S.sid=null;O.stopLiveSync();bus.emit('open',null)}break}
@@ -408,7 +411,11 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   case'session.error':bus.emit('serror',p);break;
   case'session.diff':S.diffs[p.sessionID]=p.diff||[];bus.emit('diff',p.sessionID);break;
   case'message.updated':{const m=O.upsertMsg(p.info);if(p.info&&p.info.role==='assistant')O.markSessionUnread(p.info.sessionID,p.info.id);bus.emit('msg',p.info.sessionID,m);saveMsgs(p.info.sessionID);break}
-  case'message.removed':{const s=O.msgs(p.sessionID);s.list=s.list.filter(m=>m.info.id!==p.messageID);s.idx.delete(p.messageID);bus.emit('msg-removed',p.sessionID,p.messageID);break}
+  case'message.removed':{const s=O.msgs(p.sessionID);s.list=s.list.filter(m=>m.info.id!==p.messageID);s.idx.delete(p.messageID);
+    // The archive pages are keyed by a boundary signature: without invalidating it a removed
+    // message older than the hot window would be re-read from IndexedDB on the next open.
+    if(writeMsgs._sig)writeMsgs._sig.delete(p.sessionID);
+    bus.emit('msg-removed',p.sessionID,p.messageID);saveMsgs(p.sessionID);break}
   case'message.part.updated':{const m=O.upsertPart(p.part);if(m&&m.info&&m.info.role==='assistant')O.markSessionUnread(p.part.sessionID,m.info.id);bus.emit('part',p.part.sessionID,m,p.part);saveMsgs(p.part.sessionID);break}
   case'message.part.delta':{
     const s=O.msgs(p.sessionID);let m=s.idx.get(p.messageID);
@@ -1089,7 +1096,7 @@ O.memoryKey=sid=>{
   return pid?('p:'+pid):sid;
 };
 O.fileTreeFor=sid=>{const k=O.memoryKey(sid),m=ftMemo.get(k);if(m)return m;const v=O.store.get('fileTree.'+k,null);if(v)ftMemo.set(k,v);return v};
-O.setFileTreeFor=(sid,tree)=>{const k=O.memoryKey(sid);ftMemo.set(k,tree);O.store.set('fileTree.'+k,tree)};
+O.setFileTreeFor=(sid,tree)=>{const k=O.memoryKey(sid);if(ftMemo.size>40)ftMemo.clear();ftMemo.set(k,tree);O.store.set('fileTree.'+k,tree)};
 O.dropFileTreeFor=sid=>{const k=O.memoryKey(sid);ftMemo.delete(k);O.store.remove('fileTree.'+k);O.store.remove('ft.sent.'+k);O.store.remove('pm.sent.'+k)};
 
 // ---- per-session project directory ----
@@ -1692,7 +1699,7 @@ O.setVariant=v=>{
 
 O.loadSessions=async()=>{
   let remote=[];
-  try{const l=await api('GET','/session');remote=l.filter(s=>!s.parentID).sort((a,b)=>b.time.updated-a.time.updated);S.offline=false;O.kv.set('sessions:'+S.dir,remote)}
+  try{const l=await api('GET','/session');remote=l.filter(s=>!s.parentID).sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0));S.offline=false;O.kv.set('sessions:'+S.dir,remote)}
   catch(e){const c=await O.kv.get('sessions:'+S.dir);if(c)remote=c;S.offline=true}
   const locals=O.localSessions();
   S.sessions=locals.concat(remote.filter(s=>!locals.some(x=>x.id===s.id)));
@@ -1800,7 +1807,7 @@ O.setDir=async(dir)=>{
   // Remember the directory even when the user picked it through the plain folder browser.
   if(dir&&dir!=='/root'&&!O.workspaceAt(dir))O.saveWorkspace({dir,name:O.basename(dir)||dir});
   const rec=O.store.get('recent',[]).filter(x=>x!==dir);rec.unshift(dir);O.store.set('recent',rec.slice(0,12));
-  S.sessions=[];S.sid=null;S.perms=[];S.questions=[];S.diffs={};S.todos={};
+  S.sessions=[];S.sid=null;S.perms=[];S.questions=[];S.diffs={};S.todos={};S.status={};
   O.stopLiveSync();
   flushPending();
   // Every in-memory message store belongs to the previous directory: keeping them wastes RAM and
