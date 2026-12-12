@@ -162,7 +162,7 @@ O.chatInit=root=>{
       e.remove();
     }
     msgEls.delete(id)});
-  bus.on('part-removed',(sid,m,pid)=>{dropTimer(pid);const e=partEls.get(pid);if(e){e.remove();partEls.delete(pid)}});
+  bus.on('part-removed',(sid,m,pid)=>{if(sid!==S.sid)return;dropTimer(pid);const e=partEls.get(pid);if(e){if(e._tt){clearTimeout(e._tt);e._tt=null}e.remove();partEls.delete(pid)}});
   bus.on('status',sid=>{const st=S.status[sid];if(O._fallback&&O._fallback.sid===sid&&(!st||st.type==='idle'))O._fallback=null;if(sid===S.sid){renderStatus();updateSend();syncAgentPulse();
     // status flips can change placeholders / auto-fold state without any part change
     const last=O.lastAssistantMsg&&O.lastAssistantMsg(sid);
@@ -182,13 +182,15 @@ O.chatInit=root=>{
     if(O.peekPrompt){
       // FIX (audit #9): peek + commit AFTER a successful send; if the agent became busy again
       // during the delay, the item stays queued instead of vanishing.
-      const next=O.peekPrompt(S.sid);
+      const queueSid=S.sid;
+      const next=O.peekPrompt(queueSid);
       if(next&&(next.text||(next.atts&&next.atts.length)))setTimeout(async()=>{
         // Wait for the status to really be idle (a retry/continuation may still be running).
         for(let i=0;i<10&&busy();i++)await new Promise(r=>setTimeout(r,300));
-        if(busy())return;                       // keep it queued, try again on the next idle
+        if(busy()||S.sid!==queueSid)return;      // keep it queued, try again on the next idle
+        if(ta.value.trim()||atts.length||mentions.length)return; // user is typing: never clobber it
         const ok=await O.chatSendText(next.text,{atts:next.atts,mentions:next.mentions,fromQueue:true});
-        if(ok!==false)O.commitPrompt(S.sid);
+        if(ok!==false)O.commitPrompt(queueSid);
       },400);
     }
     if(O.autoCompact&&O.autoCompact()){
@@ -226,7 +228,7 @@ O.chatInit=root=>{
             messageID:O.mid(),agent:S.agent,model:S.model,variant:S.variant||undefined,
             parts:[{type:'text',synthetic:true,text:'The previous IP/quota limit has cleared after switching exit IP via WARP. Continue cleanly from where you left off without repeating completed work.'}]
           },{timeout:30000});
-        }catch(_){}
+        }catch(e){O.toast((e&&e.message)||O.tr('Could not resume after IP switch','Не удалось продолжить после смены IP'),3500)}
       }
     }else if(pendingResumeSid||d.sessionID){
       pendingResumeSid='';
@@ -238,12 +240,15 @@ O.chatInit=root=>{
   O.rotateIpNow=()=>new Promise(resolve=>{
     if(!O.native||!O.native.warpRotate){resolve({ok:false,message:O.tr('WARP is unavailable','WARP недоступен')});return}
     if(warpWaiter){resolve({ok:false,message:O.tr('IP rotation already in progress','Смена IP уже выполняется')});return}
-    const tm=setTimeout(()=>{warpWaiter=null;resolve({ok:false,message:O.tr('IP rotation timed out','Истекло время смены IP')})},30000);
-    warpWaiter=d=>{
+    let waiter;
+    const tm=setTimeout(()=>{if(warpWaiter===waiter)warpWaiter=null;resolve({ok:false,message:O.tr('IP rotation timed out','Истекло время смены IP')})},30000);
+    waiter=d=>{
       clearTimeout(tm);
+      if(warpWaiter===waiter)warpWaiter=null;
       if(d&&d.ok)resolve(d);
       else resolve({ok:false,message:(d&&d.message)||O.tr('WARP IP rotation failed','Не удалось сменить IP через WARP')});
     };
+    warpWaiter=waiter;
     O.native.warpRotate('');
   });
   bus.on('serror',p=>{if(p&&(!p.sessionID||p.sessionID===S.sid)){const e=p.error;const t=e&&(e.data&&e.data.message||e.name);if(t&&e.name!=='MessageAbortedError'){
@@ -1021,7 +1026,6 @@ function syncGrouped(el,m){
     if(used.has(g.dataset.gkey))continue;
     if(g._mid&&liveIds.has(g._mid))continue; // rebuild in progress: state must survive
     g.querySelectorAll('[data-pid]').forEach(pe=>{const pid=pe.dataset.pid;
-      if(pe.isConnected&&!g.contains(pe))return;
       partEls.delete(pid);dropTimer(pid);if(pe._tt){clearTimeout(pe._tt);pe._tt=null}});
     openGroups.delete(g.dataset.gkey);manualGroups.delete(g.dataset.gkey);
     g.remove()}
@@ -1066,7 +1070,7 @@ function fillGroupHead(g,m){
 function fillGroupList(g,m){
   const list=g._list;
   const want=new Set(g._parts.map(p=>p.id));
-  for(const c of [...list.children]){if(c.dataset.pid&&!want.has(c.dataset.pid))c.remove()}
+  for(const c of [...list.children]){if(c.dataset.pid&&!want.has(c.dataset.pid)){partEls.delete(c.dataset.pid);dropTimer(c.dataset.pid);if(c._tt){clearTimeout(c._tt);c._tt=null}c.remove()}}
   let outline=list.querySelector('.cg-outline');
   if(!outline){outline=h('div',{class:'cg-outline'});list.prepend(outline)}
   outline.textContent='';
@@ -1867,8 +1871,7 @@ function renderStatus(){
   if(!s||s.type==='idle'){statusEl.classList.add('hide');clearInterval(statusT);statusT=null;S._statusSince=0;return}
   statusEl.classList.remove('hide');
   const ph=statusPhrase();
-  const started=(s.type==='retry'&&s.time&&s.time.start)||S._statusSince||(S._statusSince=Date.now());
-  if(s.type!=='retry'&&!S._statusSince)S._statusSince=Date.now();
+  S._statusSince=(s.type==='retry'&&s.time&&s.time.start)||S._statusSince||Date.now();
   const label=s.type==='retry'
     ?O.tr('Retry #','Повтор №')+(s.attempt||1)+(s.message?': '+String(s.message).slice(0,60):'')
     :(ph?(ph.tool+(ph.detail?': '+ph.detail:'')):O.tr('Thinking','Думает'));
@@ -2419,8 +2422,10 @@ O.generateImagePrompt=async(promptText)=>{
       if(isQuotaErr(e.status,e.message)&&zen&&wst.autoRotate&&(wst.enabled||wst.autoFallback)&&O.native&&O.native.warpRotate){
         O.toast(O.tr('Quota limit reached — rotating WARP IP...','Лимит квоты — меняем IP через WARP...'),3200);
         await new Promise(resolve=>{
-          const tm=setTimeout(()=>{warpWaiter=null;resolve()},25000);
-          warpWaiter=()=>{clearTimeout(tm);resolve()};
+          let waiter;
+          const tm=setTimeout(()=>{if(warpWaiter===waiter)warpWaiter=null;resolve()},25000);
+          waiter=()=>{clearTimeout(tm);if(warpWaiter===waiter)warpWaiter=null;resolve()};
+          warpWaiter=waiter;
           O.native.warpRotate('');
         });
         result=await callApiOnce();
@@ -2517,7 +2522,7 @@ O.chatAttach=list=>{
 };
 // Vision attachments (already-shaped file parts with data URLs) from the file viewer / analysis.
 O.chatAttachVision=list=>{
-  (list||[]).slice(0,4).forEach(a=>{if(a&&a.url)atts.push(a)});
+  (list||[]).slice(0,4).forEach(a=>{if(a&&a.url)atts.push(Object.assign({mime:'application/octet-stream'},a))});
   renderAtts();
 };
 function renderAtts(){attsEl.textContent='';attsEl.classList.toggle('hide',!atts.length);
@@ -2553,7 +2558,8 @@ async function onSend(modelOverride,fromQueue){
   if(!text&&!atts.length){
 
     return}
-  sending=true;setTimeout(()=>{sending=false},800);
+  sending=true;
+  try{
   if(O.native.haptic)O.native.haptic('light');
   flyBubble(text);
   const cm=/^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text);
@@ -2632,6 +2638,7 @@ async function onSend(modelOverride,fromQueue){
   O.runHook('onSend',{text,parts,model:S.model,agent:S.agent});
   // Snapshot the tree before the agent can touch it, so this turn can be rolled back.
   if(O.checkpointBeforeSend&&!O.mmActive())O.checkpointBeforeSend(text);
+  const sentAtts=atts.slice(),sentMentions=mentions.slice();
   clear();
   let lastErr=null,usedModel=null,sentMid=null,sentSid=null,sentTries=[];
   const turnStart=Date.now();
@@ -2689,9 +2696,11 @@ async function onSend(modelOverride,fromQueue){
     }else{
       O.toast(e.message,4000);
     }
-    ta.value=text;onInput();
+    ta.value=text;atts=sentAtts;mentions=sentMentions;renderAtts();onInput();
     return false;
-  }}
+  }
+  }catch(e){O.toast(e.message||String(e),4000)} finally { sending=false }
+}
 function clear(){histIdx=-1;clearTimeout(draftTimer);draftRestoring=false;if(S.sid)O.clearDraft(S.sid);draftSid=S.sid;ta.value='';atts=[];mentions=[];renderAtts();autosize();hidePop();updateSend();if(S.opts.hideKeyboardAfterSend)ta.blur()}
 // Send animation (42): a ghost of the bubble lifts off the composer into the feed.
 function flyBubble(text){

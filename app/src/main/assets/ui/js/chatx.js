@@ -244,7 +244,7 @@ O.stageTitleFor=(key,parts)=>{
         const cut=Object.keys(stageTitles);if(cut.length>400)cut.slice(0,100).forEach(k=>delete stageTitles[k]);
         O.store.set('stageTitles',stageTitles);
         bus.emit('stageTitle',key);}
-    }).catch(()=>{}).finally(()=>{stageBusy=false});
+    }).catch(()=>{O._stageAsked=null}).finally(()=>{stageBusy=false});
   return null;
 };
 // FIX (audit #11): a completed AI stage title used to trigger a FULL renderAll with forced
@@ -259,9 +259,10 @@ bus.on('stageTitle',key=>{
 // ---- 32: long-session summary with expand ----
 O.openSessionSummary=async()=>{
   if(!S.sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const list=O.visibleMsgs(S.sid);
+  const sid=S.sid;
+  const list=O.visibleMsgs(sid);
   if(list.length<10)return O.toast(O.tr('Session is short — no summary needed','Сессия короткая — саммари не нужно'),2200);
-  const cached=O.store.get('summary.'+S.sid,null);
+  const cached=O.store.get('summary.'+sid,null);
   const body=h('div');
   const out=h('div',{class:'card',style:{padding:'12px',whiteSpace:'pre-wrap',fontSize:'13.5px',lineHeight:'1.55'}});
   body.append(h('div',{class:'note'},O.tr('AI summary of the whole session. The original messages stay untouched.','ИИ-саммари всей сессии. Оригинальные сообщения не меняются.')),out);
@@ -280,17 +281,18 @@ O.openSessionSummary=async()=>{
     const txt=await sideAsk('Сожми диалог в саммари (по-русски, 6-10 пунктов): главные задачи, что сделано, ключевые решения, что осталось. Только пункты, без вступлений.\n\n'+digest,120000);
     if(!txt){out.textContent=O.tr('(no answer)','(нет ответа)');return}
     out.textContent=txt;
-    O.store.set('summary.'+S.sid,{sig,text:txt,at:Date.now()});
+    O.store.set('summary.'+sid,{sig,text:txt,at:Date.now()});
   }catch(e){out.textContent=e.message||String(e)}
 };
 // ---- 48: AI table of contents with anchors ----
 O.openAiToc=async()=>{
   if(!S.sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const list=O.visibleMsgs(S.sid).filter(m=>m.info.role==='user');
+  const sid=S.sid;
+  const list=O.visibleMsgs(sid).filter(m=>m.info.role==='user');
   if(!list.length)return O.toast(O.tr('No prompts yet','Запросов пока нет'),2000);
   const body=h('div');
   const s=O.sheet(O.tr('AI outline','ИИ-оглавление'),body,{full:true});
-  const cached=O.store.get('aitoc.'+S.sid,null);
+  const cached=O.store.get('aitoc.'+sid,null);
   const sig=list.length+':'+list[list.length-1].info.id;
   const render=sections=>{
     body.textContent='';
@@ -304,7 +306,7 @@ O.openAiToc=async()=>{
           h('div',{class:'settings-row-text'},h('b',{style:{whiteSpace:'normal'}},it.label),h('span',null,new Date(m.info.time.created).toLocaleTimeString().slice(0,5)))));
       });
     });
-    const regen=h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{O.store.remove('aitoc.'+S.sid);s.close();setTimeout(()=>O.openAiToc(),200)}},O.icon('refresh'),O.tr('Regenerate','Пересобрать'));
+    const regen=h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{O.store.remove('aitoc.'+sid);s.close();setTimeout(()=>O.openAiToc(),200)}},O.icon('refresh'),O.tr('Regenerate','Пересобрать'));
     body.append(regen);
   };
   if(cached&&cached.sig===sig){render(cached.sections);return}
@@ -319,7 +321,7 @@ O.openAiToc=async()=>{
     if(!jm)throw new Error('bad json');
     const sections=JSON.parse(jm[0]).filter(x=>x&&x.title&&Array.isArray(x.items)).slice(0,10);
     if(!sections.length)throw new Error('empty');
-    O.store.set('aitoc.'+S.sid,{sig,sections,at:Date.now()});
+    O.store.set('aitoc.'+sid,{sig,sections,at:Date.now()});
     render(sections);
   }catch(e){
     body.textContent='';

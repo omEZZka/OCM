@@ -15,6 +15,7 @@ object WidgetUpdater {
     // always flush the last state, so the widget never stays stale.
     private const val MIN_GAP_MS = 500L
     private val main = Handler(Looper.getMainLooper())
+    private val gate = Any()
     @Volatile private var lastRefresh = 0L
     @Volatile private var pending: Runnable? = null
 
@@ -32,20 +33,24 @@ object WidgetUpdater {
     }
 
     fun refresh(context: Context) {
-        val now = System.currentTimeMillis()
-        val since = now - lastRefresh
-        if (since < MIN_GAP_MS) {
-            if (pending == null) {
-                val app = context.applicationContext
-                val r = Runnable { pending = null; lastRefresh = 0L; refresh(app) }
-                pending = r
-                main.postDelayed(r, MIN_GAP_MS - since)
+        // Guard the throttle state: refresh() is called from the SSE watcher thread and from UI
+        // code; @Volatile alone let two threads post duplicate runnables (one un-cancellable).
+        synchronized(gate) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val since = now - lastRefresh
+            if (since < MIN_GAP_MS) {
+                if (pending == null) {
+                    val app = context.applicationContext
+                    val r = Runnable { synchronized(gate) { pending = null; lastRefresh = 0L }; refresh(app) }
+                    pending = r
+                    main.postDelayed(r, MIN_GAP_MS - since)
+                }
+                return
             }
-            return
+            pending?.let { main.removeCallbacks(it) }
+            pending = null
+            lastRefresh = now
         }
-        pending?.let { main.removeCallbacks(it) }
-        pending = null
-        lastRefresh = now
         try {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, CoreStatusWidget::class.java))

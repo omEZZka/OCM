@@ -114,7 +114,7 @@ object WarpManager {
     @Volatile private var autoStreak: Int = 0
     @Volatile private var lastAutoTriggerAt: Long = 0L
 
-    private var onChangeListener: ((String) -> Unit)? = null
+    @Volatile private var onChangeListener: ((String) -> Unit)? = null
 
     fun setOnChange(listener: ((String) -> Unit)?) {
         onChangeListener = listener
@@ -776,9 +776,13 @@ object WarpManager {
                     val list = synchronized(lock) { wgProfiles.toList() }
                     if (forceNewIdentity && list.size > 1) {
                         synchronized(lock) {
-                            val idx = wgProfiles.indexOfFirst { it.id == selectedWgId }
-                            selectedWgId = wgProfiles[(idx + 1).coerceAtLeast(0) % wgProfiles.size].id
-                            saveStateLocked(c)
+                            // Re-check: a concurrent delete can empty the list between the
+                            // snapshot above and this block (otherwise % 0 crashes the thread).
+                            if (wgProfiles.size > 1) {
+                                val idx = wgProfiles.indexOfFirst { it.id == selectedWgId }
+                                selectedWgId = wgProfiles[(idx + 1).coerceAtLeast(0) % wgProfiles.size].id
+                                saveStateLocked(c)
+                            }
                         }
                     }
                     startLibWarpProcess(c, "wireguard", false)

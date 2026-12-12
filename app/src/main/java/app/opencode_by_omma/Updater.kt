@@ -30,7 +30,18 @@ object Updater {
         return c
     }
 
-    private fun getText(url: String): String = open(url).inputStream.bufferedReader().use { it.readText() }
+    private fun getText(url: String): String {
+        val con = open(url)
+        try {
+            val code = con.responseCode
+            val body = (if (code in 200..299) con.inputStream else con.errorStream)
+                ?.bufferedReader()?.use { it.readText() } ?: ""
+            // GitHub rate-limits with a JSON error body: fail with the status instead of a
+            // later "No value for assets" JSONException.
+            if (code !in 200..299) throw java.io.IOException("HTTP $code: ${body.take(200)}")
+            return body
+        } finally { con.disconnect() }
+    }
 
     fun latestApp(): AppUpdate? {
         val j = JSONObject(getText("https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest"))

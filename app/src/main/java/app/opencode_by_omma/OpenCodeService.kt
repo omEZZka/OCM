@@ -17,10 +17,12 @@ import kotlin.concurrent.thread
 
 /** Keeps `opencode serve` alive in the background and turns its events into sounds/notifications. */
 class OpenCodeService : Service() {
-    private var proc: Process? = null
+    // Written on the worker thread, read on the main thread in onDestroy(): @Volatile gives the
+    // happens-before edge so teardown always sees the live process/wake lock/thread.
+    @Volatile private var proc: Process? = null
     private var worker: Thread? = null
-    private var watcher: Thread? = null
-    private var wake: PowerManager.WakeLock? = null
+    @Volatile private var watcher: Thread? = null
+    @Volatile private var wake: PowerManager.WakeLock? = null
     @Volatile private var stopping = false
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -60,7 +62,7 @@ class OpenCodeService : Service() {
             }
             proc = p
             val log = File(filesDir, "server.log")
-            thread(isDaemon = true) { try { p.inputStream.copyTo(FileOutputStream(log, false)) } catch (_: Exception) {} }
+            thread(isDaemon = true) { try { p.inputStream.use { inp -> FileOutputStream(log, false).use { out -> inp.copyTo(out) } } } catch (_: Exception) {} }
             ServerState.phase = "waiting"
             val ok = Runtime.waitReady(p, port, pw, 35_000)
             if (ok) {
@@ -154,7 +156,13 @@ class OpenCodeService : Service() {
                     c.setRequestProperty("Accept", "text/event-stream")
                     c.connectTimeout = 3000; c.readTimeout = 0
                     watcherConn = c
-                    c.inputStream.bufferedReader().forEachLine { l -> if (l.startsWith("data:") && gen == watcherGen) onEvent(l.substring(5).trim()) }
+                    // Close the reader and the connection on every reconnect, otherwise each
+                    // dropped stream leaks its socket and buffer until the next one replaces it.
+                    try {
+                        c.inputStream.bufferedReader().use { r ->
+                            r.forEachLine { l -> if (l.startsWith("data:") && gen == watcherGen) onEvent(l.substring(5).trim()) }
+                        }
+                    } finally { try { c.disconnect() } catch (_: Exception) {} }
                 } catch (_: Exception) {}
                 try { Thread.sleep(2000) } catch (_: InterruptedException) { return@thread }
             }

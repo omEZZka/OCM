@@ -95,6 +95,10 @@ object PhoneControl {
         } catch (e: Exception) { e.message ?: "start blocked" }
 
         var lastErr: String? = null
+        // One shared deadline for all candidate attempts: each failed candidate used to block the
+        // WebView bridge thread for 6 s, so a fuzzy search over many packages could freeze the UI
+        // for minutes.
+        val deadline = System.currentTimeMillis() + 8_000
         fun tryPkg(pkg: String): Boolean {
             val li = pm.getLaunchIntentForPackage(pkg) ?: return false
             val err = start(li)
@@ -102,7 +106,9 @@ object PhoneControl {
             // VERIFY: the app must actually reach the foreground, not just "intent sent"
             val svc = PhoneAccessibilityService.instance
             if (svc != null) {
-                if (!svc.waitForPackage(pkg, 6000)) { lastErr = "приложение не вышло на передний план"; return false }
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) return true
+                if (!svc.waitForPackage(pkg, minOf(left, 3_000L))) { lastErr = "приложение не вышло на передний план"; return false }
             } else {
                 Thread.sleep(1200)
             }
