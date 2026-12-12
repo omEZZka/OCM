@@ -894,8 +894,9 @@ const probeModels=async(url,key,patchHeaders)=>{
   if(!/^https?:\/\//i.test(target))target='https://'+target;
   if(!target.endsWith('/models'))target+='/models';
   const json=await probeOnce(target,key,patchHeaders);
-  const raw=Array.isArray(json)?json:(json.data||json.models||[]);
-  return raw.map(m=>typeof m==='string'?m:(m.id||m.name)).filter(Boolean);
+  const raw=Array.isArray(json)?json:(json?.data||json?.models||[]);
+  if(!Array.isArray(raw))throw new Error(O.tr('Invalid model list','Некорректный список моделей'));
+  return [...new Set(raw.map(m=>typeof m==='string'?m:(m?.id||m?.name)).filter(m=>typeof m==='string'&&m.trim()).map(m=>m.trim()))];
 };
 O.probeModels=probeModels;
 
@@ -1424,7 +1425,9 @@ O.openCustomProvider=parentSheet=>{
   const nameInp=h('input',{placeholder:'Отображаемое имя, напр. LocalAI'});
   const urlInp=h('input',{class:'mono',placeholder:'https://api.openai.com/v1 или http://127.0.0.1:11434/v1'});
   const keyInp=h('input',{type:'password',class:'mono',placeholder:'API-ключ (необязательно для Ollama/LM Studio)'});
-  const statusBox=h('div',{class:'mut s',style:{margin:'8px 0'}});
+  const manualInp=h('textarea',{class:'mono',rows:2,placeholder:'model-id, another-model-id'});
+  const manualIds=()=>manualInp.value.split(/[,\n]+/).map(id=>id.trim()).filter(Boolean);
+  const statusBox=h('div',{class:'mut s',role:'status',style:{margin:'8px 0'}});
   const modelList=h('div',{class:'hide',style:{maxHeight:'240px',overflowY:'auto',margin:'8px 0',border:'1px solid var(--line)',borderRadius:'8px',padding:'6px'}});
   let foundModels=[];const sel=new Set();
   let curProto='@ai-sdk/openai-compatible';
@@ -1456,7 +1459,7 @@ O.openCustomProvider=parentSheet=>{
   const presets=h('div',{style:{display:'flex',gap:'6px',flexWrap:'wrap',marginBottom:'12px'}},
     PRESETS.map(pr=>h('button',{class:'btn sm',type:'button',onclick:()=>{
       idInp.value=pr.id;nameInp.value=pr.name;urlInp.value=pr.url;curProto=pr.proto;
-      if(pr.models&&!manualInp.value.trim())manualInp.value=pr.models;
+      manualInp.value=pr.models;sel.clear();modelList.classList.add('hide');
       updateProtoSeg();
       statusBox.textContent=O.tr('Preset selected: ','Пресет выбран: ')+pr.name+'. '+O.tr('Enter the key and press «Test request» or «Save».','Введите ключ и нажмите «Тест запроса» или «Сохранить».');
     }},O.icon(pr.icon),pr.name)));
@@ -1492,6 +1495,7 @@ O.openCustomProvider=parentSheet=>{
       const extra=(url.includes('openrouter.ai')||idInp.value==='openrouter')
         ?{'HTTP-Referer':'https://opencode.mobile','X-Title':'OpenCode Mobile'}:{};
       foundModels=await probeModels(url,key,extra);
+      sel.clear();
       if(!foundModels.length){statusBox.textContent='Ответ получен, но список моделей пуст.';modelList.classList.add('hide');return}
       statusBox.textContent='Найдено '+foundModels.length+' моделей:';
       modelList.textContent='';modelList.classList.remove('hide');sel.clear();
@@ -1526,15 +1530,17 @@ O.openCustomProvider=parentSheet=>{
     return hd;
   };
   const buildTestReq=(base,modelId,key)=>{
-    if(curProto==='@ai-sdk/anthropic')return{ep:base+'/v1/messages',payload:{model:modelId,max_tokens:8,messages:[{role:'user',content:'Reply OK'}]}};
+    if(curProto==='@ai-sdk/anthropic')return{ep:base+'/messages',payload:{model:modelId,max_tokens:8,messages:[{role:'user',content:'Reply OK'}]}};
     if(curProto==='@ai-sdk/google')return{ep:base+'/models/'+encodeURIComponent(modelId)+':generateContent'+(key?('?key='+encodeURIComponent(key)):''),payload:{contents:[{parts:[{text:'Reply OK'}]}],generationConfig:{maxOutputTokens:16}}};
+    if(curProto==='@ai-sdk/openai')return{ep:base+'/responses',payload:{model:modelId,input:'Reply OK',max_output_tokens:16}};
     return{ep:base+'/chat/completions',payload:{model:modelId,messages:[{role:'user',content:'Reply OK'}],max_tokens:8,stream:false}};
   };
   const testBtn=h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:async()=>{
     const base=normalizeBaseUrl(urlInp.value);
     if(!base)return O.toast(O.tr('Enter Base URL first','Сначала введите Base URL'),2500);
     const key=keyInp.value.trim();
-    const modelId=(manualInp.value.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean)[0])||[...sel][0]||'gpt-4o-mini';
+    const modelId=manualIds()[0]||[...sel][0];
+    if(!modelId)return O.toast(O.tr('Select or enter a model ID','Выберите или введите ID модели'),2500);
     testBtn.disabled=true;statusBox.textContent=O.tr('Sending test request…','Отправляю тестовый запрос…');
     try{
       const hd=buildHeaders(base,key);
@@ -1589,7 +1595,10 @@ O.openCustomProvider=parentSheet=>{
     if(pid==='groq'||url.includes('groq.com')){
       if(!url.includes('/openai/v1'))url=url.replace(/\/+$/,'')+'/openai/v1';
     }
-    const mo={};if(sel.size>0){sel.forEach(mid=>{mo[mid]=makeModelEntry(mid)})}else mo['default']=makeModelEntry('Default Model');
+    const mo={};
+    manualIds().forEach(mid=>{mo[mid]=makeModelEntry(mid)});
+    if(sel.size>0)sel.forEach(mid=>{mo[mid]=makeModelEntry(mid)});
+    if(!Object.keys(mo).length)mo['default']=makeModelEntry('Default Model');
     const provOpts={baseURL:url,apiKey:key||'dummy'};
     let shim='';try{shim=OC.shimUrl?OC.shimUrl():''}catch(_){}
     if(shim&&!url.includes('127.0.0.1')&&!url.includes('localhost')){

@@ -105,7 +105,16 @@ O.renderMediaCard=opts=>{
 // answer does not allocate two option objects per delta.
 const MD_OPTS={gfm:true};
 const PURIFY_CFG={USE_PROFILES:{html:true},FORBID_TAGS:['style','form','textarea','select'],FORBID_ATTR:['onerror','onload'],ADD_TAGS:['button','action','openapp'],ADD_ATTR:['data-action','data-target','data-path','type','target']};
-O.md=t=>{try{return DOMPurify.sanitize(marked.parse(t||'',MD_OPTS),PURIFY_CFG)}catch{return'<pre>'+O.esc(t)+'</pre>'}};
+// Render marked+purify once per distinct source string. Streaming re-renders the same block on
+// every tick, so the cache turns repeated full parses into a Map hit.
+const MD_CACHE=new Map();
+O.md=t=>{
+  const src=t||'';
+  const hit=MD_CACHE.get(src);if(hit!==undefined)return hit;
+  let out;try{out=DOMPurify.sanitize(marked.parse(src,MD_OPTS),PURIFY_CFG)}catch{out='<pre>'+O.esc(src)+'</pre>'}
+  if(MD_CACHE.size>400)MD_CACHE.clear();
+  MD_CACHE.set(src,out);return out;
+};
 O.enhance=(el,opts)=>{
   const lite=opts&&opts.lite;
   const shownMedia=new Set();
