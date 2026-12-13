@@ -6,12 +6,13 @@ const O=window.OCM,h=O.h,S=O.S;
 // in "manual" mode the CLI refuses to act, in "agent" mode this UI locks itself.
 const KEY_TABS='browser.tabs', KEY_BM='browser.bookmarks', KEY_LOG='browser.log', KEY_MODE='browser.mode';
 const MODE_FILE='/root/.browse/mode.json';
-let pane=null, rootEl=null, bar=null, addr=null, content=null, tabsEl=null, logEl=null, modeEl=null, footEl=null;
-let tabs=[], active=0, logRows=[], busy=false;
+let pane=null, rootEl=null, toolbar=null, addr=null, content=null, tabsEl=null, logEl=null, modeEl=null, metaEl=null, logPanel=null, bmBtn=null;
+let tabs=[], active=0, logRows=[], busy=false, logOpen=false;
 
+const tr=(en,ru)=>O.tr(en,ru);
 const load=()=>{
   tabs=O.store.get(KEY_TABS,[]);
-  if(!Array.isArray(tabs)||!tabs.length)tabs=[{id:'t1',title:O.tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1}];
+  if(!Array.isArray(tabs)||!tabs.length)tabs=[{id:'t1',title:tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1}];
   active=Math.min(O.store.get('browser.active',0)||0,tabs.length-1);
   logRows=O.store.get(KEY_LOG,[]);
 };
@@ -43,6 +44,7 @@ const normUrl=(u,base)=>{
   }
   return u;
 };
+const prettyUrl=u=>String(u||'').replace(/^https?:\/\//,'').replace(/\/$/,'');
 
 const fetchPage=async url=>{
   if(window.OC&&OC.extHttp){
@@ -58,7 +60,7 @@ const decorate=(container,pageUrl)=>{
   container.querySelectorAll('a[href]').forEach(a=>{
     let abs='';try{abs=new URL(a.getAttribute('href'),pageUrl).href}catch(_){ return }
     a.dataset.abs=abs;
-    a.addEventListener('click',e=>{e.preventDefault();navigate(abs)});
+    a.addEventListener('click',e=>{e.preventDefault();loadUrl(abs)});
   });
   container.querySelectorAll('img[src]').forEach(im=>{
     try{im.src=new URL(im.getAttribute('src'),pageUrl).href}catch(_){im.remove()}
@@ -71,7 +73,7 @@ const decorate=(container,pageUrl)=>{
       const method=(f.getAttribute('method')||'GET').toUpperCase();
       logAdd('submit','form '+fi+' '+method+' '+action);
       if(method==='GET'){
-        const u=new URL(action);fd.forEach((v,k)=>u.searchParams.set(k,v));navigate(u.href);
+        const u=new URL(action);fd.forEach((v,k)=>u.searchParams.set(k,v));loadUrl(u.href);
       }else{
         const body=[...fd.entries()].map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&');
         await loadUrl(action,{method:'POST',body,headers:{'Content-Type':'application/x-www-form-urlencoded'}});
@@ -80,16 +82,28 @@ const decorate=(container,pageUrl)=>{
   });
 };
 
-const renderPage=(res,t)=>{
+const setMeta=(text,kind)=>{
+  if(!metaEl)return;
+  metaEl.textContent=text||'';
+  metaEl.className='brw-meta mut s'+(kind?' '+kind:'');
+};
+
+const renderPage=(res)=>{
   content.textContent='';
-  const head=h('div',{class:'brw-head'},
-    h('span',{class:'brw-status '+(res.ok?'ok':'err')},(res.status||'ERR')+(res.error?(' · '+res.error):'')),
-    h('span',{class:'mut s brw-url'},res.url));
-  content.append(head);
   const ct=(res.ct||'').toLowerCase();
   const isHtml=ct.includes('html')||/^\s*</.test(res.text||'');
+  if(!res.ok&&!res.text){
+    content.append(h('div',{class:'brw-error'},
+      h('div',{class:'brw-error-ico'},O.icon('alert')),
+      h('b',null,tr('Could not load the page','Не удалось загрузить страницу')),
+      h('div',{class:'mut s'},res.error||('HTTP '+(res.status||'?'))),
+      h('div',{class:'mut s mono brw-error-u'},res.url)));
+    return;
+  }
+  const doc=h('div',{class:'brw-doc'});
   if(!isHtml){
-    content.append(h('pre',{class:'brw-pre'},String(res.text||'').slice(0,400000)));
+    doc.append(h('pre',{class:'brw-pre'},String(res.text||'').slice(0,400000)));
+    content.append(doc);
     return;
   }
   const box=h('div',{class:'brw-page'});
@@ -103,14 +117,16 @@ const renderPage=(res,t)=>{
     box.append(h('pre',{class:'brw-pre'},String(res.text||'').slice(0,200000)));
   }
   decorate(box,res.url);
-  content.append(box);
+  doc.append(box);
+  content.append(doc);
 };
 
 const loadUrl=async(url,opt)=>{
   opt=opt||{};
   if(busy)return;
   const t=cur();
-  busy=true;content.classList.add('brw-loading');
+  busy=true;rootEl.classList.add('loading');
+  setMeta(tr('Loading…','Загрузка…')+' '+prettyUrl(url));
   try{
     let res;
     if(opt.method&&opt.method!=='GET'){
@@ -125,32 +141,65 @@ const loadUrl=async(url,opt)=>{
     }
     t.url=url;
     const titleMatch=/^\s*</.test(res.text||'')?(res.text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)||[])[1]:'';
-    t.title=(titleMatch?decodeEnt(titleMatch).trim().slice(0,60):'')||url;
-    renderPage(res,t);
+    t.title=(titleMatch?decodeEnt(titleMatch).trim().slice(0,60):'')||prettyUrl(url)||url;
+    renderPage(res);
     addr.value=url;
-    logAdd('open',url);
-    paintTabs();persist();
+    setMeta((res.status||'ERR')+' · '+prettyUrl(res.url),(res.ok?'ok':'err'));
+    paintTabs();paintBm();persist();
     content.scrollTop=0;
   }catch(e){
     content.textContent='';
-    content.append(h('div',{class:'brw-head'},h('span',{class:'brw-status err'},'ERR')),h('pre',{class:'brw-pre'},String(e.message||e)));
+    content.append(h('div',{class:'brw-error'},h('div',{class:'brw-error-ico'},O.icon('alert')),h('b',null,tr('Request failed','Запрос не удался')),h('div',{class:'mut s'},String(e.message||e))));
+    setMeta(tr('Error','Ошибка'),'err');
     logAdd('error',url+' · '+(e.message||e));
-  }finally{busy=false;content.classList.remove('brw-loading')}
+  }finally{busy=false;rootEl.classList.remove('loading')}
 };
 const decodeEnt=s=>{try{return new DOMParser().parseFromString(String(s),'text/html').documentElement.textContent}catch(_){return String(s)}};
 
-const navBack=()=>{const t=cur();if(t.idx<=0)return;t.idx--;loadUrl(t.hist[t.idx],{push:false})};
+const navBack=()=>{const t=cur();if(t.idx<=0)return O.toast(tr('No history','История пуста'),1200);t.idx--;loadUrl(t.hist[t.idx],{push:false})};
 const navFwd=()=>{const t=cur();if(t.idx>=t.hist.length-1)return;t.idx++;loadUrl(t.hist[t.idx],{push:false})};
-const navReload=()=>{const t=cur();if(t.url)loadUrl(t.url,{push:false})};
+const navReload=()=>{const t=cur();if(t.url)loadUrl(t.url,{push:false});else startPage()};
+
+const startPage=()=>{
+  content.textContent='';
+  const bms=O.store.get(KEY_BM,[]);
+  content.append(h('div',{class:'brw-start'},
+    h('div',{class:'brw-start-logo'},O.icon('globe')),
+    h('b',{class:'brw-start-t'},tr('Browser','Браузер')),
+    h('div',{class:'mut s'},tr('Type an address or a search query above','Введите адрес или поисковый запрос выше')),
+    bms.length?h('div',{class:'brw-start-bm'},bms.slice(-8).reverse().map(u=>h('button',{class:'chip',onclick:()=>loadUrl(u)},O.icon('star'),prettyUrl(u).slice(0,38)))):null));
+  setMeta('');
+  addr.value='';
+};
 
 const paintTabs=()=>{
   tabsEl.textContent='';
   tabs.forEach((t,i)=>{
-    tabsEl.append(h('div',{class:'brw-tab'+(i===active?' on':''),onclick:()=>{active=i;persist();paintTabs();if(t.url)loadUrl(t.url,{push:false});else{content.textContent='';addr.value=''}}},
-      h('span',{class:'brw-tab-t'},t.title||O.tr('New tab','Новая вкладка')),
-      tabs.length>1?h('button',{class:'brw-tab-x',onclick:e=>{e.stopPropagation();tabs.splice(i,1);if(active>=tabs.length)active=tabs.length-1;persist();paintTabs();if(cur().url)loadUrl(cur().url,{push:false})}},'×'):null));
+    tabsEl.append(h('div',{class:'brw-tab'+(i===active?' on':''),onclick:()=>{
+      active=i;persist();paintTabs();
+      if(t.url)loadUrl(t.url,{push:false});else startPage();
+    }},
+      h('span',{class:'brw-tab-t'},t.title||tr('New tab','Новая вкладка')),
+      h('button',{class:'brw-tab-x',onclick:e=>{
+        e.stopPropagation();tabs.splice(i,1);
+        if(!tabs.length)tabs.push({id:'t'+Date.now().toString(36),title:tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1});
+        if(active>=tabs.length)active=tabs.length-1;
+        persist();paintTabs();
+        if(cur().url)loadUrl(cur().url,{push:false});else startPage();
+      }},O.icon('x'))));
   });
-  tabsEl.append(h('button',{class:'brw-tab new',onclick:()=>{tabs.push({id:'t'+Date.now().toString(36),title:O.tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1});active=tabs.length-1;persist();paintTabs();addr.value='';content.textContent='';try{addr.focus()}catch(_){}}},'+'));
+  tabsEl.append(h('button',{class:'brw-newtab',onclick:()=>{
+    tabs.push({id:'t'+Date.now().toString(36),title:tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1});
+    active=tabs.length-1;persist();paintTabs();startPage();
+    try{addr.focus()}catch(_){}
+  }},O.icon('plus')));
+};
+
+const paintBm=()=>{
+  if(!bmBtn)return;
+  const u=cur().url,on=!!u&&O.store.get(KEY_BM,[]).includes(u);
+  bmBtn.classList.toggle('on',on);
+  bmBtn.title=on?tr('Remove bookmark','Убрать закладку'):tr('Bookmark','В закладки');
 };
 
 const paintLog=()=>{
@@ -162,75 +211,89 @@ const paintLog=()=>{
       h('span',{class:'brw-log-a'},r.action),
       h('span',{class:'brw-log-d'},r.detail)));
   });
-  if(!logRows.length)logEl.append(h('div',{class:'mut s'},O.tr('No actions yet','Действий пока нет')));
+  if(!logRows.length)logEl.append(h('div',{class:'mut s',style:{padding:'6px'}},tr('No actions yet','Действий пока нет')));
 };
 
 const paintMode=()=>{
   if(!modeEl)return;
   const m=mode();
   modeEl.textContent='';
-  modeEl.append(
-    h('button',{class:'chip'+(m==='manual'?' on':''),onclick:()=>setMode('manual')},O.icon('user'),O.tr('Manual','Вручную')),
-    h('button',{class:'chip'+(m==='agent'?' on':''),onclick:()=>setMode('agent')},O.icon('bot'),O.tr('Agent','Агент')));
-  if(bar){
+  [['manual','user',tr('Manual','Вручную')],['agent','bot',tr('Agent','Агент')]].forEach(([v,ic,lbl])=>{
+    modeEl.append(h('button',{class:'brw-seg-btn'+(m===v?' on':''),'data-mode':v,onclick:()=>setMode(v)},O.icon(ic),h('span',null,lbl)));
+  });
+  if(toolbar){
     const lock=m==='agent';
     addr.disabled=lock;
-    bar.querySelectorAll('button').forEach(b=>{if(!b.classList.contains('brw-mode'))b.disabled=lock});
+    toolbar.querySelectorAll('button,input').forEach(b=>{if(!b.dataset.mode)b.disabled=lock;});
     content.classList.toggle('brw-locked',lock);
+    if(lock)setMeta(tr('Agent controls the browser','Браузером управляет агент'));
   }
 };
 
 O.browserInit=p=>{
   pane=p;rootEl=h('div',{id:'browser-root'});
   load();
-  addr=h('input',{class:'brw-addr',type:'text',placeholder:O.tr('Address or search…','Адрес или поиск…'),spellcheck:'false',
+  addr=h('input',{class:'brw-addr',type:'text',placeholder:tr('Address or search…','Адрес или поиск…'),spellcheck:'false',
     onkeydown:e=>{if(e.key==='Enter'){const u=normUrl(addr.value,cur().url);if(u)loadUrl(u)}}});
-  const iconBtn=(ic,title,fn)=>h('button',{class:'ibtn s',title,onclick:fn},O.icon(ic));
-  const bmBtn=iconBtn('star',O.tr('Bookmark','В закладки'),()=>{
+  const iconBtn=(ic,title,fn)=>h('button',{class:'brw-ibtn',title,onclick:fn},O.icon(ic));
+  bmBtn=h('button',{class:'brw-addr-act',title:tr('Bookmark','В закладки'),onclick:()=>{
     const u=cur().url;if(!u)return;
     const list=O.store.get(KEY_BM,[]);const i=list.indexOf(u);
     if(i>=0)list.splice(i,1);else list.push(u);
-    O.store.set(KEY_BM,list);O.toast(i>=0?O.tr('Bookmark removed','Закладка удалена'):O.tr('Bookmarked','Добавлено в закладки'),1400);
+    O.store.set(KEY_BM,list);paintBm();
+    O.toast(i>=0?tr('Bookmark removed','Закладка удалена'):tr('Bookmarked','Добавлено в закладки'),1400);
     logAdd('bookmark',u);
-  });
-  const dlBtn=iconBtn('down',O.tr('Save page text','Сохранить текст страницы'),async()=>{
-    const t=cur();if(!t.url)return;
-    const name=(t.title||'page').replace(/[^\w.-]+/g,'_').slice(0,40)+'.html';
-    const dir=(S.dir||'/root')+'/downloads';
-    try{
-      const r=await fetchPage(t.url);
-      const w=O.native.writeText(dir+'/'+name,r.text||'');
-      if(w&&w.ok){O.toast(O.tr('Saved: ','Сохранено: ')+dir+'/'+name,2500);logAdd('download',dir+'/'+name)}
-      else O.toast((w&&w.err)||O.tr('Save failed','Не удалось сохранить'),2500);
-    }catch(e){O.toast(String(e.message||e),2500)}
-  });
-  const menuBtn=iconBtn('dots',O.tr('Browser menu','Меню браузера'),()=>{
+  }},O.icon('star'));
+  const openMenu=()=>{
     const bms=O.store.get(KEY_BM,[]);
-    O.actions(O.tr('Browser','Браузер'),[
-      {label:O.tr('Bookmarks','Закладки'),icon:'star',fn:()=>{
-        O.actions(O.tr('Bookmarks','Закладки'),bms.length?bms.map(u=>({label:u.slice(0,80),icon:'globe',fn:()=>loadUrl(u)})).concat([{label:O.tr('Clear bookmarks','Очистить закладки'),icon:'trash',danger:true,fn:()=>{O.store.set(KEY_BM,[]);O.toast(O.tr('Cleared','Очищено'))}}]):[{label:O.tr('No bookmarks','Закладок нет'),icon:'info',fn:()=>{}}]);
+    O.actions(tr('Browser','Браузер'),[
+      {label:tr('Bookmarks','Закладки'),icon:'star',fn:()=>{
+        O.actions(tr('Bookmarks','Закладки'),bms.length
+          ?bms.map(u=>({label:prettyUrl(u).slice(0,80),icon:'globe',fn:()=>loadUrl(u)})).concat([{label:tr('Clear bookmarks','Очистить закладки'),icon:'trash',danger:true,fn:()=>{O.store.set(KEY_BM,[]);paintBm();O.toast(tr('Cleared','Очищено'))}}])
+          :[{label:tr('No bookmarks','Закладок нет'),icon:'info',fn:()=>{}}]);
       }},
-      {label:O.tr('Downloads folder','Папка загрузок'),icon:'folder',fn:()=>{O.setTab('files');setTimeout(()=>{try{O.openDirRel&&O.openDirRel('downloads')}catch(_){}},300)}},
-      {label:O.tr('Clear log','Очистить журнал'),icon:'trash',fn:()=>{logRows=[];paintLog();persist()}},
-      {label:O.tr('Clear tabs','Закрыть все вкладки'),icon:'x',danger:true,fn:()=>{tabs=[{id:'t1',title:O.tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1}];active=0;content.textContent='';addr.value='';persist();paintTabs()}}
+      {label:tr('Save page','Сохранить страницу'),icon:'down',fn:()=>{
+        const t=cur();if(!t.url)return;
+        const name=(t.title||'page').replace(/[^\w.-]+/g,'_').slice(0,40)+'.html';
+        const dir=(S.dir||'/root')+'/downloads';
+        fetchPage(t.url).then(r=>{
+          const w=O.native.writeText(dir+'/'+name,r.text||'');
+          if(w&&w.ok){O.toast(tr('Saved: ','Сохранено: ')+dir+'/'+name,2500);logAdd('download',dir+'/'+name)}
+          else O.toast((w&&w.err)||tr('Save failed','Не удалось сохранить'),2500);
+        }).catch(e=>O.toast(String(e.message||e),2500));
+      }},
+      {label:tr('Downloads folder','Папка загрузок'),icon:'folder',fn:()=>{O.setTab('files');setTimeout(()=>{try{O.openDirRel&&O.openDirRel('downloads')}catch(_){}},300)}},
+      {label:tr('Action log','Журнал действий'),icon:'list',fn:()=>{logOpen=!logOpen;logPanel.classList.toggle('hide',!logOpen)}},
+      {label:tr('Clear log','Очистить журнал'),icon:'trash',fn:()=>{logRows=[];paintLog();persist()}},
+      {label:tr('Close all tabs','Закрыть все вкладки'),icon:'x',danger:true,fn:()=>{
+        tabs=[{id:'t1',title:tr('New tab','Новая вкладка'),url:'',hist:[],idx:-1}];active=0;startPage();persist();paintTabs();
+      }}
     ]);
-  });
-  bar=h('div',{class:'brw-bar'},
-    iconBtn('chevL',O.tr('Back','Назад'),navBack),
-    iconBtn('chevR',O.tr('Forward','Вперёд'),navFwd),
-    iconBtn('refresh',O.tr('Reload','Обновить'),navReload),
-    addr,
-    iconBtn('search',O.tr('Search','Поиск'),()=>{const u=normUrl(addr.value,cur().url);if(u)loadUrl(u)}),
-    bmBtn,dlBtn,menuBtn);
+  };
+  const menuBtn=iconBtn('dots',tr('Menu','Меню'),openMenu);
+
+  toolbar=h('div',{class:'brw-toolbar'},
+    h('div',{class:'brw-navgroup'},
+      iconBtn('chevL',tr('Back','Назад'),navBack),
+      iconBtn('chevR',tr('Forward','Вперёд'),navFwd),
+      iconBtn('refresh',tr('Reload','Обновить'),navReload)),
+    h('div',{class:'brw-addrwrap'},
+      h('span',{class:'brw-addr-ico'},O.icon('globe')),
+      addr,
+      bmBtn),
+    menuBtn);
+
   tabsEl=h('div',{class:'brw-tabs'});
   content=h('div',{class:'brw-content'});
   logEl=h('div',{class:'brw-log'});
-  modeEl=h('div',{class:'brw-mode fchips',style:{margin:'6px 0'}});
-  footEl=h('details',{class:'brw-foot'},h('summary',null,O.icon('list'),h('span',null,O.tr('Action log','Журнал действий'))),logEl);
-  rootEl.append(bar,tabsEl,content,modeEl,footEl);
+  logPanel=h('div',{class:'brw-logpanel hide'},h('div',{class:'brw-log-head'},h('b',null,tr('Action log','Журнал действий')),h('button',{class:'ibtn s',onclick:()=>{logOpen=false;logPanel.classList.add('hide')}},O.icon('x'))),logEl);
+  modeEl=h('div',{class:'brw-seg'});
+  metaEl=h('span',{class:'brw-meta mut s'});
+  const statusbar=h('div',{class:'brw-statusbar'},modeEl,h('span',{class:'grow'}),metaEl);
+  rootEl.append(h('div',{class:'brw-tabsbar'},tabsEl),toolbar,h('div',{class:'brw-progress'},h('i')),content,logPanel,statusbar);
   pane.append(rootEl);
-  paintTabs();paintMode();paintLog();
-  const t=cur();if(t.url){addr.value=t.url;loadUrl(t.url,{push:false})}
+  paintTabs();paintMode();paintLog();paintBm();
+  const t=cur();if(t.url){addr.value=t.url;loadUrl(t.url,{push:false})}else startPage();
 };
 
 O.browserApi={load:url=>{O.setTab('browser');loadUrl(normUrl(url))},tabs:()=>tabs.map(t=>t.url),mode};
