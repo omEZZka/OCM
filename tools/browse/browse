@@ -328,7 +328,7 @@ def cmd_open(args, st, as_json):
 
 
 def search_url(q):
-    return "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q)
+    return "https://www.bing.com/search?q=" + urllib.parse.quote(q)
 
 
 def cmd_text(args, st, as_json):

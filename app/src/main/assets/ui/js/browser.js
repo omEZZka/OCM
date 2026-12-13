@@ -40,7 +40,7 @@ const normUrl=(u,base)=>{
   if(base){try{u=new URL(u,base).href}catch(_){}}
   if(!/^[a-z][a-z0-9+.-]*:/i.test(u)){
     if(/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(u)||u.startsWith('localhost'))u='https://'+u;
-    else return 'https://html.duckduckgo.com/html/?q='+encodeURIComponent(u);
+    else return 'https://www.bing.com/search?q='+encodeURIComponent(u);
   }
   return u;
 };
