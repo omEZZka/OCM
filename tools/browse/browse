@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+"""browse - stateful text browser for the agent (and the user).
+
+No GUI needed: keeps cookies, tabs, history and an action log on disk, fetches
+pages over HTTP(S), and turns them into compact text + numbered links/forms that
+an LLM can read and act on.
+
+Examples:
+  browse open https://example.com
+  browse text            # readable text of the current page
+  browse links           # numbered links
+  browse click 3         # follow link 3
+  browse submit 0 q=hello   # submit form 0 with fields
+  browse search "kotlin coroutines"
+  browse tab new docs
+  browse tab list
+  browse back
+  browse log
+  browse status
+  browse download https://example.com/file.pdf ./file.pdf
+
+Global: `--json` prints machine-readable JSON (for tool integrations).
+State lives in $BROWSE_HOME (default ~/.browse): cookies, tabs, history, log.
+"""
+import argparse
+import hashlib
+import http.cookiejar
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+
+HOME = os.path.expanduser(os.environ.get("BROWSE_HOME", "~/.browse"))
+PROFILE = os.path.join(HOME, "profile")
+STATE_FILE = os.path.join(HOME, "state.json")
+LOG_MAX = 400
+UA = ("Mozilla/5.0 (Linux; Android 14; OpenCode Mobile) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36 browse/1.0")
+SKIP = {"script", "style", "noscript", "template", "svg", "canvas", "iframe"}
+BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section",
+         "article", "header", "footer", "ul", "ol", "table", "pre", "blockquote", "hr"}
+
+
+# ---------------------------------------------------------------- state
+def ensure():
+    os.makedirs(PROFILE, exist_ok=True)
+    if not os.path.exists(STATE_FILE):
+        save_state({"tabs": {}, "active": "main", "log": [], "bookmarks": []})
+
+
+def load_state():
+    ensure()
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"tabs": {}, "active": "main", "log": [], "bookmarks": []}
+
+
+def save_state(st):
+    os.makedirs(HOME, exist_ok=True)
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, STATE_FILE)
+
+
+READ_ONLY = {"text", "links", "forms", "find", "status", "log"}
+
+
+def current_mode():
+    """manual | agent. The app writes ~/.browse/mode.json when the user takes over."""
+    try:
+        with open(os.path.join(HOME, "mode.json"), encoding="utf-8") as f:
+            return (json.load(f) or {}).get("mode") or "agent"
+    except Exception:
+        return "agent"
+
+
+def log(st, action, detail=""):
+    st.setdefault("log", []).append({"at": int(time.time()), "action": action, "detail": detail})
+    st["log"] = st["log"][-LOG_MAX:]
+
+
+def tab(st, name=None):
+    tabs = st.setdefault("tabs", {})
+    name = name or st.get("active", "main")
+    if name not in tabs:
+        tabs[name] = {"history": [], "idx": -1, "title": "", "page": None}
+    return tabs[name]
+
+
+# ---------------------------------------------------------------- http
+def opener():
+    jar = http.cookiejar.MozillaCookieJar(os.path.join(PROFILE, "cookies.txt"))
+    try:
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except Exception:
+        pass
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    op.addheaders = [("User-Agent", UA), ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8"),
+                     ("Accept-Language", "ru,en;q=0.8")]
+    return op, jar
+
+
+def norm_url(u, base=None):
+    u = (u or "").strip()
+    if base:
+        u = urllib.parse.urljoin(base, u)
+    if not u:
+        return ""
+    if not re.match(r"^[a-z][a-z0-9+.-]*:", u, re.I):
+        u = "https://" + u
+    return u
+
+
+def fetch(url, method="GET", data=None, timeout=30):
+    op, jar = opener()
+    req = urllib.request.Request(url, method=method)
+    body = None
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode()
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    t0 = time.time()
+    try:
+        with op.open(req, body, timeout=timeout) as r:
+            raw = r.read()
+            final = r.geturl()
+            status = r.status
+            ctype = r.headers.get("Content-Type", "")
+            disp = r.headers.get("Content-Disposition", "")
+    except urllib.error.HTTPError as e:
+        raw = e.read() or b""
+        final = e.geturl() or url
+        status = e.code
+        ctype = e.headers.get("Content-Type", "") if e.headers else ""
+        disp = ""
+    except Exception as e:
+        return None, {"error": str(e), "url": url, "ms": int((time.time() - t0) * 1000)}
+    try:
+        jar.save(ignore_discard=True, ignore_expires=True)
+    except Exception:
+        pass
+    charset = "utf-8"
+    m = re.search(r"charset=([\w-]+)", ctype or "", re.I)
+    if m:
+        charset = m.group(1)
+    try:
+        text = raw.decode(charset, "replace")
+    except LookupError:
+        text = raw.decode("utf-8", "replace")
+    return text, {"url": final, "status": status, "ctype": ctype, "disposition": disp,
+                  "bytes": len(raw), "ms": int((time.time() - t0) * 1000)}
+
+
+# ---------------------------------------------------------------- html -> page
+class PageParser(HTMLParser):
+    def __init__(self, base):
+        super().__init__(convert_charrefs=True)
+        self.base = base
+        self.title = ""
+        self.text = []
+        self.links = []          # {n, text, href}
+        self.forms = []          # {n, action, method, fields:[{name,type,value,placeholder,options}]}
+        self.images = []
+        self._skip = 0
+        self._in_title = False
+        self._link = None
+        self._form = None
+        self._select = None
+        self._buf = []
+        self._btn = 0
+        self._ta = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in SKIP:
+            self._skip += 1
+            return
+        if tag == "title":
+            self._in_title = True
+        elif tag == "a" and a.get("href") is not None:
+            self._link = {"n": len(self.links) + 1, "text": "", "href": norm_url(a["href"], self.base)}
+            self.links.append(self._link)
+        elif tag == "form":
+            self._form = {"n": len(self.forms) + 1, "action": norm_url(a.get("action") or self.base, self.base),
+                          "method": (a.get("method") or "GET").upper(), "fields": []}
+            self.forms.append(self._form)
+        elif self._form is not None and tag in ("input", "textarea", "select", "button"):
+            name = a.get("name")
+            if tag == "select":
+                self._select = {"name": name, "type": "select", "value": "", "options": []}
+                self._form["fields"].append(self._select)
+            elif tag == "input":
+                typ = (a.get("type") or "text").lower()
+                self._form["fields"].append({"name": name, "type": typ, "value": a.get("value", ""),
+                                             "placeholder": a.get("placeholder", "")})
+            elif tag == "textarea":
+                self._ta += 1
+                self._form["fields"].append({"name": name, "type": "textarea", "value": "", "placeholder": a.get("placeholder", "")})
+            elif tag == "button":
+                self._btn += 1
+                self._form["fields"].append({"name": name, "type": (a.get("type") or "submit").lower(), "value": a.get("value", "")})
+        elif tag == "img" and a.get("src"):
+            self.images.append({"src": norm_url(a["src"], self.base), "alt": a.get("alt", "")})
+        if tag in BLOCK:
+            self.text.append("\n")
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag in SKIP:
+            self._skip = max(0, self._skip - 1)
+            return
+        if tag == "title":
+            self._in_title = False
+        elif tag == "a" and self._link:
+            self._link = None
+        elif tag == "form":
+            self._form = None
+        elif tag == "select":
+            self._select = None
+        elif tag == "button":
+            self._btn = max(0, self._btn - 1)
+        elif tag == "textarea":
+            self._ta = max(0, self._ta - 1)
+        if tag in BLOCK:
+            self.text.append("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+            return
+        if self._skip:
+            return
+        if self._btn or self._ta:
+            return
+        t = re.sub(r"\s+", " ", data)
+        if not t.strip():
+            return
+        self.text.append(t)
+        if self._link is not None:
+            self._link["text"] += t
+        if self._select is not None:
+            self._select["options"].append(t.strip())
+
+
+def parse_page(html_text, base_url):
+    p = PageParser(base_url)
+    try:
+        p.feed(html_text)
+    except Exception:
+        pass
+    text = "".join(p.text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    for l in p.links:
+        l["text"] = re.sub(r"\s+", " ", l["text"]).strip()[:120] or l["href"][:120]
+    return {"url": base_url, "title": re.sub(r"\s+", " ", p.title).strip(),
+            "text": text, "links": p.links, "forms": p.forms, "images": p.images}
+
+
+def is_html(meta, text):
+    return "html" in (meta.get("ctype") or "").lower() or (text or "").lstrip()[:1] == "<"
+
+
+def load_page(st, url, method="GET", data=None):
+    text, meta = fetch(url, method, data)
+    if text is None:
+        return None, meta
+    if not is_html(meta, text):
+        page = {"url": meta["url"], "title": os.path.basename(urllib.parse.urlparse(meta["url"]).path) or meta["url"],
+                "text": text[:200000], "links": [], "forms": [], "images": [], "raw": True}
+    else:
+        page = parse_page(text, meta["url"])
+    page["status"] = meta.get("status")
+    page["ms"] = meta.get("ms")
+    t = tab(st)
+    if 0 <= t["idx"] < len(t["history"]) - 1:
+        t["history"] = t["history"][: t["idx"] + 1]
+    t["history"].append(meta["url"])
+    t["idx"] = len(t["history"]) - 1
+    t["title"] = page["title"]
+    t["page"] = page
+    log(st, "open", f"{method} {url} -> {meta['url']} ({page.get('status')}, {page.get('ms')}ms)")
+    return page, meta
+
+
+# ---------------------------------------------------------------- output
+def out(obj, as_json, human):
+    if as_json:
+        print(json.dumps(obj, ensure_ascii=False, indent=1))
+    else:
+        print(human)
+
+
+def short(page, limit=8000):
+    txt = page.get("text") or ""
+    if len(txt) > limit:
+        txt = txt[:limit] + f"\n… (truncated, {len(txt) - limit} more chars; use `browse text --max N`)"
+    return txt
+
+
+def page_human(page):
+    head = f"# {page.get('title') or '(no title)'}\n{page.get('url')}  [{page.get('status')} · {page.get('ms')}ms]\n"
+    return head + "\n" + short(page)
+
+
+# ---------------------------------------------------------------- commands
+def cmd_open(args, st, as_json):
+    url = args.target
+    if args.search:
+        url = search_url(url)
+    url = norm_url(url)
+    page, meta = load_page(st, url)
+    if page is None:
+        save_state(st)
+        return out({"ok": False, **meta}, as_json, f"error: {meta.get('error')} ({meta.get('url')})"), 1
+    save_state(st)
+    return out({"ok": True, "url": page["url"], "title": page["title"], "status": page.get("status"),
+                "ms": page.get("ms"), "links": len(page["links"]), "forms": len(page["forms"])},
+               as_json, page_human(page)), 0
+
+
+def search_url(q):
+    return "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q)
+
+
+def cmd_text(args, st, as_json):
+    page = tab(st).get("page")
+    if not page:
+        return out({"ok": False, "error": "no page open"}, as_json, "no page open: browse open <url>"), 1
+    txt = page.get("text") or ""
+    lim = args.max or 12000
+    shown = txt[:lim]
+    return out({"ok": True, "url": page["url"], "title": page["title"], "text": shown,
+                "chars": len(txt), "truncated": len(txt) > lim},
+               as_json, shown + (f"\n… ({len(txt) - lim} more chars)" if len(txt) > lim else "")), 0
+
+
+def cmd_links(args, st, as_json):
+    page = tab(st).get("page")
+    if not page:
+        return out({"ok": False, "error": "no page open"}, as_json, "no page open"), 1
+    links = page.get("links") or []
+    human = "\n".join(f"[{l['n']}] {l['text']} -> {l['href']}" for l in links) or "(no links)"
+    return out({"ok": True, "links": links}, as_json, human[:12000]), 0
+
+
+def cmd_click(args, st, as_json):
+    page = tab(st).get("page")
+    n = args.n
+    links = (page or {}).get("links") or []
+    if not page or not (1 <= n <= len(links)):
+        return out({"ok": False, "error": f"no link {n}"}, as_json, f"no link {n}: run `browse links`"), 1
+    href = links[n - 1]["href"]
+    page2, meta = load_page(st, href)
+    save_state(st)
+    if page2 is None:
+        return out({"ok": False, **meta}, as_json, f"error: {meta.get('error')}"), 1
+    return out({"ok": True, "url": page2["url"], "title": page2["title"]}, as_json, page_human(page2)), 0
+
+
+def cmd_submit(args, st, as_json):
+    page = tab(st).get("page")
+    forms = (page or {}).get("forms") or []
+    n = args.form
+    if not page or not (1 <= n <= len(forms)):
+        return out({"ok": False, "error": f"no form {n}"}, as_json, f"no form {n}: run `browse forms`"), 1
+    f = forms[n - 1]
+    data = {}
+    for fld in f["fields"]:
+        if fld.get("name") and fld.get("type") not in ("submit", "button", "reset") and fld.get("value"):
+            data[fld["name"]] = fld["value"]
+    for kv in args.kv:
+        if "=" not in kv:
+            return out({"ok": False, "error": f"bad field {kv}"}, as_json, f"bad field {kv}: use name=value"), 1
+        k, v = kv.split("=", 1)
+        data[k] = v
+    url = f["action"]
+    method = f["method"]
+    if method == "GET":
+        sep = "&" if urllib.parse.urlparse(url).query else "?"
+        target = url + (sep + urllib.parse.urlencode(data) if data else "")
+        page2, meta = load_page(st, target)
+    else:
+        page2, meta = load_page(st, url, "POST", data)
+    save_state(st)
+    if page2 is None:
+        return out({"ok": False, **meta}, as_json, f"error: {meta.get('error')}"), 1
+    return out({"ok": True, "url": page2["url"], "title": page2["title"]}, as_json, page_human(page2)), 0
+
+
+def cmd_forms(args, st, as_json):
+    page = tab(st).get("page")
+    forms = (page or {}).get("forms") or []
+    human = []
+    for f in forms:
+        human.append(f"[{f['n']}] {f['method']} {f['action']}")
+        for fld in f["fields"]:
+            human.append(f"    {fld.get('name') or '(unnamed)'} ({fld.get('type')}) {fld.get('placeholder') or ''}")
+    return out({"ok": True, "forms": forms}, as_json, "\n".join(human) or "(no forms)"), 0
+
+
+def cmd_find(args, st, as_json):
+    page = tab(st).get("page")
+    if not page:
+        return out({"ok": False, "error": "no page open"}, as_json, "no page open"), 1
+    needle = args.needle.lower()
+    lines = (page.get("text") or "").splitlines()
+    hits = [f"L{i + 1}: {l.strip()[:300]}" for i, l in enumerate(lines) if needle in l.lower()]
+    return out({"ok": True, "matches": hits[:50], "count": len(hits)}, as_json, "\n".join(hits[:50]) or "not found"), 0
+
+
+def cmd_back(args, st, as_json):
+    t = tab(st)
+    if t["idx"] <= 0:
+        return out({"ok": False, "error": "no history"}, as_json, "no history"), 1
+    t["idx"] -= 1
+    url = t["history"][t["idx"]]
+    text, meta = fetch(url)
+    if text is None:
+        return out({"ok": False, **meta}, as_json, f"error: {meta.get('error')}"), 1
+    page = parse_page(text, meta["url"]) if is_html(meta, text) else {"url": meta["url"], "title": url, "text": text[:200000], "links": [], "forms": [], "images": []}
+    page["status"] = meta.get("status"); page["ms"] = meta.get("ms")
+    t["page"] = page
+    t["title"] = page["title"]
+    save_state(st)
+    return out({"ok": True, "url": page["url"], "title": page["title"]}, as_json, page_human(page)), 0
+
+
+def cmd_forward(args, st, as_json):
+    t = tab(st)
+    if t["idx"] >= len(t["history"]) - 1:
+        return out({"ok": False, "error": "no forward history"}, as_json, "no forward history"), 1
+    t["idx"] += 1
+    url = t["history"][t["idx"]]
+    text, meta = fetch(url)
+    if text is None:
+        return out({"ok": False, **meta}, as_json, f"error: {meta.get('error')}"), 1
+    page = parse_page(text, meta["url"]) if is_html(meta, text) else {"url": meta["url"], "title": url, "text": text[:200000], "links": [], "forms": [], "images": []}
+    page["status"] = meta.get("status"); page["ms"] = meta.get("ms")
+    t["page"] = page
+    t["title"] = page["title"]
+    save_state(st)
+    return out({"ok": True, "url": page["url"], "title": page["title"]}, as_json, page_human(page)), 0
+
+
+def cmd_tab(args, st, as_json):
+    sub = args.sub or "list"
+    if sub == "list":
+        rows = [{"name": k, "active": k == st.get("active"), "title": v.get("title"),
+                 "url": (v.get("page") or {}).get("url")} for k, v in st.get("tabs", {}).items()]
+        return out({"ok": True, "tabs": rows}, as_json,
+                   "\n".join(("* " if r["active"] else "  ") + f"{r['name']}: {r['title'] or '(empty)'} {r['url'] or ''}" for r in rows) or "(no tabs)"), 0
+    if sub == "new":
+        name = args.name or f"tab{len(st.get('tabs', {})) + 1}"
+        tab(st, name)
+        st["active"] = name
+        save_state(st)
+        return out({"ok": True, "active": name}, as_json, f"tab {name} active"), 0
+    if sub == "switch":
+        if not args.name or args.name not in st.get("tabs", {}):
+            return out({"ok": False, "error": "no such tab"}, as_json, "no such tab"), 1
+        st["active"] = args.name
+        save_state(st)
+        page = tab(st).get("page")
+        return out({"ok": True, "active": args.name}, as_json, (page_human(page) if page else f"tab {args.name} active (empty)")), 0
+    if sub == "close":
+        name = args.name or st.get("active")
+        st.get("tabs", {}).pop(name, None)
+        if st.get("active") == name:
+            st["active"] = next(iter(st.get("tabs", {})), "main")
+            tab(st, st["active"])
+        save_state(st)
+        return out({"ok": True, "active": st["active"]}, as_json, f"closed {name}; active {st['active']}"), 0
+    return out({"ok": False, "error": "tab list|new|switch|close"}, as_json, "tab list|new|switch|close"), 1
+
+
+def cmd_status(args, st, as_json):
+    t = tab(st)
+    page = t.get("page") or {}
+    o = {"ok": True, "tab": st.get("active"), "url": page.get("url"), "title": page.get("title"),
+         "history": len(t.get("history") or []), "idx": t.get("idx"), "cookies": os.path.exists(os.path.join(PROFILE, "cookies.txt"))}
+    return out(o, as_json, f"tab {o['tab']}: {o['title'] or '(empty)'}\n{o['url'] or ''}\nhistory {o['history']} (at {o['idx'] + 1})"), 0
+
+
+def cmd_log(args, st, as_json):
+    rows = st.get("log", [])[-args.n:]
+    human = "\n".join(time.strftime("%H:%M:%S", time.localtime(r["at"])) + " " + r["action"] + " " + r["detail"] for r in rows) or "(empty)"
+    return out({"ok": True, "log": rows}, as_json, human), 0
+
+
+def cmd_download(args, st, as_json):
+    url = norm_url(args.url)
+    try:
+        op, _ = opener()
+        with op.open(url, timeout=60) as r:
+            data = r.read()
+            final = r.geturl()
+    except Exception as e:
+        return out({"ok": False, "error": str(e), "url": url}, as_json, f"error: {e}"), 1
+    dest = args.path or os.path.basename(urllib.parse.urlparse(final).path) or "download.bin"
+    with open(dest, "wb") as f:
+        f.write(data)
+    log(st, "download", f"{url} -> {dest} ({len(data)} bytes)")
+    save_state(st)
+    return out({"ok": True, "path": os.path.abspath(dest), "bytes": len(data)}, as_json, f"saved {len(data)} bytes -> {os.path.abspath(dest)}"), 0
+
+
+# ---------------------------------------------------------------- main
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="browse", description="stateful text browser for the agent",
+                                formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("open", help="open a URL (or a path)")
+    p.add_argument("target")
+    p.add_argument("--search", action="store_true", help="treat target as a search query")
+
+    p = sub.add_parser("search", help="web search")
+    p.add_argument("q")
+
+    sub.add_parser("text", help="text of the current page").add_argument("--max", type=int)
+    sub.add_parser("links", help="numbered links")
+    sub.add_parser("forms", help="numbered forms and their fields")
+    p = sub.add_parser("find", help="find text on the page")
+    p.add_argument("needle")
+    p = sub.add_parser("click", help="follow link N")
+    p.add_argument("n", type=int)
+    p = sub.add_parser("submit", help="submit form N with name=value fields")
+    p.add_argument("form", type=int)
+    p.add_argument("kv", nargs="*")
+    sub.add_parser("back", help="history back")
+    sub.add_parser("forward", help="history forward")
+    p = sub.add_parser("tab", help="tabs: list|new|switch|close")
+    p.add_argument("sub", nargs="?")
+    p.add_argument("name", nargs="?")
+    sub.add_parser("status", help="current tab, url, history")
+    p = sub.add_parser("log", help="action log")
+    p.add_argument("-n", type=int, default=50)
+    p = sub.add_parser("download", help="download a URL to a file")
+    p.add_argument("url")
+    p.add_argument("path", nargs="?")
+
+    args = ap.parse_args(argv)
+    if not args.cmd:
+        ap.print_help()
+        return 0
+    st = load_state()
+    if args.cmd not in READ_ONLY and current_mode() == "manual":
+        msg = "user has taken control of the browser (manual mode): ask them to hand it back"
+        out({"ok": False, "error": msg, "mode": "manual"}, args.json, "error: " + msg)
+        return 1
+    if args.cmd == "search":
+        args.target = args.q
+        args.search = True
+        rc = cmd_open(args, st, args.json)
+        return rc[1] if isinstance(rc, tuple) else rc
+    fn = {"open": cmd_open, "text": cmd_text, "links": cmd_links, "forms": cmd_forms, "find": cmd_find,
+          "click": cmd_click, "submit": cmd_submit, "back": cmd_back, "forward": cmd_forward,
+          "tab": cmd_tab, "status": cmd_status, "log": cmd_log, "download": cmd_download}.get(args.cmd)
+    if not fn:
+        ap.print_help()
+        return 2
+    rc = fn(args, st, args.json)
+    return rc[1] if isinstance(rc, tuple) else rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -28,9 +28,27 @@ O.stripAnsi=s=>String(s||'')
   .replace(/\x1b[@-Z\\-_]/g,'')
   .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g,'');
 O.debounce=(f,ms)=>{let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}};
-O.longPress=(el,fn,ms)=>{ms=ms||480;let t=null;
-  const start=e=>{if(e&&e.button!=null&&e.button!==0)return;el._lpFired=false;clearTimeout(t);t=setTimeout(()=>{t=null;el._lpFired=true;try{if(O.native&&O.native.haptic)O.native.haptic('tick')}catch(_){};fn(e)},ms)};
-  const cancel=()=>{if(t){clearTimeout(t);t=null}};
+// One shared long-press state: only one finger can press at a time. A single document-wide
+// selectionchange listener cancels it when the hold turned into a text selection, so a
+// long-press during scroll or manual selection never pops a context menu. No per-element
+// listeners are registered, so message cards can be created/destroyed without leaking.
+let lpTimer=null,lpEl=null;
+const lpClear=()=>{if(lpTimer){clearTimeout(lpTimer);lpTimer=null}lpEl=null};
+const lpSelActive=()=>{try{const s=document.getSelection();return !!(s&&!s.isCollapsed&&s.toString())}catch(_){return false}};
+document.addEventListener('selectionchange',()=>{if(lpSelActive())lpClear()});
+O.longPress=(el,fn,ms)=>{ms=ms||480;
+  const start=e=>{
+    if(e&&e.button!=null&&e.button!==0)return;
+    if(lpSelActive())return;
+    el._lpFired=false;
+    lpClear();lpEl=el;
+    lpTimer=setTimeout(()=>{lpTimer=null;
+      if(lpSelActive())return; // selection began while we were waiting
+      el._lpFired=true;
+      try{if(O.native&&O.native.haptic)O.native.haptic('tick')}catch(_){}
+      fn(e)},ms);
+  };
+  const cancel=()=>{if(lpEl===el)lpClear()};
   el.addEventListener('touchstart',start,{passive:true});
   el.addEventListener('touchend',cancel);
   el.addEventListener('touchmove',cancel,{passive:true});

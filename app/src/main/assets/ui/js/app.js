@@ -48,6 +48,7 @@ function build(){
 
   // Panes
   P.files=h('div',{id:'pane-files',class:'pane'});
+  P.browser=h('div',{id:'pane-browser',class:'pane'});
   P.chat=h('div',{id:'pane-chat',class:'pane'});
   P.side=h('div',{id:'pane-side',class:'pane'});
 
@@ -57,13 +58,14 @@ function build(){
   SB.changes=h('button',{onclick:()=>O.setTab('changes')},O.tr('Changes','Изменения'));
   P.side.append(h('div',{id:'side-tabs'},SB.term,SB.changes),SP.term,SP.changes);
 
-  const main=h('div',{id:'main'},P.files,P.chat,P.side);
+  const main=h('div',{id:'main'},P.files,P.browser,P.chat,P.side);
 
   // Bottom bar: user-configurable tabs (Settings → Bottom bar), ⋮ menu always last.
   const bottomBar=h('div',{id:'bottom-bar'});
   const NAV_DEFS=[
     ['chat','chat',()=>O.tr('Chat','Чат'),()=>O.setTab('chat')],
     ['term','terminal',()=>O.tr('Terminal','Терминал'),()=>O.setTab('term')],
+    ['browser','globe',()=>O.tr('Browser','Браузер'),()=>O.setTab('browser')],
     ['files','folder',()=>O.tr('Files','Файлы'),()=>O.setTab('files')],
     ['changes','branch',()=>O.tr('Changes','Изменения'),()=>O.setTab('changes')],
     ['search','search',()=>O.tr('Search','Поиск'),()=>O.openGlobalSearch()],
@@ -130,6 +132,7 @@ function build(){
   document.body.append(fx);
 
   O.filesInit(P.files);
+  O.browserInit&&O.browserInit(P.browser);
   O.chatInit(P.chat);
   O.termInit(SP.term);
   O.changesInit(SP.changes);
@@ -165,6 +168,7 @@ function layout(){
   const w=wide();
   app.dataset.mode=w?'wide':'narrow';
   P.files.classList.toggle('show',!w&&tab==='files');
+  P.browser.classList.toggle('show',!w&&tab==='browser');
   P.chat.classList.toggle('show',!w&&tab==='chat');
   P.side.classList.toggle('show',!w&&(tab==='term'||tab==='changes'));
   SP.term.classList.toggle('show',sideTab==='term');
@@ -200,6 +204,8 @@ function bottomMenu(){
         O.openSessionJailbreaks&&O.openSessionJailbreaks(S.sid);
       }},
     {label:O.tr('Changes','Изменения'),icon:'branch',fn:()=>O.setTab('changes')},
+    {label:O.tr('Browser','Браузер'),sub:O.tr('Tabs, history, agent takeover','Вкладки, история, перехват агентом'),icon:'globe',fn:()=>O.setTab('browser')},
+    {label:O.tr('API probe','Прозвон по API'),sub:O.tr('Speed & first token of many models','Скорость и первый токен у моделей'),icon:'wave',fn:()=>O.openApiProbe&&O.openApiProbe()},
     {label:O.tr('Bottom bar…','Нижний бар…'),sub:O.tr('Choose your tabs','Выбрать свои вкладки'),icon:'sliders',fn:()=>O.openNavSettings()},
     {label:memOn?O.tr('Memory: on','Память: вкл'):O.tr('Memory: off','Память: выкл'),sub:O.tr('Project map and rules generation','Создание карты проекта и правил'),icon:'memory',fn:toggleMemory},
     {label:O.tr('Sessions','Сессии'),icon:'list',fn:()=>O.openSessions()},

@@ -2040,7 +2040,11 @@ function questionCard(q){const qs=q.questions||[];
 
 // ---- composer ----
 let quotaModalOpen=false;
-O.showQuotaAccountModal=msg=>{
+// The quota popup was removed on purpose: it covered the chat right when the user needed to read
+// the error. Quota problems are still explained inline in the message error box (quotaHint) and
+// by the classified error actions, so nothing is silently lost.
+O.showQuotaAccountModal=msg=>{};
+O.showQuotaAccountSheet=msg=>{
   if(quotaModalOpen)return;
   quotaModalOpen=true;
   const content=h('div',{style:{textAlign:'center',padding:'16px 8px 8px'}},

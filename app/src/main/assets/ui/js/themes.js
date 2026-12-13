@@ -45,6 +45,37 @@ const THEMES=[
 const customKey='customThemes';
 O.themeList=()=>THEMES.concat(O.store.get(customKey,[]).map(t=>Object.assign({custom:true},t)));
 O.themeById=id=>O.themeList().find(t=>t.id===id)||THEMES[0];
+// ---- meaningful names for custom themes (never "Тема 1", "Тема 2") ----
+// A custom palette gets a name from what it actually looks like: accent hue + background tone.
+const rgbOf=c=>{const m=/^#?([0-9a-f]{6})$/i.exec(String(c||''));if(!m)return null;const n=parseInt(m[1],16);return[(n>>16)&255,(n>>8)&255,n&255]};
+const hueOf=(r,g,b)=>{r/=255;g/=255;b/=255;const mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;let h=0;
+  if(d){if(mx===r)h=((g-b)/d)%6;else if(mx===g)h=(b-r)/d+2;else h=(r-g)/d+4;h*=60;if(h<0)h+=360}
+  return h};
+const lumaOf=(r,g,b)=>(0.2126*r+0.7152*g+0.0722*b)/255;
+const HUE_RU=[[15,'алый'],[35,'янтарный'],[55,'золотой'],[80,'лаймовый'],[140,'изумрудный'],[180,'бирюзовый'],[205,'лазурный'],[235,'синий'],[265,'фиолетовый'],[290,'пурпурный'],[320,'розовый'],[345,'малиновый'],[361,'алый']];
+const HUE_EN=[[15,'crimson'],[35,'amber'],[55,'gold'],[80,'lime'],[140,'emerald'],[180,'teal'],[205,'azure'],[235,'blue'],[265,'violet'],[290,'magenta'],[320,'pink'],[345,'rose'],[361,'crimson']];
+const hueName=h=>{const en=O.store.get('lang','ru')==='en';const tab=en?HUE_EN:HUE_RU;for(const[lim,n]of tab)if(h<lim)return n;return tab[0][1]};
+O.autoThemeName=t=>{
+  const c=rgbOf(t.bg)||[0,0,0],a=rgbOf(t.acc)||[255,255,255];
+  const lum=lumaOf(...c);
+  const tone=lum<0.06?'black':lum<0.2?'dark':lum<0.5?'dusk':lum<0.8?'light':'white';
+  const toneRu={black:'чёрный',dark:'тёмный',dusk:'сумеречный',light:'светлый',white:'белый'}[tone];
+  const toneEn={black:'black',dark:'dark',dusk:'dusk',light:'light',white:'white'}[tone];
+  const ru=hueName(hueOf(...a))+' на '+toneRu+' фоне';
+  const en=hueName(hueOf(...a))+' on '+toneEn;
+  const s=O.store.get('lang','ru')==='en'?en:ru;
+  return s.charAt(0).toUpperCase()+s.slice(1);
+};
+// One-time cleanup: renamed themes that were saved as "Тема 1", "Theme 2", "... 2", "... (моя)".
+const GENERIC_NAME=/^(тема|theme|custom|своя|моя|copy|копия)\s*[-_ ]?\d*$|(\s\(моя\)|\s2)$/i;
+const fixCustomNames=()=>{
+  const l=O.store.get(customKey,[]);let ch=false;
+  l.forEach(t=>{
+    if(!t.name||GENERIC_NAME.test(String(t.name).trim())){t.name=O.autoThemeName(t);ch=true}
+  });
+  if(ch)O.store.set(customKey,l);
+};
+fixCustomNames();
 const hex=(c,a)=>{
   const m=/^#?([0-9a-f]{6})$/i.exec(String(c||'').trim());
   if(!m)return c;
@@ -58,6 +89,16 @@ const mixHex=(a,b,t)=>{
   const ch=s=>Math.round(((x>>s)&255)*(1-t)+((y>>s)&255)*t);
   return'#'+((1<<24)|(ch(16)<<16)|(ch(8)<<8)|ch(0)).toString(16).slice(1);
 };
+// WCAG-ish contrast ratio between two hex colours (1..21). Used by the theme editor to warn
+// when text would be unreadable instead of silently saving a broken palette.
+const relLum=c=>{const x=rgbOf(c);if(!x)return 0;const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(x[0])+0.7152*f(x[1])+0.0722*f(x[2])};
+const contrast=(a,b)=>{const l1=relLum(a),l2=relLum(b);return(Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05)};
+O.themeContrast=contrast;
+const hsl2hex=(hh,ss,ll)=>{hh=((hh%360)+360)%360;ss/=100;ll/=100;
+  const k=n=>(n+hh/30)%12,a=ss*Math.min(ll,1-ll),f=n=>ll-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));
+  const to=x=>Math.round(255*f(x)).toString(16).padStart(2,'0');
+  return'#'+to(0)+to(8)+to(4)};
+O.themeHsl=hsl2hex;
 O.themeVars=t=>{
   const light=!!t.light;
   const lift=light?-1:1;
@@ -130,7 +171,7 @@ O.openThemes=()=>{
       const items=[{label:O.tr('Apply','Применить'),icon:'check',fn:()=>{S.opts.theme=t.id;O.store.set('themeManual',t.id);O.store.set('themeAuto',false);O.saveOpts();s.close()}}];
       if(t.custom){
         items.push({label:O.tr('Edit theme','Править тему'),icon:'edit',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(t),200)}});
-        items.push({label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(Object.assign({},t,{id:'',name:t.name+' 2'})),200)}});
+        items.push({label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(Object.assign({},t,{id:'',name:t.name+' · '+O.tr('copy','копия')})),200)}});
         items.push({label:O.tr('Delete theme','Удалить тему'),icon:'trash',danger:true,fn:async()=>{
           if(!(await O.confirm(O.tr('Delete theme?','Удалить тему?'),t.name,O.tr('Delete','Удалить'),true)))return;
           O.store.set(customKey,O.store.get(customKey,[]).filter(x=>x.id!==t.id));
@@ -138,7 +179,7 @@ O.openThemes=()=>{
           s.close();setTimeout(()=>O.openThemes(),200);
         }});
       }else{
-        items.push({label:O.tr('Make a custom copy','Сделать свою копию'),icon:'palette',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(Object.assign({},t,{id:'',name:t.name+' (моя)',custom:true})),200)}});
+        items.push({label:O.tr('Make a custom copy','Сделать свою копию'),icon:'palette',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(Object.assign({},t,{id:'',name:t.name+' · '+O.tr('mine','моя'),custom:true})),200)}});
       }
       O.actions(t.name,items);
     },500);
@@ -188,7 +229,7 @@ O.openThemes=()=>{
 O.openThemeEditor=src=>{
   const isNew=!src||!src.id;
   const base=src?Object.assign({},src):Object.assign({},O.themeById(S.opts.theme),{id:'',name:'',custom:true});
-  if(!base.name)base.name='';
+  if(!base.name)base.name=O.autoThemeName(base);
   const before=S.opts.theme;
   const fields=[
     ['bg','Фон','Background'],
@@ -204,7 +245,10 @@ O.openThemeEditor=src=>{
   ];
   const state=Object.assign({light:false},base);
   const nameInp=h('input',{type:'text',placeholder:O.tr('Theme name','Название темы'),value:state.name||''});
+  if(isNew)nameInp.dataset.auto='1';
+  nameInp.addEventListener('input',()=>{nameInp.dataset.auto=''});
   const preview=h('div',{class:'theme-preview'});
+  const contrastEl=h('div',{class:'note',style:{margin:'6px 0'}});
   const paintPreview=()=>{
     const v=O.themeVars(state);
     preview.style.background=v['--bg'];
@@ -219,6 +263,10 @@ O.openThemeEditor=src=>{
         h('span',{style:{color:v['--mut'],fontSize:'11px'}},O.tr('muted text','приглушённый текст')),
         h('span',{style:{color:v['--acc2'],fontSize:'11px'}},O.tr('accent 2','акцент 2')),
         h('span',{style:{color:v['--err'],fontSize:'11px'}},O.tr('error','ошибка'))));
+    const cf=contrast(state.fg,state.bg),ca=contrast(state.accFg||(state.light?'#ffffff':'#141414'),state.acc);
+    contrastEl.style.color=(cf>=4.5&&ca>=3)?'var(--ok)':'var(--warn)';
+    contrastEl.textContent=(cf>=4.5?'✓ ':'⚠ ')+O.tr('text','текст')+' '+cf.toFixed(1)+':1 · '+(ca>=3?'✓ ':'⚠ ')+O.tr('accent','акцент')+' '+ca.toFixed(1)+':1';
+    if(nameInp.dataset.auto==='1')nameInp.value=O.autoThemeName(state);
   };
   const applyLive=()=>{
     const vars=O.themeVars(state);
@@ -226,6 +274,7 @@ O.openThemeEditor=src=>{
     styleEl.textContent=':root{'+Object.keys(vars).map(k=>k+':'+vars[k]+' !important').join(';')+';color-scheme:'+(state.light?'light':'dark')+'}';
     paintPreview();
   };
+  const refs={};
   const rows=fields.map(([key,ru,en])=>{
     const inp=h('input',{type:'color',value:/^#[0-9a-f]{6}$/i.test(state[key]||'')?state[key]:'#888888'});
     const txt=h('input',{type:'text',class:'mono theme-hex',value:state[key]||'',placeholder:'#000000'});
@@ -234,14 +283,32 @@ O.openThemeEditor=src=>{
       const val='#'+String(v).trim().replace('#','');
       state[key]=val;inp.value=val;txt.value=val;applyLive();return true;
     };
+    refs[key]=set;
     inp.addEventListener('input',()=>set(inp.value));
     txt.addEventListener('change',()=>{if(!set(txt.value))txt.value=state[key]||''});
     return h('div',{class:'theme-field'},h('label',null,O.tr(en,ru)),h('span',{class:'theme-field-inputs'},inp,txt));
   });
   const lightToggle=O.toggleRow('bulb',O.tr('Light theme','Светлая тема'),O.tr('Derives light surfaces and shadows','Светлые поверхности и тени'),!!state.light,v=>{state.light=v;applyLive()});
+  // quick tools: harmonious random palette, one-tap accents, name from the palette
+  const ACCENTS=['#fab283','#38bdf8','#a78bfa','#f472b6','#4ade80','#fbbf24','#f87171','#22d3ee','#94a3b8','#ff7edb'];
+  const randomize=()=>{
+    const h0=Math.floor(Math.random()*360),light=Math.random()<0.28;
+    const pal=light
+      ?{bg:hsl2hex(h0,22,96),fg:hsl2hex(h0,28,12),acc:hsl2hex(h0+18,68,44),accFg:'#ffffff',acc2:hsl2hex(h0+180,62,52),mut:hsl2hex(h0,10,48),code:hsl2hex(h0,20,92)}
+      :{bg:hsl2hex(h0,24,7),fg:hsl2hex(h0,18,92),acc:hsl2hex(h0+18,82,62),accFg:hsl2hex(h0,50,8),acc2:hsl2hex(h0+180,70,58),mut:hsl2hex(h0,10,52),code:hsl2hex(h0,24,4)};
+    pal.ok=hsl2hex(140,62,52);pal.err=hsl2hex(5,74,58);pal.warn=hsl2hex(45,84,58);
+    state.light=light;
+    const lt=lightToggle.querySelector('input');if(lt)lt.checked=light;
+    Object.keys(pal).forEach(k=>{if(refs[k])refs[k](pal[k])});
+    applyLive();
+  };
+  const quickBar=h('div',{class:'fchips',style:{flexWrap:'wrap',margin:'8px 0'}},
+    h('button',{class:'chip on',onclick:randomize},O.icon('refresh'),O.tr('Random','Случайная')),
+    h('button',{class:'chip',onclick:()=>{nameInp.dataset.auto='1';nameInp.value=O.autoThemeName(state)}},O.icon('bulb'),O.tr('Auto name','Авто')),
+    ...ACCENTS.map(c=>h('button',{class:'chip',title:c,style:{background:c,minWidth:'22px',height:'22px',padding:'0'},onclick:()=>refs.acc&&refs.acc(c)})));
   const body=h('div',null,
     h('div',{class:'field'},h('label',null,O.tr('Name','Название')),nameInp),
-    preview,lightToggle,
+    preview,contrastEl,lightToggle,quickBar,
     h('div',{class:'grp'},O.tr('Palette — applied live','Палитра — применяется сразу')),
     h('div',{class:'theme-fields'},rows),
     h('div',{style:{display:'flex',gap:'8px',marginTop:'12px'}},
@@ -261,8 +328,7 @@ O.openThemeEditor=src=>{
   const cancel=()=>{if(done)return;done=true;restore();s.close()};
   const save=()=>{
     if(done)return;
-    const name=(nameInp.value||'').trim();
-    if(!name){O.toast(O.tr('Give the theme a name','Дайте теме название'),2000);nameInp.focus();return}
+    const name=(nameInp.value||'').trim()||O.autoThemeName(state);
     done=true;
     const id=state.id&&O.store.get(customKey,[]).some(x=>x.id===state.id)?state.id:'custom_'+Date.now().toString(36);
     const t={id,name,custom:true};
