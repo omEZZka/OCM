@@ -439,6 +439,8 @@ class MainActivity : ComponentActivity() {
         networkEvents.shutdownNow()
         triggerWorker.shutdownNow()
         ui.removeCallbacksAndMessages(null)
+        try { fileCb?.onReceiveValue(null) } catch (_: Exception) {}
+        fileCb = null
         try { stt?.stop() } catch (_: Exception) {}
         try { tts?.shutdown() } catch (_: Exception) {}
         try { voiceRec?.release() } catch (_: Exception) {}
@@ -469,7 +471,11 @@ class MainActivity : ComponentActivity() {
         if (!webReady) return
         if (name == "http" || name == "sse" || name == "exthttp" || name == "ws") {
             try {
-                networkEvents.execute { deliver(eventScript(name, data)) }
+                networkEvents.execute {
+                    val script = eventScript(name, data)
+                    // Use the handler cleared in onDestroy, keeping one FIFO post per event.
+                    if (webReady) ui.post { deliver(script) }
+                }
             } catch (_: java.util.concurrent.RejectedExecutionException) { /* destroyed */ }
         } else deliver(eventScript(name, data))
     }
@@ -1672,8 +1678,11 @@ class MainActivity : ComponentActivity() {
                 JSONObject().put("ok", false).put("err", "mic permission").toString()
             } else {
                 runOnUiThread {
+                    if (!webReady) return@runOnUiThread
                     try {
                         voiceRec?.release()
+                        voiceRec = null
+                        voiceRecPath = null
                         val dest = Runtime.hostPath(this@MainActivity, uid(), destPath)
                         dest.parentFile?.mkdirs()
                         @Suppress("DEPRECATION")
@@ -1687,7 +1696,7 @@ class MainActivity : ComponentActivity() {
                         r.prepare(); r.start()
                         voiceRec = r; voiceRecPath = destPath
                         // hard stop at 60 s: a forgotten recorder must not run forever
-                        ui.postDelayed({ try { voiceSampleStop() } catch (_: Exception) {} }, 60_000)
+                        ui.postDelayed({ if (voiceRec === r) voiceSampleStop() }, 60_000)
                     } catch (e: Exception) {
                         emit("voiceSample", JSONObject().put("ok", false).put("err", e.message ?: "record failed"))
                     }

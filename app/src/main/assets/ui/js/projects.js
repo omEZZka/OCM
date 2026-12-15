@@ -11,7 +11,7 @@ O.project=pid=>O.projects().find(x=>x.id===pid)||null;
 O.projectOf=sid=>O.sessionFolderOf(sid||S.sid);
 O.projectName=pid=>{const p=O.project(pid);return p?p.name:O.tr('No project','Без проекта')};
 O.setProject=(sid,pid)=>O.setSessionFolder(sid,pid||'');
-O.projectSessions=pid=>(S.sessions||[]).filter(x=>O.projectOf(x.id)===pid);
+O.projectSessions=(pid,folders=O.sessionFolderMap())=>(S.sessions||[]).filter(x=>(folders[x.id]||'')===pid);
 O.projectDir=pid=>O.sessionFolderDir(pid);
 O.setProjectDir=(pid,dir)=>O.setSessionFolderDir(pid,dir);
 O.projectRules=pid=>O.sessionFolderRules(pid);
@@ -127,7 +127,7 @@ O.projectMemoryState=pid=>{
 // ---- sessions of projects that live in another directory ----
 // GET /session is directory-scoped, so a project whose folder differs from the current one has to be
 // listed separately. The cache is short-lived and refreshed while the drawer is open.
-const projCache=new Map();
+const projCache=new Map(),projectLoads=new Map();
 // The snapshot map is parsed ONCE per `sessions` event (and lazily otherwise), mutated in memory
 // and written back once: the old code did a localStorage parse + stringify per session.
 let snapCache=null,snapDirty=false;
@@ -174,34 +174,43 @@ bus.on('sessions',()=>{
   O.pruneSessionSnap();
   snapFlush();
 });
-O.projectSessionList=pid=>{
+O.projectSessionList=(pid,folders=O.sessionFolderMap())=>{
   const dir=O.projectDir(pid);
   let base;
-  if(!dir||dir===S.dir)base=O.projectSessions(pid);
-  else{const c=projCache.get(pid);base=c&&Array.isArray(c.list)?c.list.filter(x=>O.projectOf(x.id)===pid):[]}
+  if(!dir||dir===S.dir)base=O.projectSessions(pid,folders);
+  else{const c=projCache.get(pid);base=c?.dir===dir?c.list.filter(x=>folders[x.id]===pid):[]}
   const snap=snapGet();
   const seen=new Set(base.map(x=>x.id));
   const extra=[];
-  for(const id in snap){if(seen.has(id))continue;if(O.projectOf(id)!==pid)continue;extra.push(snap[id])}
+  for(const id in snap){if(seen.has(id))continue;if((folders[id]||'')!==pid)continue;extra.push(snap[id])}
   return base.concat(extra);
 };
 O.loadProjectSessions=async(pid,force)=>{
   const dir=O.projectDir(pid);
   if(!dir||dir===S.dir)return O.projectSessions(pid);
   const c=projCache.get(pid);
-  if(!force&&c&&Date.now()-c.at<20000)return O.projectSessionList(pid);
+  if(!force&&c?.dir===dir&&Date.now()-c.at<20000)return O.projectSessionList(pid);
+  const pending=projectLoads.get(pid);
+  if(!force&&pending?.dir===dir)return pending.promise;
+  const load={dir};
+  projectLoads.set(pid,load);
+  load.promise=fetchProjectSessions(pid,dir,load);
+  return load.promise;
+};
+async function fetchProjectSessions(pid,dir,load){
   try{
     const l=await api('GET','/session',null,{dir});
+    if(projectLoads.get(pid)!==load||O.projectDir(pid)!==dir)return O.projectSessionList(pid);
     const list=(l||[]).filter(s=>!s.parentID)
       .sort((a,b)=>(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0));
     list.forEach(s=>O.rememberSession(s,dir));
     snapFlush();
-    projCache.set(pid,{at:Date.now(),list});
+    projCache.set(pid,{at:Date.now(),dir,list});
     bus.emit('sessions');
-  }catch(_){}
+  }catch(_){}finally{if(projectLoads.get(pid)===load)projectLoads.delete(pid)}
   return O.projectSessionList(pid);
-};
-O.dropProjectSessionCache=pid=>projCache.delete(pid);
+}
+O.dropProjectSessionCache=pid=>{projectLoads.delete(pid);return projCache.delete(pid)};
 
 // ---- navigation ----
 // Sessions of another project live in another directory: switching to them means reloading the

@@ -155,7 +155,7 @@ function build(){
   bus.on('mm',O.debounce(updateTop,60));
   bus.on('conn',updateBanner);
   bus.on('status',O.debounce(updateBanner,400));
-  bus.on('statuspanel',refreshStatus);
+  bus.on('statuspanel',O.debounce(refreshStatus,120));
   window.addEventListener('online',()=>{S.offline=false;updateBanner();updateTop()});
   window.addEventListener('offline',()=>{S.offline=true;updateBanner();updateTop()});
   layout();
@@ -299,7 +299,7 @@ function updateTop(){
     if(T.tokens)T.tokens.style.display='inline-flex';
     const txt=tok.total>0?(O.fmtK(tok.total)+' tok'):'0 tok';
     const pct=tok.pct!=null?(' · '+tok.pct+'%'):'';
-    T.tokensVal.textContent=txt+pct;
+    if(T.tokensVal.textContent!==txt+pct)T.tokensVal.textContent=txt+pct;
   }
   // Zen IP rotation chip: show only when current model is from OpenCode provider
   if(T.zenIp){
@@ -312,7 +312,7 @@ function updateTop(){
   if(T.more)T.more.classList.toggle('active',hasErr);
   if(T.menu){
     const anyBusy=(S.sessions||[]).some(x=>O.isSessionBusy&&O.isSessionBusy(x.id));
-    const anyUnread=(S.sessions||[]).some(x=>O.hasUnreadMessages&&O.hasUnreadMessages(x.id)>0);
+    const anyUnread=!anyBusy&&(S.sessions||[]).some(x=>O.hasUnreadMessages&&O.hasUnreadMessages(x.id)>0);
     T.menu.classList.toggle('has-busy',!!anyBusy);
     T.menu.classList.toggle('has-unread',!anyBusy&&!!anyUnread);
   }
@@ -325,7 +325,7 @@ function updateTopTitle(){
   if(!sp)return;
   const s=S.sid&&S.sessions.find(x=>x.id===S.sid);
   const t=s?O.sessionTitle(s):O.tr('OpenCode','OpenCode');
-  sp.textContent=t;
+  if(sp.textContent!==t)sp.textContent=t;
   T.title.classList.toggle('empty',!s);
   const dot=T.title.querySelector('.top-title-dot');
   if(dot){
@@ -335,9 +335,13 @@ function updateTopTitle(){
   }
 }
 
+let bannerState;
 function updateBanner(){
   if(!built)return;
   const err=(O.native.state&&O.native.state().serverError)||'';
+  const state=err?'error:'+err:S.up?'up':S.offline?'offline':'connecting';
+  if(state===bannerState)return;
+  bannerState=state;
   T.banner.textContent='';
   if(err){
     T.banner.append(h('span',null,O.tr('Local server failed: ','Локальный сервер не запустился: ')+String(err).split('\n')[0]));
@@ -358,7 +362,9 @@ function updateBanner(){
 
 async function refreshStatus(){
   try{
-    const m=await api('GET','/mcp');
+    const dir=S.dir;
+    const m=await api('GET','/mcp',null,{cache:true,ttl:0});
+    if(S.dir!==dir)return;
     S.mcp=m;
     updateTop();
   }catch{}

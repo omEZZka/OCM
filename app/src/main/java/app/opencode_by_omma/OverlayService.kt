@@ -50,7 +50,6 @@ class OverlayService : Service() {
     private val ui = Handler(Looper.getMainLooper())
     private var params: WindowManager.LayoutParams? = null
     private var idleSince = 0L
-    private var lastSig = ""
     private var ticker: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -299,11 +298,6 @@ class OverlayService : Service() {
         }
         // No text on the bubble: only the ring colour, the pulse and the job markers carry state.
         b.jobs = jobsRaw.split(',').filter { it.isNotBlank() }.take(4)
-        val sig = b.jobs.joinToString(",")
-        if (sig != lastSig) {
-            lastSig = sig
-            try { wm?.updateViewLayout(b, p) } catch (_: Exception) {}
-        }
 
         if (busy) { idleSince = 0 } else if (idleSince == 0L) idleSince = System.currentTimeMillis()
 
@@ -323,6 +317,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         stopTicker()
+        ui.removeCallbacksAndMessages(null)
         dismissMenu()
         try { bubble?.let { wm?.removeView(it) } } catch (_: Exception) {}
         bubble = null
@@ -368,13 +363,14 @@ class OverlayService : Service() {
             strokeCap = Paint.Cap.ROUND
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ring = RectF()
         private val icon: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_tile_server)
 
         var working: Boolean = false
             set(v) {
                 if (field == v) return
                 field = v
-                requestLayout(); invalidate()
+                invalidate()
             }
 
         var stateColor: Int = IDLE
@@ -388,7 +384,7 @@ class OverlayService : Service() {
             set(v) {
                 if (field == v) return
                 field = v
-                requestLayout(); invalidate()
+                invalidate()
             }
 
         private val bubble get() = dp(46f)
@@ -406,7 +402,7 @@ class OverlayService : Service() {
 
             // State ring: indeterminate sweep while working, quiet full ring otherwise.
             ringPaint.color = stateColor
-            val ring = RectF(cx - r + dp(2.4f), cy - r + dp(2.4f), cx + r - dp(2.4f), cy + r - dp(2.4f))
+            ring.set(cx - r + dp(2.4f), cy - r + dp(2.4f), cx + r - dp(2.4f), cy + r - dp(2.4f))
             if (working) {
                 val start = (SystemClock.uptimeMillis() % 1400L) / 1400f * 360f
                 ringPaint.alpha = 235
@@ -433,19 +429,16 @@ class OverlayService : Service() {
                 canvas.drawCircle(cx + r * 0.60f, cy - r * 0.60f, dp(3f) + dp(2.4f) * (1f - phase), dotPaint)
                 // ~25 fps is enough for the sweep dot and keeps the overlay cheap on battery
                 postInvalidateDelayed(40)
-            } else if (jobs.isNotEmpty()) {
-                postInvalidateDelayed(2000) // nothing animates; keep the static ring fresh
             }
 
             // Job markers: up to four tiny dots along the bottom edge, inside the circle.
             if (jobs.isNotEmpty()) {
-                val shown = jobs.take(4)
                 val gap = dp(7f)
-                val total = gap * (shown.size - 1)
+                val total = gap * (jobs.size - 1)
                 var dx = cx - total / 2f
                 val dy = cy + r * 0.52f
                 dotPaint.alpha = 255
-                shown.forEach { st ->
+                jobs.forEach { st ->
                     dotPaint.color = when (st) {
                         "done" -> 0xFF22C55E.toInt()
                         "running" -> stateColor

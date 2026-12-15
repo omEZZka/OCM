@@ -1,7 +1,7 @@
 (function(){
 const O=window.OCM,h=O.h;let el=null,entered=false,permsRender=null,waitT=null;
 const screen=(...k)=>{if(!el){el=h('div',{id:'boot'});document.body.append(el)}el.textContent='';el.append(h('div',{class:'center'},...k.flat()));return el};
-O.bootHide=()=>{if(el){el.remove();el=null}};
+O.bootHide=()=>{clearTimeout(waitT);waitT=null;permsRender=null;inst=null;if(el){el.remove();el=null}};
 const logo=()=>[O.logo(44),h('b',{style:{fontSize:'22px'}},'OpenCode')];
 function login(msg){
   const st=O.native.state();
@@ -59,7 +59,7 @@ function start(){
   const steps=h('div',{class:'boot-steps'},['i','i','i','i'].map(()=>h('i')));
   screen(logo(),h('div',{style:{display:'flex',gap:'8px',alignItems:'center'}},spin,msg),steps,err,extra);
   paintPhase('proxy');
-  OC.start();clearTimeout(waitT);
+  clearTimeout(waitT);
   waitT=setTimeout(()=>{
     if(el&&!entered){
       extra.append(
@@ -72,6 +72,7 @@ function start(){
       );
     }
   },4000);
+  OC.start();
 }
 function next(){const st=O.native.state(),p=st.perms||{};
   if(!O.store.get('permsSeen')&&!(p.notifications&&p.files&&p.battery&&p.install))return perms();
@@ -102,7 +103,7 @@ O.on('boot',d=>{
     );
   }
 });
-O.on('ready',()=>{clearTimeout(waitT);O.bootHide();if(!entered){entered=true;O.enter()}else O.reconnect()});
+O.on('ready',()=>{O.bootHide();if(!entered){entered=true;O.enter()}else O.reconnect()});
 O.bootRun=()=>{const st=O.native.state();
   if(st.ready&&st.user&&st.installed){entered=true;O.enter();return}
   if(st.user)return next();

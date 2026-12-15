@@ -170,22 +170,22 @@ const saveTimers=new Map();
 const HOT=250, ARCH=300;
 const pageKey=(sid,page)=>'msgs:'+sid+':p'+page;
 const writeMsgs=sid=>{
-  const list=O.msgs(sid).list;
+  const store=O.msgs(sid),list=store.list;
   const hot=list.slice(-HOT).map(m=>({info:m.info,parts:m.parts}));
   // PERF: archive pages are immutable once written — only re-put a page when its boundary moved.
   // Re-serializing every 300-message page on each save froze the UI for seconds on long sessions.
-  const older=list.slice(0,Math.max(0,list.length-HOT));
-  const pages=Math.ceil(older.length/ARCH);
-  const prevSig=writeMsgs._sig||(writeMsgs._sig=new Map());
+  const older=Math.max(0,list.length-HOT);
+  const pages=Math.ceil(older/ARCH);
   // The last archive page grows while messages 251-550 stream in: its content signature must be
   // part of the key, or the growth would never be persisted.
-  const lastPage=pages?older.slice((pages-1)*ARCH):[];
-  const sig=pages+':'+(older.length?older[older.length-1].info.id:'')+':'+lastPage.length+':'+(lastPage.length&&lastPage[lastPage.length-1].parts?lastPage[lastPage.length-1].parts.length:0);
-  const unchanged=prevSig.get(sid)===sig;
+  const last=list[older-1];
+  const sig=older+':'+(last?last.info.id+':'+last.parts.length:'');
+  const unchanged=store.archiveSig===sig;
+  const archive=unchanged?null:list.slice(0,older);
   return tx('readwrite',(s,res,t)=>{
-    t.oncomplete=()=>{prevSig.set(sid,sig);res(true)};t.onabort=t.onerror=()=>res(false);
+    t.oncomplete=()=>{store.archiveSig=sig;res(true)};t.onabort=t.onerror=()=>res(false);
     if(!unchanged){
-      for(let p=0;p<pages;p++)s.put(older.slice(p*ARCH,(p+1)*ARCH).map(m=>({info:m.info,parts:m.parts})),pageKey(sid,p));
+      for(let p=0;p<pages;p++)s.put(archive.slice(p*ARCH,(p+1)*ARCH).map(m=>({info:m.info,parts:m.parts})),pageKey(sid,p));
       s.put(pages,'msgs:'+sid+':pages');
     }
     s.put(hot,'msgs:'+sid);
@@ -194,20 +194,28 @@ const writeMsgs=sid=>{
 // Loads hot window plus every archive page, oldest first, and prunes duplicates.
 // FIX (sessions open slowly): the hot window (last 250 msgs) loads FIRST and alone — archive
 // pages are fetched lazily in the background, so a 3000-message session opens instantly.
+function addCached(s,rows){
+  const before=s.list.length;
+  for(const m of rows){
+    if(!m||!m.info||!m.info.id||s.idx.has(m.info.id))continue;
+    s.list.push(m);s.idx.set(m.info.id,m);
+  }
+  if(s.list.length===before)return false;
+  s.list.sort(cmp);
+  return true;
+}
 O.loadCachedMsgs=async(sid,full)=>{
   const s=O.msgs(sid);
   if(s.list.length){if(full&&!s._archLoaded)await loadArchives(sid);return s.list}
   const hot=await O.kv.get('msgs:'+sid);
-  const seen=new Set();
-  const add=m=>{if(!m||!m.info||!m.info.id||seen.has(m.info.id))return;seen.add(m.info.id);s.list.push(m);s.idx.set(m.info.id,m)};
-  if(Array.isArray(hot))hot.forEach(add);
-  s.list.sort(cmp);
+  if(M.get(sid)!==s)return s.list;
+  if(Array.isArray(hot))addCached(s,hot);
   if(full)await loadArchives(sid);
   else if(!s._archPending){
     s._archPending=true;
     // background: older pages arrive without blocking the open; a resync merges them in
     setTimeout(async()=>{
-      try{await loadArchives(sid);if(S.sid===sid)bus.emit('resync',sid)}catch(_){}
+      try{if(M.get(sid)===s&&await loadArchives(sid)&&S.sid===sid&&M.get(sid)===s)bus.emit('resync',sid)}catch(_){}
       s._archPending=false;
     },50);
   }
@@ -218,12 +226,13 @@ async function loadArchives(sid){
   if(s._archLoaded)return;
   const pages=(await O.kv.get('msgs:'+sid+':pages'))||0;
   if(!pages){s._archLoaded=true;return}
-  const seen=new Set(s.list.map(m=>m.info.id));
   const all=[];
-  for(let p=0;p<pages;p++){const pg=await O.kv.get(pageKey(sid,p));if(Array.isArray(pg))all.push(...pg)}
-  all.forEach(m=>{if(!m||!m.info||!m.info.id||seen.has(m.info.id))return;seen.add(m.info.id);s.list.push(m);s.idx.set(m.info.id,m)});
-  s.list.sort(cmp);
+  for(let p=0;p<pages;p++){
+    if(M.get(sid)!==s||s._archLoaded)return;
+    const pg=await O.kv.get(pageKey(sid,p));if(Array.isArray(pg))all.push(...pg);
+  }
   s._archLoaded=true;
+  return addCached(s,all);
 }
 // Removes every cached page of a session (delete / profile switch).
 O.dropCachedMsgs=async sid=>{
@@ -256,7 +265,7 @@ const trimStore=()=>{if(M.size<=24)return;
 let liveSyncTimer=null,lastEventAt=0;
 const pendingSync=new Map();
 O.syncSessionMessages=async(sid)=>{
-  if(!sid||sid!==S.sid)return;
+  if(!sid||sid!==S.sid||String(sid).startsWith('local_'))return;
   if(pendingSync.has(sid))return pendingSync.get(sid);
   const job=syncMessages(sid);
   pendingSync.set(sid,job);
@@ -265,20 +274,33 @@ O.syncSessionMessages=async(sid)=>{
 async function syncMessages(sid){
   const store=O.msgs(sid);
   try{
-    const arr=await api('GET','/session/'+sid+'/message',null,{timeout:15000,dir:O.sessionDir(sid)});
+    const arr=await api('GET','/session/'+sid+'/message',null,{timeout:15000,dir:O.sessionServerDir?O.sessionServerDir(sid):O.sessionDir(sid)});
     if(!Array.isArray(arr)||M.get(sid)!==store)return;
     // Periodically the UI pulls the whole message list as a safety net. That snapshot can be a
     // little behind the live deltas, so parts are merged (see mergePart) instead of replaced.
+    if(mergeSnapshot(store,arr)){
+      if(sid===S.sid)bus.emit('resync',sid);
+      saveMsgs(sid);
+    }
+  }catch(e){}
+}
+function mergeSnapshot(store,arr){
     let changed=false;
     for(const m of arr){
       if(!m||!m.info)continue;
       const prev=store.idx.get(m.info.id);
       if(!prev||!sameJson(prev.info,m.info)){O.upsertMsg(m.info);changed=true}
       if(Array.isArray(m.parts)){
-        const known=new Map(!prev||prev.local?[]:prev.parts.map(p=>[p.id,p]));
+        const parts=prev&&!prev.local?prev.parts:[];
+        let known;
+        let i=0;
         for(const pt of m.parts){
           if(!pt||!pt.id)continue;
-          const have=known.get(pt.id);
+          let have=parts[i++];
+          if(have&&have.id!==pt.id){
+            if(!known)known=new Map(parts.map(p=>[p.id,p]));
+            have=known.get(pt.id);
+          }
           if(sameJson(have,pt))continue;
           O.upsertPart(pt);
           changed=true;
@@ -287,17 +309,15 @@ async function syncMessages(sid){
     }
     // Incremental merge only. Emitting 'open' here re-rendered the whole chat and force-scrolled
     // to the bottom every 3 s while the user was reading above (the "yanked down" bug).
-    if(sid===S.sid&&changed)bus.emit('resync',sid);
-    if(changed)saveMsgs(sid);
-  }catch(e){}
+    return changed;
 }
 O.startLiveSync=(sid)=>{
-  if(document.hidden||liveSyncTimer)return;
+  if(!sid||sid!==S.sid||String(sid).startsWith('local_')||document.hidden||liveSyncTimer)return;
   let busy=false;
   // An idle session must keep a slow heartbeat: SSE drops happen (background freeze, network
   // blip), and without any polling the UI never noticed the agent started until a restart.
   let ticks=0;
-  liveSyncTimer=setInterval(async()=>{
+  const timer=liveSyncTimer=setInterval(async()=>{
     if(busy||S.sid!==sid)return;
     const st0=S.status[sid];
     const isIdle=!st0||st0.type==='idle';
@@ -315,11 +335,13 @@ O.startLiveSync=(sid)=>{
     try{
       if(!S.sid){O.stopLiveSync();return}
       try{
+        const before={...S.status};
         const stMap=await api('GET','/session/status',null,{timeout:4000});
-        if(stMap&&S.sid===sid){
+        if(stMap&&S.sid===sid&&timer===liveSyncTimer&&before[sid]===S.status[sid]){
           const previous=S.status[sid];
           let changed=false;
           for(const k in stMap){
+            if(before[k]!==S.status[k])continue;
             const ns=normStatus(stMap[k]),old=S.status[k];
             if(!old||old.type!==ns.type){S.status[k]=ns;if(k===S.sid)changed=true}
           }
@@ -337,7 +359,7 @@ O.startLiveSync=(sid)=>{
             if(changed)bus.emit('status',S.sid);
             // The full-transcript pull is only that safety net: while the SSE stream is alive it
             // re-fetched, re-parsed and re-merged the whole session every 3s, which froze long chats.
-            if(streamStale)await O.syncSessionMessages(S.sid);
+            if(changed||streamStale)await O.syncSessionMessages(sid);
           }
         }
       }catch(_){}
@@ -385,6 +407,7 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
     if(did){
       if(S.unread&&S.unread[did]){delete S.unread[did];O.store.set('session_unread',S.unread)}
       O.dropMsgs(did);
+      activeWork.delete(did);seenUnreadMsgs.delete(did);
       try{O.dropCachedMsgs(did)}catch(_){}
       try{O.clearDraft(did)}catch(_){}
       // Per-session maps outlive the session otherwise: every opened/deleted chat would keep its
@@ -428,7 +451,7 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   case'message.removed':{const s=O.msgs(p.sessionID);s.list=s.list.filter(m=>m.info.id!==p.messageID);s.idx.delete(p.messageID);
     // The archive pages are keyed by a boundary signature: without invalidating it a removed
     // message older than the hot window would be re-read from IndexedDB on the next open.
-    if(writeMsgs._sig)writeMsgs._sig.delete(p.sessionID);
+    delete s.archiveSig;
     bus.emit('msg-removed',p.sessionID,p.messageID);saveMsgs(p.sessionID);break}
   case'message.part.updated':{const m=O.upsertPart(p.part);if(m&&m.info&&m.info.role==='assistant')O.markSessionUnread(p.part.sessionID,m.info.id);bus.emit('part',p.part.sessionID,m,p.part);saveMsgs(p.part.sessionID);break}
   case'message.part.delta':{
@@ -466,10 +489,27 @@ const normPerm=p=>({id:p.id,sessionID:p.sessionID,title:p.title||p.permission||p
 
 // Brief SSE drops (app frozen in background for a second) must not flash the reconnect banner:
 // delay it, cancel when the stream comes back.
-let upT=null;
+let upT=null,openVersion=0;
+async function probeStatus(sid,allowMissing=false){
+  if(!sid||String(sid).startsWith('local_'))return;
+  const version=openVersion,old=S.status[sid];
+  try{
+    const st=await api('GET','/session/status',null,{timeout:4000});
+    if(!st||version!==openVersion||S.sid!==sid||S.status[sid]!==old)return;
+    if(!allowMissing&&!st[sid])return;
+    const ns=S.status[sid]=normStatus(st[sid]);
+    if(!old||old.type!==ns.type){
+      bus.emit('status',sid);
+      if(ns.type==='idle'&&old){
+        bus.emit('idle',sid);
+        const fl=O.inflight&&O.inflight();if(fl&&fl.sid===sid)O.clearInflight();
+      }
+    }
+  }catch(_){}
+}
 O.on('sse',d=>{if(d.t==='data')O.onServerEvent(d.d);else if(d.t==='open'){if(upT){clearTimeout(upT);upT=null}S.up=true;lastEventAt=Date.now();bus.emit('conn');
   // A reconnect may have missed the whole middle of a turn: pull the truth immediately.
-  if(S.sid){O.syncSessionMessages(S.sid);api('GET','/session/status',null,{timeout:4000}).then(st=>{if(st&&S.sid&&st[S.sid]){const ns=normStatus(st[S.sid]);const old=S.status[S.sid];S.status[S.sid]=ns;if(!old||old.type!==ns.type)bus.emit('status',S.sid)}}).catch(()=>{})}}
+  if(S.sid){O.syncSessionMessages(S.sid);probeStatus(S.sid,true)}}
   else if(d.t==='close'){S.up=false;if(!upT)upT=setTimeout(()=>{upT=null;if(!S.up)bus.emit('conn')},5000)}});
 // Returning to the foreground: force a fresh stream. Throttled, because the native loop already
 // reconnects on its own and repeated restarts would cancel its backoff every time.
@@ -490,15 +530,7 @@ document.addEventListener('visibilitychange',()=>{
   if(S.sid)O.startLiveSync(S.sid);
   // Foreground after a freeze: even if SSE claims to be "up", the socket may be a zombie.
   // Force one immediate truth pull so a mid-task freeze heals within a second of return.
-  if(S.sid){O.syncSessionMessages(S.sid);
-    api('GET','/session/status',null,{timeout:4000}).then(st=>{
-      if(!st||!S.sid)return;
-      const ns=st[S.sid]?normStatus(st[S.sid]):{type:'idle'};
-      const old=S.status[S.sid];
-      S.status[S.sid]=ns;
-       if(!old||old.type!==ns.type){bus.emit('status',S.sid);if(ns.type==='idle'&&old&&old.type!=='idle')bus.emit('idle',S.sid)}
-     }).catch(()=>{});
-   }
+  if(S.sid){O.syncSessionMessages(S.sid);probeStatus(S.sid,true)}
    if(isViewing(S.sid))O.markSessionRead(S.sid);
  });
  window.addEventListener('online',()=>bus.emit('conn'));
@@ -1712,19 +1744,25 @@ O.setVariant=v=>{
 };
 
 O.loadSessions=async()=>{
+  const dir=S.dir,status=S.status;
   let remote=[];
-  try{const l=await api('GET','/session');remote=l.filter(s=>!s.parentID).sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0));S.offline=false;O.kv.set('sessions:'+S.dir,remote)}
-  catch(e){const c=await O.kv.get('sessions:'+S.dir);if(c)remote=c;S.offline=true}
+  const current=()=>S.dir===dir&&S.status===status;
+  try{const l=await api('GET','/session');if(!current())return;remote=l.filter(s=>!s.parentID).sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0));S.offline=false;O.kv.set('sessions:'+dir,remote)}
+  catch(e){const c=await O.kv.get('sessions:'+dir);if(!current())return;if(c)remote=c;S.offline=true}
   const locals=O.localSessions();
   S.sessions=locals.concat(remote.filter(s=>!locals.some(x=>x.id===s.id)));
-  try{const st=await api('GET','/session/status');for(const k in st)S.status[k]=normStatus(st[k])}catch{}
-  bus.emit('sessions')};
+  const before={...status};
+  try{const st=await api('GET','/session/status');if(!current())return;for(const k in st)if(status[k]===before[k])status[k]=normStatus(st[k])}catch{}
+  if(current())bus.emit('sessions')};
 O.loadPending=async()=>{
   const dir=S.dir;
   try{const p=await api('GET','/permission',null,{dir});if(S.dir===dir)S.perms=(p||[]).map(x=>Object.assign(normPerm(x),{directory:dir}))}catch{}
-  try{const q=await api('GET','/question');S.questions=q||[]}catch{}
+  if(S.dir!==dir)return;
+  try{const q=await api('GET','/question',null,{dir});if(S.dir!==dir)return;S.questions=q||[]}catch{}
   bus.emit('perm')};
 O.openSession=async(sid,fresh)=>{
+  const version=++openVersion;
+  const current=()=>version===openVersion&&S.sid===sid;
   if(S.sid!==sid)O.stopLiveSync();
   // A chat can live in its own folder: apply it on OPEN, not only right before sending, so
   // regenerate/continue/todo/diff/file actions all address the right project.
@@ -1737,6 +1775,7 @@ O.openSession=async(sid,fresh)=>{
   if(!sid){bus.emit('open',null);return}
   if(String(sid).startsWith('local_')){
     await O.loadCachedMsgs(sid);
+    if(!current())return;
     O.pickDefaults();bus.emit('meta');bus.emit('open',sid);O.markSeen(sid);return;
   }
   O.startLiveSync(sid);
@@ -1759,16 +1798,11 @@ O.openSession=async(sid,fresh)=>{
   const s=O.msgs(sid);
   if(!s.list.length&&O.chatSkeleton)O.chatSkeleton();
   await O.loadCachedMsgs(sid);
+  if(!current())return;
   bus.emit('open',sid);
   // FIX (slow open): the live-status probe used to block the message fetch behind a 5s timeout.
   // Run it in parallel — the chat renders from cache instantly, status adopts when it lands.
-  api('GET','/session/status',null,{timeout:5000}).then(st=>{
-    if(S.sid===sid&&st&&st[sid]){
-      const ns=normStatus(st[sid]),old=S.status[sid];
-      S.status[sid]=ns;
-      if(!old||old.type!==ns.type){bus.emit('status',sid);if(ns.type!=='idle')O.startLiveSync(sid)}
-    }
-  }).catch(()=>{});
+  probeStatus(sid);
   if(fresh)return;
   const prevCount=s.list.length,prevLast=s.list.length?s.list[s.list.length-1].info.id:'';
   // messages live where the server stored the session; a chat moved into a project of another
@@ -1779,25 +1813,22 @@ O.openSession=async(sid,fresh)=>{
   // pause, and only a persistent failure means offline.
   let arr=null,lastErr=null;
   for(let attempt=0;attempt<4;attempt++){
+    if(!current())return;
     try{
       arr=await api('GET','/session/'+sid+'/message',null,{timeout:30000,dir:sdir});
       lastErr=null;break;
     }catch(e){
       lastErr=e;
-      if(S.sid!==sid)return; // user switched away — not an offline verdict
+      if(!current()||attempt===3)break;
       if(e&&e.status&&e.status>=400&&e.status<500&&e.status!==429)break; // real 4xx: no retry
       await new Promise(r=>setTimeout(r,1200*(attempt+1)));
     }
   }
-  if(S.sid!==sid)return;
-  if(arr){
+  if(!current())return;
+  if(Array.isArray(arr)){
     // A wholesale replace used to wipe richer live tool states with lagging server snapshots —
     // tool cards rendered empty. Merge instead, keeping local knowledge when the snapshot lags.
-    for(const m of arr){
-      if(!m||!m.info)continue;
-      O.upsertMsg(m.info);
-      if(Array.isArray(m.parts))for(const pt of m.parts)O.upsertPart(pt);
-    }
+    const changed=mergeSnapshot(s,arr);
     if(!sesSaved){
       const lastRemote=[...s.list].reverse().find(x=>x.info&&x.info.providerID&&x.info.modelID);
       if(lastRemote&&ok({providerID:lastRemote.info.providerID,modelID:lastRemote.info.modelID})){
@@ -1809,14 +1840,17 @@ O.openSession=async(sid,fresh)=>{
     S.offline=false;S.up=true;bus.emit('conn');
     const newLast=s.list.length?s.list[s.list.length-1].info.id:'';
     if(s.list.length!==prevCount||newLast!==prevLast)bus.emit('open',sid);
-    saveMsgs(sid);
+    else if(changed)bus.emit('resync',sid);
+    if(changed)saveMsgs(sid);
   }else if(lastErr){S.offline=true;bus.emit('conn')}
-  api('GET','/session/'+sid+'/todo',null,{dir:sdir}).then(t=>{S.todos[sid]=t;bus.emit('todo',sid)}).catch(()=>{});
-  api('GET','/session/'+sid+'/diff',null,{dir:sdir}).then(d=>{S.diffs[sid]=d;bus.emit('diff',sid)}).catch(()=>{});
+  const todos=S.todos[sid],diffs=S.diffs[sid];
+  api('GET','/session/'+sid+'/todo',null,{dir:sdir}).then(t=>{if(current()&&S.todos[sid]===todos){S.todos[sid]=t;bus.emit('todo',sid)}}).catch(()=>{});
+  api('GET','/session/'+sid+'/diff',null,{dir:sdir}).then(d=>{if(current()&&S.diffs[sid]===diffs){S.diffs[sid]=d;bus.emit('diff',sid)}}).catch(()=>{});
   O.loadPending();
   O.markSeen(sid)};
 O.newSession=async()=>{const s=await api('POST','/session',{});if(!S.sessions.some(x=>x.id===s.id))S.sessions.unshift(s);bus.emit('sessions');await O.openSession(s.id,true);return s};
 O.setDir=async(dir)=>{
+  const version=++openVersion;
   S.dir=dir;O.dir=dir;O.store.set('dir',dir);
   // Remember the directory even when the user picked it through the plain folder browser.
   if(dir&&dir!=='/root'&&!O.workspaceAt(dir))O.saveWorkspace({dir,name:O.basename(dir)||dir});
@@ -1829,6 +1863,7 @@ O.setDir=async(dir)=>{
   for(const k of [...M.keys()])O.dropMsgs(k);
   bus.emit('dir');
   await Promise.all([O.loadMeta(),O.loadSessions()]);
+  if(version!==openVersion||S.dir!==dir)return;
   // Fresh project: build the map once so the agent never starts by walking the tree.
   // "Memory off" really disables this now (it used to be a decorative toggle).
   try{if(O.writeProjectMap&&O.memoryOn())setTimeout(()=>{try{O.writeProjectMap(dir,true)}catch(_){}},1500)}catch(_){}

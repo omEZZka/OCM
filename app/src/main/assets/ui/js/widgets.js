@@ -753,7 +753,7 @@ O.openTermFavs=()=>{
 // ---- (59) resource monitor ----
 O.openResources=()=>{
   const body=h('div');
-  const s=O.sheet(O.tr('Resources','Ресурсы'),body,{full:true});
+  const s=O.sheet(O.tr('Resources','Ресурсы'),body,{full:true,onClose:()=>clearInterval(timer)});
   const fmtB=n=>{n=Number(n)||0;if(n>1e9)return(n/1e9).toFixed(1)+' GB';if(n>1e6)return(n/1e6).toFixed(0)+' MB';return Math.round(n/1e3)+' KB'};
   const bar=(pct,color)=>h('div',{style:{height:'6px',borderRadius:'3px',background:'var(--bg3)',overflow:'hidden',marginTop:'6px'}},
     h('div',{style:{height:'100%',width:Math.max(2,Math.min(100,pct))+'%',background:color||'var(--acc)'}}));
@@ -922,6 +922,8 @@ O.openHomeTiles=()=>{
   };
   draw();
 };
+// Empty chat views are frequently recreated. Keep a single listener for mounted views.
+bus.on('homeTiles',()=>document.querySelectorAll('.home-tiles').forEach(el=>el.refreshTiles?.()));
 O.buildHomeTiles=container=>{
   const wrap=h('div',{class:'home-tiles'});
   const draw=()=>{
@@ -933,7 +935,7 @@ O.buildHomeTiles=container=>{
     });
   };
   draw();
-  const off=bus.on('homeTiles',()=>{if(wrap.isConnected)draw();else off()});
+  wrap.refreshTiles=draw;
   container.append(wrap);
 };
 

@@ -615,15 +615,16 @@ O.openMedia=kind=>{
     return el;
   };
 
-  const repaintJob=(jobId)=>{
+  const repaintJob=(j)=>{
+    const jobId=j.id;
     const rec=jobEls.get(jobId);if(!rec||!rec.el.isConnected)return;
-    const j=M.queue.find(x=>x.id===jobId);
-    if(j){
-      rec.entry.state=j.state;rec.entry.error=j.error||'';rec.entry.path=j.path||rec.entry.path;
-      if(j.paths&&j.paths.length)rec.entry.paths=j.paths;
-      const l=chatLoad(kind);const it=l.find(x=>x.jobId===jobId);
-      if(it){it.state=j.state;it.error=rec.entry.error;it.path=rec.entry.path;if(rec.entry.paths)it.paths=rec.entry.paths;chatSave(kind,l)}
-    }
+    // Keep unchanged players mounted when other jobs emit progress.
+    if(rec.entry.state===j.state&&rec.entry.error===(j.error||'')&&rec.entry.path===(j.path||'')&&
+      (!j.paths?.length||j.paths.every((path,i)=>rec.entry.paths?.[i]===path)&&rec.entry.paths?.length===j.paths.length))return;
+    rec.entry.state=j.state;rec.entry.error=j.error||'';rec.entry.path=j.path||rec.entry.path;
+    if(j.paths?.length)rec.entry.paths=j.paths;
+    const l=chatLoad(kind);const it=l.find(x=>x.jobId===jobId);
+    if(it){it.state=j.state;it.error=rec.entry.error;it.path=rec.entry.path;if(rec.entry.paths)it.paths=rec.entry.paths;chatSave(kind,l)}
     const fresh=bubbleFor(rec.entry);
     rec.el.replaceWith(fresh);
   };
@@ -700,6 +701,7 @@ O.openMedia=kind=>{
     const prompt=ta.value.trim();
     if(!prompt)return;
     if(!state.provider){O.toast(O.tr('Add a provider first','Сначала добавьте провайдера'),2500);O.openMediaProvider(null,kind);return}
+    if(!state.model)return O.toast(O.tr('Pick a model','Выберите модель'),2000);
     ta.value='';ta.style.height='auto';
     submit(prompt,state.params,state.model,state.provider.id);
   };
@@ -708,9 +710,15 @@ O.openMedia=kind=>{
   drawChips();drawFeed();
   const offMedia=bus.on('media',()=>{
     if(!s.root.isConnected){offMedia();return}
-    for(const id of jobEls.keys())repaintJob(id);
+    for(const job of M.queue)if(jobEls.has(job.id))repaintJob(job);
   });
-  const offBus=bus.on('media',()=>{if(s.root.isConnected&&(state.provider&&!O.mediaProvider(state.provider.id,kind))){const p=providerSelect(kind);state.provider=p?p.cur:null;state.model=state.provider?pickInitialModel(state.provider):'';drawChips()}else if(!s.root.isConnected)offBus()});
+  const offBus=bus.on('media',()=>{
+    if(!s.root.isConnected)return offBus();
+    if(state.provider&&O.mediaProvider(state.provider.id,kind))return;
+    const p=providerSelect(kind);
+    if(!p&&!state.provider)return;
+    state.provider=p?p.cur:null;state.model=state.provider?pickInitialModel(state.provider):'';drawChips();
+  });
 };
 
 function providerSelect(kind){

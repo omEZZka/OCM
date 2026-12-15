@@ -1014,8 +1014,8 @@ O.openMmGraph=async()=>{
     const stats=h('div',{class:'mm-graph-stats'});
     const run2=O.mm.run;
     ((run2&&run2.jobs)||[]).forEach(j=>{
-      const dur=j.started?Math.max(0,Math.round((Date.now()-j.started)/1000))+'s':'—';
-      const size=j.result?Math.round(j.result.length/100)+'k chars':(j.err?'—':'—');
+      const dur=j.started?Math.max(0,Math.round(((j.finished||Date.now())-j.started)/1000))+'s':'—';
+      const size=j.result?O.fmtK(j.result.length)+O.tr(' chars',' симв.'):'—';
       stats.append(h('div',{class:'mm-graph-stat'},
         h('span',{class:'n'},(j.role&&j.role.name)||'?'),
         h('span',{class:'d'},dur),
@@ -1036,12 +1036,12 @@ O.openMmGraph=async()=>{
     const jobs=(r&&r.jobs)||[];
     if(!jobs.length){body.append(h('div',{class:'mut',style:{padding:'20px',textAlign:'center'}},O.tr('No roles have run yet','Роли ещё не запускались')));return}
     const now=Date.now();
-    const start=Math.min(...jobs.map(j=>j.started||now));
-    const end=Math.max(now,...jobs.map(j=>j.finished||(j.state==='done'?now:now)));
+    const end=Math.max(...jobs.map(j=>j.finished||now));
+    const start=Math.min(...jobs.map(j=>j.started||end));
     const span=Math.max(1000,end-start);
     const list=h('div',{class:'group-card',style:{margin:'0 10px'}});
     jobs.forEach(j=>{
-      const s0=j.started||start;
+      const s0=j.started||j.finished||end;
       const s1=j.finished||now;
       const left=Math.max(0,(s0-start)/span*100);
       const width=Math.max(2,(s1-s0)/span*100);
@@ -1059,9 +1059,14 @@ O.openMmGraph=async()=>{
       list);
   };
   draw();
-  sheet=O.sheet(O.tr('Multimodal agent graph','Граф мультимодального агента'),h('div',null,seg,wrap),{full:true});
+  let t,live=!!O.mm.run;
+  sheet=O.sheet(O.tr('Multimodal agent graph','Граф мультимодального агента'),h('div',null,seg,wrap),{full:true,onClose:()=>clearInterval(t)});
   wrap.append(body);
-  const t=setInterval(()=>{if(!sheet||!sheet.root.isConnected){clearInterval(t);return}if(!document.hidden)draw()},1500);
+  t=setInterval(()=>{
+    if(!sheet.root.isConnected)return clearInterval(t);
+    if(document.hidden||(!live&&!O.mm.run))return;
+    live=!!O.mm.run;draw();
+  },1500);
 };
 
 

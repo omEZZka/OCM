@@ -22,7 +22,7 @@ class OpenCodeService : Service() {
     @Volatile private var proc: Process? = null
     private var worker: Thread? = null
     @Volatile private var watcher: Thread? = null
-    @Volatile private var wake: PowerManager.WakeLock? = null
+    private val wake = java.util.concurrent.atomic.AtomicReference<PowerManager.WakeLock?>()
     @Volatile private var stopping = false
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -44,8 +44,11 @@ class OpenCodeService : Service() {
         // Read state and bind the opt-in gate off main, before starting the server.
         if (Runtime.warpEnabled(this)) WarpManager.init(this)
         if (stopping) return
-        wake = (getSystemService(POWER_SERVICE) as PowerManager)
+        val lock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "opencode:server").apply { acquire() }
+        wake.set(lock)
+        // Destruction may have raced acquisition before the lock was published.
+        if (stopping) { releaseWake(); return }
         var attempt = 0
         while (!stopping && attempt < 4) {
             val t0 = SystemClock.elapsedRealtime()
@@ -53,18 +56,22 @@ class OpenCodeService : Service() {
             val pw = Runtime.stablePassword(this)
             // two failed starts in a row -> retry without the seccomp fast path (slower, but works on odd kernels)
             val noSeccomp = Prefs.flag(this, "noseccomp", false) || attempt >= 2
+            if (stopping) return
             ServerState.ready = false
             ServerState.phase = "proxy"
             try { ProxyShim.start(this, uid) } catch (_: Exception) {}
+            if (stopping) return
             ServerState.phase = "starting"
             val p = try { Runtime.startServer(this, uid, port, pw, noSeccomp) } catch (e: Exception) {
                 ServerState.error = e.message ?: e.toString(); break
             }
             proc = p
+            if (stopping) { p.destroy(); return }
             val log = File(filesDir, "server.log")
             thread(isDaemon = true) { try { p.inputStream.use { inp -> FileOutputStream(log, false).use { out -> inp.copyTo(out) } } } catch (_: Exception) {} }
             ServerState.phase = "waiting"
             val ok = Runtime.waitReady(p, port, pw, 35_000)
+            if (stopping) return
             if (ok) {
                 ServerState.port = port; ServerState.password = pw
                 ServerState.error = null; ServerState.ready = true
@@ -75,6 +82,7 @@ class OpenCodeService : Service() {
                 startWatcher(port, pw)
                 startShimWatchdog(uid)
                 p.waitFor()
+                if (stopping) return
                 ServerState.ready = false
                 ServerState.phase = "down"
                 ServerTileService.sync(this)
@@ -107,8 +115,7 @@ class OpenCodeService : Service() {
             ServerState.ready = false
             ServerState.phase = "down"
             try { ProxyShim.stop() } catch (_: Exception) {}
-            try { wake?.release() } catch (_: Exception) {}
-            wake = null
+            releaseWake()
             Notifier.updateRuntime(this, "Остановлен: " + (ServerState.error ?: "ошибка запуска").lineSequence().first())
             ServerTileService.sync(this)
             stopSelf()
@@ -124,10 +131,12 @@ class OpenCodeService : Service() {
      * with "ENOSYS / ECONNRESET" until the next restart. Probe it and heal it in place.
      */
     private fun startShimWatchdog(uid: String) {
+        // A fast restart can go down and back up during a single sleep.
+        val gen = watcherGen
         thread(isDaemon = true) {
-            while (!stopping && ServerState.ready) {
+            while (!stopping && ServerState.ready && gen == watcherGen) {
                 try { Thread.sleep(10_000) } catch (_: InterruptedException) { return@thread }
-                if (stopping || !ServerState.ready) break
+                if (stopping || !ServerState.ready || gen != watcherGen) break
                 try {
                     val (p, changed) = ProxyShim.ensure(this, uid)
                     if (p > 0 && changed) {
@@ -350,6 +359,10 @@ class OpenCodeService : Service() {
         Notifier.event(this, Notifier.DONE, "Задача завершена", "OpenCode завершил работу.", sessionId = sid, sessionTitle = sessionTitle(sid))
     }
 
+    private fun releaseWake() {
+        try { wake.getAndSet(null)?.release() } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         stopping = true
         ServerState.ready = false
@@ -358,7 +371,7 @@ class OpenCodeService : Service() {
         watcher?.interrupt()
         proc?.destroy()
         try { ProxyShim.stop() } catch (_: Exception) {}
-        try { wake?.release() } catch (_: Exception) {}
+        releaseWake()
         ServerTileService.sync(this)
         super.onDestroy()
     }

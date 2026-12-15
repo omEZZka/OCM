@@ -1,6 +1,6 @@
 (function(){
 const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
-let treeEl,titleEl,exp=new Set(),cache=new Map(),gst={},filterQuery='';
+let treeEl,titleEl,searchInp,exp=new Set(),cache=new Map(),gst={},filterQuery='';
 const sortN=a=>a.sort((x,y)=>(x.type===y.type?0:x.type==='directory'?-1:1)||x.name.localeCompare(y.name));
 const absOf=n=>n.absolute||(S.dir+'/'+n.path);
 const PRESET_DIRS=[
@@ -14,7 +14,8 @@ const PRESET_DIRS=[
 O.filesInit=root=>{
   titleEl=h('b',{class:'grow',style:{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},'Файлы');
   treeEl=h('div',{id:'tree',class:'modern-tree'});
-  const searchInp=h('input',{class:'files-search-inp',placeholder:'Поиск в проекте...',oninput:e=>{filterQuery=e.target.value.toLowerCase().trim();draw()}});
+  const searchDraw=O.debounce(draw,120);
+  searchInp=h('input',{class:'files-search-inp',placeholder:'Поиск в проекте...',oninput:e=>{filterQuery=e.target.value.toLowerCase().trim();searchDraw()}});
   const searchWrap=h('div',{class:'files-search-wrap'},O.icon('search'),searchInp,
     h('button',{class:'ibtn s',style:{marginLeft:'auto'},onclick:()=>{searchInp.value='';filterQuery='';draw()}},O.icon('x')));
 
@@ -82,7 +83,7 @@ O.filesInit=root=>{
   let refreshTimer;
   const refresh=()=>{clearTimeout(refreshTimer);O.refreshFiles(false);if(O.scheduleProjectMap)O.scheduleProjectMap()};
   bus.on('files',()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,600)});
-  bus.on('dir',()=>{clearTimeout(refreshTimer);exp.clear();cache.clear();treeEl.textContent='';syncPathUi()});
+  bus.on('dir',()=>{clearTimeout(refreshTimer);refreshGen++;exp.clear();cache.clear();gst=S.gstatus={};searchInp.value=filterQuery='';treeEl.textContent='';syncPathUi()});
   bus.on('idle',refresh)};
 let refreshGen=0;
 async function list(p,dir){
@@ -109,15 +110,15 @@ function draw(){
     const matches=[];
     // depth guard: a symlink loop or a stray self-reference in a listing must not hang the UI
     const seen=new Set();
-    const searchWalk=(p,depth)=>{(cache.get(p)||[]).forEach(n=>{
-      if(n.name.toLowerCase().includes(filterQuery))matches.push(n);
-      if(n.type==='directory'&&depth<12&&!seen.has(n.path)){seen.add(n.path);searchWalk(n.path,depth+1)}
+    const searchWalk=(p,ancestors)=>{(cache.get(p)||[]).forEach(n=>{
+      if(n.name.toLowerCase().includes(filterQuery))matches.push({n,ancestors});
+      if(n.type==='directory'&&ancestors.length<12&&!seen.has(n.path)){seen.add(n.path);searchWalk(n.path,[...ancestors,n.path])}
     })};
-    searchWalk('.',0);
+    searchWalk('.',[]);
     if(!matches.length){
       fr.append(h('div',{class:'mut',style:{padding:'24px',textAlign:'center'}},'Ничего не найдено по запросу "'+filterQuery+'"'));
     }else{
-      matches.forEach(n=>{
+      matches.forEach(({n,ancestors})=>{
         const isDir=n.type==='directory',st=gst[n.path],isHtml=!isDir&&(n.name.endsWith('.html')||n.name.endsWith('.htm'));
         const row=h('div',{class:'tn file-row-modern'+(n.ignored?' ign':'')+(st==='modified'?' m':st==='added'?' a':''),style:{paddingLeft:'12px'}},
           O.fileIcon(n.name,isDir,false),
@@ -131,7 +132,14 @@ function draw(){
         let lp=null,fired=false;
         row.addEventListener('pointerdown',()=>{fired=false;lp=setTimeout(()=>{fired=true;nodeActions(n)},480)});
         ['pointerup','pointerleave','pointermove','pointercancel'].forEach(ev=>row.addEventListener(ev,()=>clearTimeout(lp)));
-        row.addEventListener('click',async()=>{if(fired)return;if(isDir){filterQuery='';draw()}else O.openFile(n)});
+        row.addEventListener('click',async()=>{
+          if(fired)return;
+          if(!isDir)return O.openFile(n);
+          searchInp.value=filterQuery='';
+          ancestors.forEach(path=>exp.add(path));exp.add(n.path);
+          if(!cache.has(n.path))await list(n.path);
+          draw();
+        });
         fr.append(row);
       });
     }

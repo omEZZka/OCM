@@ -33,8 +33,13 @@ O.chatInit=root=>{
     });
   }});
   // Any real touch inside the list cancels bottom-pinning immediately: the finger wins.
-  msgsEl.addEventListener('touchstart',()=>{if(pinT){clearInterval(pinT);pinT=null}},{passive:true});
-  msgsEl.addEventListener('wheel',()=>{if(pinT){clearInterval(pinT);pinT=null}},{passive:true});
+  const takeScroll=()=>{
+    clearInterval(pinT);pinT=null;
+    clearTimeout(followTimer);suppressScroll=false;
+    cancelAnimationFrame(followFrame);followFrame=0;forceFollow=false;
+  };
+  msgsEl.addEventListener('touchstart',takeScroll,{passive:true});
+  msgsEl.addEventListener('wheel',takeScroll,{passive:true});
   jumpEl=h('button',{id:'jump',class:'hide',onclick:()=>scrollEnd(true)},O.icon('chevD'));
   stickyEl=h('div',{id:'chat-sticky',class:'hide'});
   revEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});
@@ -144,14 +149,26 @@ O.chatInit=root=>{
     for(const m of list.slice(-RENDER_TAIL))ensureMsg(m);
     if(was)scrollEnd();
   });
-  let msgRaf=0;
-  bus.on('msg',(sid,m)=>{if(sid!==S.sid)return;const was=stick;ensureMsg(m);
-    if(was&&!msgRaf)msgRaf=requestAnimationFrame(()=>{msgRaf=0;scrollEnd()});
+  // The store is updated synchronously. Paint each streaming response once per frame.
+  const pending=new Map();
+  let paintFrame=0;
+  const queuePaint=(sid,m)=>{
+    if(sid!==S.sid||!m)return;
+    pending.set(m.info.id,m);
+    if(paintFrame)return;
+    paintFrame=requestAnimationFrame(()=>{
+      paintFrame=0;
+      const batch=[...pending.values()];pending.clear();
+      if(!S.sid)return;
+      const index=O.msgs(S.sid).idx;
+      for(const item of batch)if(item.info.sessionID===S.sid&&index.get(item.info.id)===item)ensureMsg(item);
+      if(stick)scrollEnd();
+    });
+  };
+  bus.on('msg',(sid,m)=>{if(sid!==S.sid)return;
+    if(m.info.role==='assistant')queuePaint(sid,m);else{ensureMsg(m);if(stick)scrollEnd()}
     O.runHook('onReceive',{message:m,sessionID:sid})});
-  // delta events can arrive many times per frame; batch the scroll into one rAF
-  let partRaf=0;
-  bus.on('part',(sid,m)=>{if(sid!==S.sid)return;const was=stick;ensureMsg(m);
-    if(was&&!partRaf)partRaf=requestAnimationFrame(()=>{partRaf=0;scrollEnd()})});
+  bus.on('part',queuePaint);
   bus.on('msg-removed',(sid,id)=>{
     // FIX (audit #4): guard foreign sessions; purge partEls/timers of the removed card's parts
     if(sid!==S.sid)return;
@@ -363,24 +380,31 @@ const keepAnchor=(fn)=>{
     requestAnimationFrame(()=>{suppressScroll=false});
   }
 };
-const scrollEnd=f=>{requestAnimationFrame(()=>{
+let followFrame=0,forceFollow=false,followTimer;
+const scrollEnd=force=>{
+  forceFollow=forceFollow||!!force;
+  if(followFrame)return;
+  followFrame=requestAnimationFrame(()=>{
+  const f=forceFollow;followFrame=0;forceFollow=false;
   // Without the force flag, follow only while still glued to the bottom: a queued rAF must not
   // yank the reader down after they already scrolled away.
   if(!f&&!stick)return;
-  suppressScroll=true;
-  const target=msgsEl.scrollHeight-msgsEl.clientHeight;
+  const target=Math.max(0,msgsEl.scrollHeight-msgsEl.clientHeight);
   const cur=msgsEl.scrollTop;
+  if(f){stick=true;jumpEl.classList.add('hide')}
+  if(Math.abs(target-cur)<1)return;
+  clearTimeout(followTimer);suppressScroll=true;
   // Cinematic follow: short smooth glide when close, instant jump for big gaps (session open).
   if(f||target-cur>msgsEl.clientHeight*1.5||!O.chatAnim||!O.chatAnim()){msgsEl.scrollTop=target;requestAnimationFrame(()=>{suppressScroll=false})}
   else{
     // FIX (audit #10): the glide animates for hundreds of ms and fires scroll events; releasing
     // suppressScroll after ONE frame let those events kill stick mid-stream. Hold it ~450ms.
     try{msgsEl.scrollTo({top:target,behavior:'smooth'})}catch(_){msgsEl.scrollTop=target}
-    setTimeout(()=>{suppressScroll=false},450);
+    followTimer=setTimeout(()=>{suppressScroll=false},450);
   }
-  if(f){stick=true;jumpEl.classList.add('hide')}
 })};
-O.chatAnim=()=>O.store.get('chatAnim',true);
+const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+O.chatAnim=()=>!reduceMotion.matches&&O.store.get('chatAnim',true);
 // Keep the chat pinned to the bottom for a short while after an open/render:
 // images, code blocks and markdown inflate the height asynchronously, which
 // otherwise leaves the view stranded in the middle of the conversation.
@@ -394,14 +418,7 @@ const pinBottom=ms=>{
     if(!msgsEl.isConnected){clearInterval(pinT);pinT=null;return}
     if(Date.now()>until){clearInterval(pinT);pinT=null;return}
     if(!stick){clearInterval(pinT);pinT=null;return}
-    suppressScroll=true;
-    requestAnimationFrame(()=>{
-      // already pinned: reading scrollHeight already forces a layout, skip the write when nothing moves
-      const t=msgsEl.scrollHeight-msgsEl.clientHeight;
-      if(Math.abs(msgsEl.scrollTop-t)<1){suppressScroll=false;return}
-      msgsEl.scrollTop=msgsEl.scrollHeight;
-      requestAnimationFrame(()=>{suppressScroll=false});
-    });
+    if(!document.hidden&&msgsEl.offsetParent)scrollEnd();
   },100);
 };
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
@@ -1836,13 +1853,14 @@ O.openContextPreview=()=>{
 };
 // ---- crash recovery: an app kill mid-generation left the turn silent ----
 let recEl=null;
+const previousTurn=O.inflight?.();
 function renderRecovery(){
   const host=statusEl.parentNode;
   if(!recEl){recEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});host.insertBefore(recEl,statusEl)}
   const fl=O.inflight&&O.inflight();
   const st=fl&&S.status[fl.sid];
   const busyNow=st&&st.type!=='idle';
-  const show=fl&&fl.sid===S.sid&&!busyNow&&Date.now()-fl.at<86400000;
+  const show=fl&&previousTurn&&fl.mid===previousTurn.mid&&fl.at===previousTurn.at&&fl.sid===S.sid&&!busyNow&&Date.now()-fl.at<86400000;
   if(!show){recEl.classList.add('hide');recEl.textContent='';return}
   recEl.classList.remove('hide');recEl.textContent='';
   recEl.append(h('div',{class:'card',style:{display:'flex',alignItems:'center',gap:'8px',padding:'8px 12px'}},

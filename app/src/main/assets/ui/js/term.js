@@ -3,7 +3,7 @@ const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
 let logEl,xwrap,xhost,keys,term,fit,pty=null,wsid=null,ctrl=false,sub='agent',subBtns={},aPane,sPane,ctrlBtn;
 const logEls=new Map();
 const outputCache=new WeakMap(),pendingCommands=[];
-let shellReady=false;
+let shellReady=false,logDirty=true;
 O.termInit=root=>{
   logEl=h('div',{id:'agentlog',class:'sel'});
   const inp=h('input',{class:'mono',placeholder:'команда (видна агенту)',autocapitalize:'off',autocorrect:'off',spellcheck:'false',onkeydown:e=>{if(e.key==='Enter')run()}});
@@ -33,14 +33,14 @@ O.termInit=root=>{
   root.append(tabs,aPane,sPane);
   bus.on('open',rebuildLog);bus.on('part',(sid,m,p)=>{if(sid!==S.sid||!p||p.type!=='tool'||p.tool!=='bash')return;
     // the agent log is invisible while another tab/pane is shown: do no work at all
-    if(!aPane||aPane.offsetParent===null)return;
+    if(!aPane||aPane.offsetParent===null){logDirty=true;return}
     upsertEntry(p)});
   O.on('ws',onWs);
   new ResizeObserver(O.debounce(()=>{if(sub==='shell')doFit()},120)).observe(xhost)};
 function setSub(s){sub=s;subBtns.agent.classList.toggle('on',s==='agent');subBtns.shell.classList.toggle('on',s==='shell');
-  aPane.style.display=s==='agent'?'flex':'none';sPane.style.display=s==='shell'?'flex':'none';if(s==='shell')startPty()}
-O.termShown=()=>{if(sub==='shell')setTimeout(doFit,60)};
-function rebuildLog(){logEl.textContent='';logEls.clear();if(!S.sid)return;
+  aPane.style.display=s==='agent'?'flex':'none';sPane.style.display=s==='shell'?'flex':'none';if(s==='shell')startPty();else if(logDirty)rebuildLog()}
+O.termShown=()=>{if(sub==='shell')setTimeout(doFit,60);else if(logDirty)rebuildLog()};
+function rebuildLog(){logDirty=false;logEl.textContent='';logEls.clear();if(!S.sid)return;
   for(const m of O.visibleMsgs(S.sid))for(const p of m.parts)if(p.type==='tool'&&p.tool==='bash')upsertEntry(p,true)}
 function upsertEntry(p,quiet){const st=p.state||{},i=st.input||{},md=st.metadata||{};
   // ANSI stripping of a growing output is pure string work: reuse it while the output is unchanged
@@ -54,14 +54,21 @@ function upsertEntry(p,quiet){const st=p.state||{},i=st.input||{},md=st.metadata
   e.meta.textContent=st.status==='running'?'выполняется...':(md.exit!=null?'код '+md.exit:'')+(st.status==='error'?' ошибка':'');
   if(near&&!quiet)logEl.scrollTop=logEl.scrollHeight}
 function theme(){const c=getComputedStyle(document.documentElement),g=n=>c.getPropertyValue(n).trim();return{background:g('--code'),foreground:g('--fg'),cursor:g('--acc'),selectionBackground:g('--bg3')}}
+let lastSize='';
+function syncSize(){
+  if(!pty)return;
+  const size={cols:term.cols,rows:term.rows},key=pty.id+':'+size.cols+'x'+size.rows;
+  if(lastSize===key)return;
+  lastSize=key;
+  api('PUT','/pty/'+pty.id,{size}).catch(()=>{if(lastSize===key)lastSize=''})}
 function doFit(){if(!fit||!term||!xhost.offsetParent)return;try{fit.fit()}catch{}
-  if(pty)api('PUT','/pty/'+pty.id,{size:{cols:term.cols,rows:term.rows}}).catch(()=>{})}
+  syncSize()}
 let ptyCreating=false,ptyGeneration=0;
 async function startPty(){
   if(!term){term=new Terminal({fontSize:13,fontFamily:'ui-monospace,Menlo,Consolas,monospace',cursorBlink:true,scrollback:5000,theme:theme(),allowProposedApi:true});
     fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(xhost);
     term.onData(d=>{if(!wsid)return;if(ctrl&&d.length===1){d=String.fromCharCode(d.toUpperCase().charCodeAt(0)&31);ctrl=false;ctrlBtn.classList.remove('on')}OC.wsSend(wsid,d)});
-    term.onResize(()=>{if(pty)api('PUT','/pty/'+pty.id,{size:{cols:term.cols,rows:term.rows}}).catch(()=>{})})}
+    term.onResize(syncSize)}
   doFit();if(pty&&wsid)return;
   // FIX (audit J9): two quick Shell entries before POST /pty resolved created TWO server PTYs;
   // the first leaked with an orphaned websocket. One creation at a time.
@@ -87,7 +94,7 @@ async function restart(){if(sub==='agent'){rebuildLog();return}
 // FIX (audit J9): switching projects leaked the server-side shell process — pty was dropped
 // without DELETE. Kill it properly.
 function dropPty(){
-  ptyGeneration++;ptyCreating=false;
+  ptyGeneration++;ptyCreating=false;lastSize='';
   if(wsid)OC.wsClose(wsid);
   resetSocket();
   if(pty){api('DELETE','/pty/'+pty.id).catch(()=>{});pty=null}

@@ -6,7 +6,7 @@ O.off=(n,f)=>{const a=L[n];if(!a)return;const i=a.indexOf(f);if(i>=0)a.splice(i,
 O.emit=(n,d)=>{(L[n]||[]).slice().forEach(f=>{try{f(d)}catch(e){console.error(n,e)}})};
 window.OCEvent=(n,d)=>{if(n==='http'){finishHttp(d);return}
   if(n==='exthttp'){finishExtHttp(d);return}
-  if(n==='media_cached'){const p=d&&mediaPend.get(d.id);if(p){mediaPend.delete(d.id);p.res(d);return}}
+  if(n==='media_cached'){const p=d&&mediaPend.get(d.id);if(p){mediaPend.delete(d.id);clearTimeout(p.timer);p.res(d);return}}
   if(n==='mediaNet'){finishMediaNet(d);return}
   (L[n]||[]).forEach(f=>{try{f(d)}catch(e){console.error(n,e)}})};
 O.dir='';
@@ -20,28 +20,32 @@ function cacheKey(path,opt){
   // The directory is part of the request identity: without it a workspace switch served the
   // previous project's /file listing and /file/status from the memo.
   const d=opt.dir===false?'':(typeof opt.dir==='string'?opt.dir:O.dir);
-  return d+'#'+path;
+  return (opt.raw?'raw:':'json:')+d+'#'+path;
 }
 function cachedGet(method,path,body,opt){
   if(method!=='GET'||!opt.cache)return null;
-  const ttl=opt.ttl||1000;
+  const ttl=opt.ttl??1000;
   const key=cacheKey(path,opt);
   const hit=getCache.get(key);
   if(hit&&Date.now()-hit.t<ttl)return Promise.resolve(hit.data);
   const inflight=getInflight.get(key);
   if(inflight)return inflight;
   const pr=rawApi(method,path,body,opt).then(data=>{
+    if(getInflight.get(key)!==pr)return data;
+    getCache.delete(key);
     getCache.set(key,{t:Date.now(),data});
-    if(getCache.size>200){const now=Date.now();for(const [k,v] of getCache)if(now-v.t>30000)getCache.delete(k)}
+    if(getCache.size>200)getCache.delete(getCache.keys().next().value);
     return data;
-  }).finally(()=>getInflight.delete(key));
+  }).finally(()=>{if(getInflight.get(key)===pr)getInflight.delete(key)});
   getInflight.set(key,pr);
   return pr;
 }
 // Any mutation invalidates matching reads so a refresh after an edit is never stale.
 O.invalidateCache=prefix=>{
-  if(!prefix){getCache.clear();return}
-  for(const k of getCache.keys())if(k.includes('#'+prefix))getCache.delete(k);
+  for(const map of [getCache,getInflight]){
+    if(!prefix)map.clear();
+    else for(const k of map.keys())if(k.includes('#'+prefix))map.delete(k);
+  }
 };
 // api(method, path, body, {dir, timeout, raw, cache, ttl})
 O.api=(method,path,body,opt)=>{
@@ -190,9 +194,9 @@ O.native={
   cacheMedia:(src,filename)=>new Promise(res=>{
     if(!window.OC||typeof OC.cacheMediaImage!=='function'){res({ok:true,url:src,name:filename||'image.png'});return}
     const id='m'+(++mediaSeq)+'_'+Date.now().toString(36);
-    mediaPend.set(id,{res});
-    try{OC.cacheMediaImage(id,String(src||''),String(filename||'image.png'))}catch(e){mediaPend.delete(id);res({ok:false,error:e.message});return}
-    setTimeout(()=>{if(mediaPend.has(id)){mediaPend.delete(id);res({ok:false,error:'timeout'})}},25000);
+    const timer=setTimeout(()=>{if(mediaPend.delete(id))res({ok:false,error:'timeout'})},25000);
+    mediaPend.set(id,{res,timer});
+    try{OC.cacheMediaImage(id,String(src||''),String(filename||'image.png'))}catch(e){clearTimeout(timer);mediaPend.delete(id);res({ok:false,error:e.message})}
   }),
   saveImage:(src,filename)=>{try{if(window.OC&&OC.saveMediaImage)OC.saveMediaImage(String(src||''),String(filename||''))}catch(_){}},
   shareImage:(src,filename)=>{try{if(window.OC&&OC.shareImage)OC.shareImage(String(src||''),String(filename||''))}catch(_){}}

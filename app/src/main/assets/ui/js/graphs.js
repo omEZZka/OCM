@@ -183,17 +183,28 @@ O.openGraphs=request=>{
       extra.append(secondary);toolbar.append(extra);
       board.replaceChildren();board.style.width=Math.max(view.clientWidth,400,...nodes.map(n=>n.x+210))+'px';board.style.height=Math.max(view.clientHeight,420,...nodes.map(n=>n.y+310))+'px';
       const lines=svg('svg',{width:'100%',height:'100%'});board.append(lines);
-      function paint(){lines.replaceChildren();for(const e of g.data.edges){const a=nodes.find(n=>n.id===e.from),b=nodes.find(n=>n.id===e.to);if(!a||!b)continue;
-        const x=a.x+170,y=a.y+25,X=b.x,Y=b.y+25;lines.append(svg('path',{d:`M ${x} ${y} C ${x+44} ${y}, ${X-44} ${Y}, ${X} ${Y} m -7 -4 l 7 4 -7 4`,stroke:'currentColor',fill:'none'}));
-        const text=svg('text',{x:(x+X)/2,y:(y+Y)/2-4,fill:'currentColor','font-size':12});text.textContent=e.label||'';lines.append(text);
-      }}paint();
+      const byId=new Map(nodes.map(n=>[n.id,n])),incident=new Map(nodes.map(n=>[n,[]]));
+      for(const e of g.data.edges){
+        const a=byId.get(e.from),b=byId.get(e.to);if(!a||!b)continue;
+        const path=svg('path',{stroke:'currentColor',fill:'none'});
+        const text=svg('text',{fill:'currentColor','font-size':12});text.textContent=e.label||'';
+        const update=()=>{
+          const x=a.x+170,y=a.y+25,X=b.x,Y=b.y+25;
+          path.setAttribute('d',`M ${x} ${y} C ${x+44} ${y}, ${X-44} ${Y}, ${X} ${Y} m -7 -4 l 7 4 -7 4`);
+          text.setAttribute('x',(x+X)/2);text.setAttribute('y',(y+Y)/2-4);
+        };
+        incident.get(a).push(update);incident.get(b).push(update);update();lines.append(path,text);
+      }
+      const latest=new Map();
+      for(const run of g.runs)for(const id of run.ids)latest.set(id,run);
       for(const n of nodes){
+        const paint=()=>incident.get(n).forEach(update=>update());
         const card=h('div',{class:'graph-card'+(selected.has(n.id)?' selected':''),'data-graph-id':n.id,style:{left:n.x+'px',top:n.y+'px'}}),grip=h('button',{class:'graph-grip btn','aria-label':'Переместить блок'},'⠿'),port=h('button',{class:'graph-port btn','aria-label':'Протянуть связь'},'Связать ↗');
         const editText=(prop,placeholder)=>{const t=h('textarea',{class:'graph-field',placeholder,'aria-label':placeholder},n[prop]||'');t.onfocus=remember;t.oninput=()=>{n[prop]=t.value;try{save()}catch(e){O.toast(e.message)}};return t};
         grip.onpointerdown=e=>{if(!e.isPrimary||pinch)return;grip.setPointerCapture(e.pointerId);const start=[e.clientX,e.clientY,n.x,n.y];remember();grip.onpointermove=p=>{if(pinch||p.pointerId!==e.pointerId)return;n.x=Math.max(0,start[2]+(p.clientX-start[0])/zoom);n.y=Math.max(0,start[3]+(p.clientY-start[1])/zoom);card.style.left=n.x+'px';card.style.top=n.y+'px';paint()};grip.onlostpointercapture=()=>{grip.onpointermove=null;save();draw()}};
         port.onpointerdown=e=>{if(!e.isPrimary||pinch)return;port.setPointerCapture(e.pointerId);const line=svg('line',{x1:n.x+150,y1:n.y+150,stroke:'currentColor','stroke-dasharray':'4 4'});lines.append(line);port.onpointermove=p=>{if(pinch)return;const r=board.getBoundingClientRect();line.setAttribute('x2',(p.clientX-r.left)/zoom);line.setAttribute('y2',(p.clientY-r.top)/zoom)};port.onpointercancel=()=>line.remove();port.onpointerup=p=>{line.remove();if(pinch)return;const target=document.elementFromPoint(p.clientX,p.clientY)?.closest('.graph-card')?.dataset.graphId;if(target&&target!==n.id)edgeForm(n.id,target);else choose('С каким блоком связать?',nodes.filter(x=>x!==n).map(x=>`${nodes.indexOf(x)+1}. ${x.text||'Блок без описания'}`),s=>edgeForm(n.id,nodes[parseInt(s)-1].id))}};
         card.append(grip,editText('text','Описание'),editText('expected','Ожидаемая реакция'),row(btn(selected.has(n.id)?'✓':'Выбрать',()=>{selected.has(n.id)?selected.delete(n.id):selected.add(n.id);draw()}),btn('⋯',()=>details(n))),port);
-        const last=[...g.runs].reverse().find(r=>r.ids.includes(n.id));if(last)card.append(h('small',null,last.results?.[n.id]||'Отправлено агенту'));
+        const last=latest.get(n.id);if(last)card.append(h('small',null,last.results?.[n.id]||'Отправлено агенту'));
         board.append(card);
       }
       feed.replaceChildren(...g.runs.slice(-4).reverse().map(r=>row(btn(r.name,()=>readResults(r)))));

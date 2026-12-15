@@ -39,7 +39,8 @@ object Net {
     private val pool = Executors.newCachedThreadPool()
     private val sockets = ConcurrentHashMap<String, WebSocket>()
     @Volatile private var sseGen = 0
-    @Volatile private var sseCall: okhttp3.Call? = null
+    private val sseLock = Any()
+    private var sseCall: okhttp3.Call? = null
 
     private fun base() = "127.0.0.1:${ServerState.port}"
     private fun auth() = Runtime.basic(ServerState.password)
@@ -120,8 +121,7 @@ object Net {
 
     // ---- server-sent events: /global/event, reconnects by itself ----
     fun sseStart(emit: (String, JSONObject) -> Unit) {
-        sseStop()
-        val g = ++sseGen
+        val g = resetSse()
         pool.execute { sseLoop(g, emit) }
     }
 
@@ -135,10 +135,11 @@ object Net {
                     .header("Authorization", auth()).header("Accept", "text/event-stream").build()
                 val call = stream.newCall(req)
                 myCall = call
-                // FIX (audit K3): sseStop between the gen check and execute() left this call
-                // uncancelled, blocking a pool thread forever on readUtf8Line (readTimeout=0).
-                if (g != sseGen) { call.cancel(); return }
-                sseCall = call
+                // Stop must see the call or prevent execute() entirely (no read timeout).
+                synchronized(sseLock) {
+                    if (g != sseGen) return
+                    sseCall = call
+                }
                 call.execute().use { r ->
                     if (g != sseGen) { call.cancel(); return }
                     if (!r.isSuccessful) throw IOException("sse ${r.code}")
@@ -148,6 +149,7 @@ object Net {
                     val src = r.body!!.source()
                     while (g == sseGen) {
                         val line = src.readUtf8Line() ?: break
+                        if (g != sseGen) return
                         if (line.startsWith("data:")) emit("sse", JSONObject().put("t", "data").put("d", line.substring(5).trim()))
                     }
                 }
@@ -163,7 +165,18 @@ object Net {
         }
     }
 
-    fun sseStop() { sseGen++; sseCall?.cancel(); sseCall = null }
+    private fun resetSse(): Int {
+        val (generation, previous) = synchronized(sseLock) {
+            sseGen++
+            val old = sseCall
+            sseCall = null
+            sseGen to old
+        }
+        previous?.cancel()
+        return generation
+    }
+
+    fun sseStop() { resetSse() }
 
     // ---- WebSocket (PTY terminal) ----
     fun wsOpen(id: String, path: String, emit: (String, JSONObject) -> Unit) {

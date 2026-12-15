@@ -72,10 +72,10 @@ async function install(m,row,draw){
   try{
     const r=await O.native.netDownloadToFileAsync(urlFor(m),{},dest,60*60*1000);
     if(!r||!r.ok)throw new Error((r&&r.err)||O.tr('download failed','скачивание не удалось'));
+    await registerProvider(m,dest);
     const l=installed().filter(x=>x.id!==m.id);
     l.push({id:m.id,name:m.name,file:m.file,path:dest,size:m.size,ctx:m.ctx,at:Date.now()});
     saveInstalled(l);
-    await registerProvider(m,dest);
     O.toast(O.tr('Installed: ','Установлена: ')+m.name+' · '+O.tr('start llama-server to use it','запустите llama-server, чтобы использовать'),3500);
   }catch(e){
     try{O.native.fs('delete',dest,'')}catch(_){}
@@ -86,13 +86,18 @@ async function install(m,row,draw){
 // Register (or refresh) the local llama.cpp provider in opencode.json.
 async function registerProvider(m,dest){
   const mid='local-'+m.id;
-  let obj={};try{const t=O.native.cfgRead();if(t&&t.trim())obj=O.parseJsonc(t)}catch(_){}
-  obj.provider=obj.provider||{};
+  const t=O.native.cfgRead(),obj=t.trim()?O.parseJsonc(t):{};
+  const record=v=>{
+    if(!v||typeof v!=='object'||Array.isArray(v))throw Error(O.tr('Invalid provider configuration','Неверный конфиг провайдера'));
+    return v;
+  };
+  record(obj).provider=record(obj.provider??{});
   const p=obj.provider.llamacpp||{name:'llama.cpp (local)',npm:'@ai-sdk/openai',options:{baseURL:'http://127.0.0.1:8080/v1',apiKey:'local'},models:{}};
-  p.models=p.models||{};
+  record(p).models=record(p.models??{});
   p.models[mid]={name:m.name+' (local)',limit:{context:m.ctx||8192,output:4096}};
   obj.provider.llamacpp=p;
-  O.native.cfgWrite(JSON.stringify(obj,null,2));
+  const result=O.native.cfgWrite(JSON.stringify(obj,null,2));
+  if(!result.ok)throw Error(result.err||O.tr('Cannot save provider','Не удалось сохранить провайдера'));
   try{await O.loadMeta()}catch(_){}
   return mid;
 }
@@ -143,7 +148,10 @@ O.openLocalModels=()=>{
           h('button',{class:'btn sm',onclick:()=>{O.native.copy('http://127.0.0.1:8080/v1');O.toast(O.tr('Provider URL copied','URL провайдера скопирован'),2000)}},O.icon('globe'),O.tr('Provider URL','URL')),
           h('button',{class:'btn sm',onclick:async()=>{
             if(!await O.confirm(O.tr('Delete model?','Удалить модель?'),m.name+' · '+fmtSize(m.size),O.tr('Delete','Удалить'),true))return;
-            try{O.native.fs('delete',destFor(m),'')}catch(_){}
+            try{
+              const result=O.native.fs('delete',destFor(m),'');
+              if(!result.ok)throw Error(result.err||O.tr('Delete failed','Не удалось удалить'));
+            }catch(e){O.toast(e.message||String(e));return}
             saveInstalled(installed().filter(x=>x.id!==m.id));
             draw();O.toast(O.tr('Deleted','Удалено'),1500);
           }},O.icon('trash'),O.tr('Delete','Удалить'))));

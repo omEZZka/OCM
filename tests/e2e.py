@@ -15,7 +15,8 @@ try:
     pg.on('pageerror',lambda e:errs.append('pageerror: '+str(e)))
     pg.on('console',lambda m:errs.append('console.'+m.type+': '+m.text) if m.type=='error' else None)
     pg.add_init_script(mock)
-    pg.add_init_script("try{localStorage.setItem('ocm.tourSeen','true');localStorage.setItem('ocm.aiStageTitles','false')}catch(e){}")
+    # Keep the mock's single conversation separate from background title-generation sessions.
+    pg.add_init_script("try{localStorage.setItem('ocm.tourSeen','true');localStorage.setItem('ocm.aiStageTitles','false');localStorage.setItem('ocm.aiSessionTitles','false')}catch(e){}")
     pg.goto('http://127.0.0.1:8765/index.html')
     pg.wait_for_selector('#top',timeout=8000)
     pg.wait_for_function("document.querySelector('#top .top-title-txt')&&document.querySelector('#top .top-title-txt').textContent!==''",timeout=5000)
@@ -71,6 +72,7 @@ try:
     chk('user text',pg.inner_text('.msg.user .m-body').strip()=='refactor main.py')
     txt=pg.inner_text('.msg.assistant .part.p-text')
     chk('streamed text with delta','Hello' in txt and 'world' in txt)
+    chk('completed live turn shows no restart warning','Запрос прерван перезапуском приложения' not in pg.inner_text('body'))
     chk('code block copy bar',pg.query_selector('.codeblock .code-bar')!=None)
     chk('reasoning shown',pg.query_selector('.think summary')!=None)
     # 2.20: consecutive tools fold into ONE inline pack between texts (Claude-style)
@@ -188,11 +190,16 @@ try:
     pg.evaluate("OCM.setTab('chat')")
     # ---- model picker: long name fits chip ----
     pg.click('#composer .model-pill')
+    pg.locator('.sheet .prov-head').first.click()
     pg.wait_for_selector('.sheet .model-row')
     # paid models are hidden by the default free-only filter: turn it off to see GPT X
     pg.evaluate("OCM.store.set('onlyFreeModels',false)")
     pg.evaluate("OCM.back();OCM.openModels()")
     pg.wait_for_selector('.sheet .model-row')
+    groups=pg.locator('.sheet').last.locator('.prov-head')
+    for i in range(groups.count()):
+        if groups.nth(i).evaluate("el=>!el.nextElementSibling?.classList.contains('group-card')"):
+            groups.nth(i).click()
     chk('model list','GPT X' in pg.inner_text('.sheet >> nth=-1'))
     chk('free badge shown','БЕСПЛАТНО' in pg.inner_text('.sheet >> nth=-1').upper())
     pg.click('.sheet .model-row:has-text("Claude Super Long")')
@@ -217,7 +224,7 @@ try:
     pg.evaluate("OCM.openProjects()")
     pg.wait_for_selector('.sheet.drawer')
     chk('projects drawer opens','Создать проект' in pg.inner_text('.sheet.drawer'))
-    chk('projects drawer has standalone section','Без проекта' in pg.inner_text('.sheet.drawer'))
+    chk('projects drawer has standalone section','без проекта' in pg.inner_text('.sheet.drawer').casefold())
     pg.evaluate("OCM.saveWorkspace({dir:'/root/app',name:'My App'});OCM.bus.emit('workspace')")
     pg.wait_for_timeout(200)
     chk('workspace stored',pg.evaluate("OCM.workspaces().some(w=>w.dir==='/root/app'&&w.name==='My App')"))
@@ -228,9 +235,10 @@ try:
     pg.wait_for_timeout(150)
     pg.evaluate("OCM.setPlanMode(true);OCM.bus.emit('planMode')")
     pg.wait_for_timeout(150)
-    # composer keeps ONLY + / mode / model / voice / send — no overflow chips
-    chipcount=pg.evaluate("document.querySelectorAll('#composer .cbar-left > *, #composer .cbar-right > *').length")
-    chk('composer: exactly 5 chips',chipcount==5)
+    controls=pg.locator('#composer .cbar-left > *:visible, #composer .cbar-right > *:visible')
+    chk('composer: default controls fit the viewport',controls.evaluate_all('''els=>
+      ['.attach-btn','.agent-pill','.model-pill','.zen-ip-btn','.mic-btn','#send'].every((sel,i)=>els[i]?.matches(sel)) &&
+      els.length===6 && els.every(el=>el.getBoundingClientRect().left>=0 && el.getBoundingClientRect().right<=innerWidth)'''))
     # openPlan needs a session: earlier tests left S.sid empty, so create one deterministically
     pg.evaluate("OCM.S.sid=OCM.S.sessions[0]&&OCM.S.sessions[0].id||'ses_1'")
     pg.evaluate("OCM.openPlan()")
@@ -260,6 +268,10 @@ try:
     chk('media chat composer',pg.query_selector('.media-chat-input')!=None)
     chk('media chat provider chip','Test Provider' in pg.inner_text('.media-chat-chips'))
     pg.evaluate("window.__netPostResult={ok:true,path:'/root/media/fox.png'}")
+    # Emulate the WebView asset loader for the specific mock file /root/media/fox.png.
+    import base64
+    png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+    pg.route('https://appassets.androidplatform.net/_media/L3Jvb3QvbWVkaWEvZm94LnBuZw',lambda route:route.fulfill(content_type='image/png',body=png))
     pg.fill('.media-chat-input','a red fox')
     pg.click('.media-chat-send')
     pg.wait_for_timeout(400)
@@ -271,7 +283,7 @@ try:
     chk('media request model correct',posts and posts[-1]['body'].get('model')=='vendor/image')
     chk('media chat persisted',pg.evaluate("OCM.store.get('mediaChat.image',[]).length")==2)
     pg.wait_for_selector('.media-bubble.bot img',timeout=3000)
-    chk('media result rendered as image',pg.locator('.media-bubble.bot img').count()==1)
+    chk('media result rendered as image',pg.locator('.media-bubble.bot img').evaluate('img=>img.naturalWidth>0'))
     pg.screenshot(path=os.environ.get('SHOTS','/tmp')+'/s6_media_chat.png')
     # separate chat per kind: video thread must be empty (scope to the last sheet: closed ones may linger in DOM)
     pg.evaluate("OCM.back();OCM.openMedia('video')")

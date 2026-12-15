@@ -245,36 +245,36 @@ O.openSessions=()=>{
     const items=all.filter(match);
     list.append(stateBar);
     const byTime=(a,b)=>(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0);
-    const pinOrder=O.pinnedSessions();
-    const pinRank=id=>{const i=pinOrder.indexOf(id);return i<0?1e9:i};
-    const sortRows=arr=>arr.slice().sort((a,b)=>{const pa=O.isPinned(a.id),pb=O.isPinned(b.id);
-      if(pa&&pb)return pinRank(a.id)-pinRank(b.id);
-      if(pa!==pb)return pa?-1:1;
-      return byTime(a,b)});
+    const pinOrder=new Map(O.pinnedSessions().map((id,i)=>[id,i]));
+    const pinRank=id=>pinOrder.get(id)??1e9;
+    const sortRows=arr=>arr.sort((a,b)=>pinRank(a.id)-pinRank(b.id)||byTime(a,b));
     // Pinned chats stay one flat block above the projects, ordered by user priority.
-    const pinned=items.filter(x=>O.isPinned(x.id)).sort((a,b)=>pinRank(a.id)-pinRank(b.id));
+    const pinned=items.filter(x=>pinOrder.has(x.id)).sort((a,b)=>pinRank(a.id)-pinRank(b.id));
     if(pinned.length){
       list.append(h('div',{class:'grp',style:{marginTop:'0'}},O.tr('Pinned','Закреплённые')));
       pinned.forEach(x=>list.append(row(x)));
     }
-    const rest=items.filter(x=>!O.isPinned(x.id));
+    const rest=items.filter(x=>!pinOrder.has(x.id));
     const inProject=new Set();
     const projs=(O.projects?O.projects():[]).slice();
-    const activity=pid=>{
-      const l=O.projectSessionList?O.projectSessionList(pid):[];
-      return l.reduce((m,x)=>Math.max(m,(x.time&&x.time.updated)||0),0);
-    };
+    const folders=O.sessionFolderMap(),projectPins=new Set(O.pinnedProjects?.()||[]);
+    const sessions=new Map(),activity=new Map();
+    for(const p of projs){
+      const rows=O.projectSessionList?.(p.id,folders)||[];
+      sessions.set(p.id,rows);
+      activity.set(p.id,rows.reduce((m,x)=>Math.max(m,x.time?.updated||0),0));
+    }
     projs.sort((a,b)=>{
-      const pa=O.isProjectPinned&&O.isProjectPinned(a.id),pb=O.isProjectPinned&&O.isProjectPinned(b.id);
+      const pa=projectPins.has(a.id),pb=projectPins.has(b.id);
       if(pa!==pb)return pa?-1:1;
-      const aa=activity(a.id),ab=activity(b.id);
+      const aa=activity.get(a.id),ab=activity.get(b.id);
       if(aa!==ab)return ab-aa;
       return (a.order||0)-(b.order||0);
     });
     projs.forEach(p=>{
       const dir=O.projectDir?O.projectDir(p.id):null;
       if(dir&&dir!==S.dir&&O.loadProjectSessions)O.loadProjectSessions(p.id);
-      const own=(O.projectSessionList?O.projectSessionList(p.id):[]).filter(match);
+      const own=sessions.get(p.id).filter(match);
       own.forEach(x=>inProject.add(x.id));
       // A search looks inside every project, so collapsed groups open themselves.
       const expanded=!!f||(O.isProjectExpanded?O.isProjectExpanded(p.id):true);
@@ -283,7 +283,7 @@ O.openSessions=()=>{
     });
     if(!projs.length)list.append(h('div',{class:'mut',style:{padding:'10px 16px 2px'}},O.tr('No projects yet — create one so its sessions share memory','Проектов пока нет — создайте проект, чтобы его сессии делили общей памятью')));
     // Sessions outside any project: always visible, never collapsible.
-    const loose=sortRows(rest.filter(x=>!inProject.has(x.id)&&!(O.projectOf&&O.projectOf(x.id))));
+    const loose=sortRows(rest.filter(x=>!inProject.has(x.id)&&!folders[x.id]));
     list.append(h('div',{class:'grp',style:{marginTop:'10px'}},O.tr('No project','Без проекта')));
     if(loose.length)loose.forEach(x=>list.append(row(x)));
     else list.append(h('div',{class:'mut',style:{padding:'8px 16px'}},O.tr('No sessions outside projects','Сессий вне проектов нет')));

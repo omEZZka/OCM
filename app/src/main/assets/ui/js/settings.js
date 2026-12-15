@@ -1258,9 +1258,10 @@ O.openSessionSettings=sid=>{
         h('button',{class:'btn grow',onclick:()=>{O.dropFileTreeFor(sid);O.toast(O.tr('Tree removed','Дерево убрано'),1600);draw()}},O.icon('x'),O.tr('Remove tree','Убрать дерево')))
     );
   };
-  const s=O.sheet(O.tr('Session settings','Настройки сессии'),body,{full:true});
+  let off;
+  const s=O.sheet(O.tr('Session settings','Настройки сессии'),body,{full:true,onClose:()=>off?.()});
   draw();
-  bus.on('sessionJailbreak',id=>{if(s.root&&s.root.isConnected&&(!id||id===sid))draw()});
+  off=bus.on('sessionJailbreak',id=>{if(s.root&&s.root.isConnected&&(!id||id===sid))draw()});
 };
 O.openSessionJailbreaks=sid=>{
   sid=sid||S.sid;
