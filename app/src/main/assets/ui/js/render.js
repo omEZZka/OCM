@@ -255,6 +255,8 @@ O.mdInto=(el,t,opts)=>{
     return null;
   };
   const apply=()=>{
+    // An immediate paint can overtake a queued timer on a busy main thread.
+    if(st.timer!==null)clearTimeout(st.timer);
     st.timer=null;
     // nothing new since the last paint: skip markdown, DOMPurify and every layout read
     if(st.applied===st.txt&&!o.final)return;
@@ -276,7 +278,6 @@ O.mdInto=(el,t,opts)=>{
   };
   st.txt=t;
   if(o.final){
-    if(st.timer){clearTimeout(st.timer);st.timer=null}
     apply();
     return;
   }

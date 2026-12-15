@@ -674,8 +674,7 @@ function maybeLoadOlder(){
   loadingOlder=true;
   const prevH=msgsEl.scrollHeight,prevTop=msgsEl.scrollTop;
   const start=Math.max(0,pendingHead.length-RENDER_CHUNK);
-  const chunk=pendingHead.slice(start);
-  pendingHead=pendingHead.slice(0,start);
+  const chunk=pendingHead.splice(start);
   const fr=document.createDocumentFragment();
   const built=new Set();
   chunk.forEach(m=>{
@@ -727,9 +726,8 @@ function ensureMsg(m){
   if(!m.parts.some(p=>showPart(m,p))&&!m.info.error)return;
   // TURN MERGE: consecutive assistant messages of one turn render as ONE card with ONE pack.
   // The server emits a new assistant message per tool round; the user must not see 5 cards.
-  if(m.info.role==='assistant'&&toolView()!=='cards'){
-    const host=turnHost(m);
-    if(host&&host.info.id!==m.info.id){
+  const host=m.info.role==='assistant'&&toolView()!=='cards'?turnHost(m):null;
+  if(host&&host.info.id!==m.info.id){
       let hel=msgEls.get(host.info.id);
       if(!hel){ensureMsg(host);hel=msgEls.get(host.info.id)}
       if(hel){
@@ -743,11 +741,10 @@ function ensureMsg(m){
         msgEls.set(m.info.id,hel); // alias: events about this message update the shared card
         return;
       }
-    }
   }
   let el=msgEls.get(m.info.id);
   if(!el){const e=msgsEl.querySelector('.empty');if(e)e.remove();if(chatRoot)chatRoot.classList.remove('is-empty');
-    const bm=(m.info.role==='assistant'&&toolView()!=='cards')?mergedTurnMsg(turnHost(m)):m;
+    const bm=host?mergedTurnMsg(host):m;
     el=buildMsg(bm);
     if(bm._ids)bm._ids.forEach(id=>msgEls.set(id,el));
     let before=null;for(const c of msgsEl.children){if(c.dataset.id&&c.dataset.id>m.info.id){before=c;break}}
@@ -759,17 +756,29 @@ function ensureMsg(m){
   // status tick re-rendered every visible message, rebuilt metas and re-ran markdown).
   // FIX (audit #1): the HOST of a merged turn must sync as the WHOLE turn — syncing the raw host
   // message wiped every later round from the shared card (idle handler hit this path).
-  const vm=(m.info.role==='assistant'&&toolView()!=='cards')?mergedTurnMsg(turnHost(m)):m;
+  const vm=host?mergedTurnMsg(host):m;
   const sig=msgSig(vm);
   if(el._sig===sig)return;
   el._sig=sig;
   // Updating a message above the viewport must not move what the user is reading.
   if(stick){syncParts(el,vm);metaUpdate(el,vm);msgPlaceholder(el,vm)}
   else keepAnchor(()=>{syncParts(el,vm);metaUpdate(el,vm);msgPlaceholder(el,vm)})}
+// Validate positions after a store reorder. New messages usually arrive at the tail.
+const msgPositions=new WeakMap();
+function msgPosition(list,m){
+  const pos=msgPositions.get(m);
+  if(pos!==undefined&&list[pos]===m)return pos;
+  for(let i=list.length-1;i>=0;i--){
+    const item=list[i];
+    if(item.info.id===m.info.id){msgPositions.set(item,i);return i}
+    if(!msgPositions.has(item))msgPositions.set(item,i);
+  }
+  return -1;
+}
 // First assistant message of the turn this message belongs to (scans back to the user prompt).
 function turnHost(m){
   const list=O.msgs(m.info.sessionID).list;
-  const idx=list.findIndex(x=>x.info.id===m.info.id);
+  const idx=msgPosition(list,m);
   if(idx<0)return m;
   let host=m;
   for(let i=idx-1;i>=0;i--){
@@ -782,28 +791,25 @@ function turnHost(m){
 // Virtual message: host info + parts of ALL assistant messages of the turn, in order.
 function mergedTurnMsg(host){
   const list=O.msgs(host.info.sessionID).list;
-  const idx=list.findIndex(x=>x.info.id===host.info.id);
+  const idx=msgPosition(list,host);
   if(idx<0)return host;
-  const parts=[];let last=host;
+  if(!list[idx+1]||list[idx+1].info.role!=='assistant')return host;
+  const parts=[],ids=[];let last=host;
+  let tokIn=0,tokOut=0,cost=0;
   for(let i=idx;i<list.length;i++){
     const x=list[i];
     if(x.info.role!=='assistant')break;
-    parts.push(...x.parts);last=x;
-  }
-  if(parts.length===host.parts.length)return host;
-  // meta reflects the whole turn: last message's completion/tokens summed across the turn
-  let tokIn=0,tokOut=0,cost=0;
-  for(let i=idx;i<list.length;i++){
-    const x=list[i];if(x.info.role!=='assistant')break;
+    ids.push(x.info.id);parts.push(...x.parts);last=x;
     if(x.info.tokens){tokIn+=x.info.tokens.input||0;tokOut+=x.info.tokens.output||0}
     if(typeof x.info.cost==='number')cost+=x.info.cost;
   }
+  if(parts.length===host.parts.length)return host;
   const info=Object.assign({},host.info,{
     time:{created:host.info.time&&host.info.time.created,completed:last.info.time&&last.info.time.completed},
     tokens:{input:tokIn,output:tokOut},cost,error:last.info.error||host.info.error,
     modelID:last.info.modelID||host.info.modelID
   });
-  return{info,parts,_merged:true,_ids:list.slice(idx).filter(x=>x.info.role==='assistant').map(x=>x.info.id)};
+  return{info,parts,_merged:true,_ids:ids};
 }
 // Serialized length of a tool input, memoized per object (inputs are replaced, never mutated).
 // A WeakMap keeps the marker out of the object itself, so JSON dumps of the input stay clean.
@@ -1759,8 +1765,7 @@ O.jumpToMsg=mid=>{
   let el=msgEls.get(mid),guard=0;
   while(!el&&pendingHead.length&&guard++<200){
     const start=Math.max(0,pendingHead.length-RENDER_CHUNK);
-    const chunk=pendingHead.slice(start);
-    pendingHead=pendingHead.slice(0,start);
+    const chunk=pendingHead.splice(start);
     const fr=document.createDocumentFragment();
     const built=new Set();
     chunk.forEach(m=>{

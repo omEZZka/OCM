@@ -30,9 +30,6 @@ class OpenCodeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { stopSelf(); return START_NOT_STICKY }
         Notifier.ensureChannels(this)
-        // WARP stays off unless the user explicitly enabled it; only then load its state,
-        // start the proxy gate and let the service react to quota-driven IP rotation.
-        if (Runtime.warpEnabled(this)) WarpManager.init(this)
         ServiceCompat.startForeground(
             this, 1, Notifier.runtime(this, "Запуск"),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
@@ -44,6 +41,9 @@ class OpenCodeService : Service() {
     }
 
     private fun runLoop(uid: String) {
+        // Read state and bind the opt-in gate off main, before starting the server.
+        if (Runtime.warpEnabled(this)) WarpManager.init(this)
+        if (stopping) return
         wake = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "opencode:server").apply { acquire() }
         var attempt = 0

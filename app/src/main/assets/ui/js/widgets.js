@@ -760,6 +760,7 @@ O.openResources=()=>{
   let timer=null;
   const draw=()=>{
     if(!s.root.isConnected){clearInterval(timer);return}
+    if(document.hidden)return;
     const st=O.native.resourceStats?O.native.resourceStats():{};
     body.textContent='';
     if(st.err){body.append(h('div',{class:'errbox'},st.err));return}

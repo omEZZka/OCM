@@ -127,22 +127,32 @@ class MainActivity : ComponentActivity() {
         w.settings.javaScriptCanOpenWindowsAutomatically = false
     }
 
-    @Volatile private var warpReady = false
+    private val warpLock = Any()
+    private val warpListenerLock = Any()
+    private var warpReady = false
 
     /** WARP is strictly opt-in: only initialise the gate/tunnel when the user enabled a mode. */
-    private fun ensureWarp() {
-        if (warpReady) return
-        warpReady = true
-        WarpManager.init(this)
-        WarpManager.setOnChange { json ->
-            try { emit("warp", JSONObject(json)) } catch (_: Exception) {}
+    private fun ensureWarp() = synchronized(warpLock) {
+        if (warpReady || !webReady) return@synchronized
+        WarpManager.init(applicationContext)
+        // Destruction must never wait for disk or socket setup under warpLock.
+        synchronized(warpListenerLock) {
+            if (!webReady) return
+            WarpManager.setOnChange { json ->
+                try { emit("warp", JSONObject(json)) } catch (_: Exception) {}
+            }
+            warpReady = true
         }
     }
+
+    private val warpEnabledAtLaunch by lazy { Runtime.warpEnabled(applicationContext) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Runtime.warpEnabled(this)) ensureWarp()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (warpEnabledAtLaunch) ensureWarp()
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setFlags(
@@ -294,8 +304,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     val cr = contentResolver
                     val mime = cr.getType(u) ?: "application/octet-stream"
-                    val bytes = cr.openInputStream(u)?.use { it.readBytes() } ?: continue
-                    if (bytes.size > 8 * 1024 * 1024) continue
+                    val bytes = cr.openInputStream(u)?.use { readLimited(it, 8 * 1024 * 1024) } ?: continue
                     val name = queryName(u) ?: ("shared-" + System.currentTimeMillis())
                     files.add(JSONObject()
                         .put("mime", mime)
@@ -304,15 +313,21 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {}
             }
             if (text.isBlank() && files.isEmpty()) return@thread
-            ui.postDelayed({
-                val o = JSONObject().put("text", text)
-                if (files.isNotEmpty()) {
-                    val arr = org.json.JSONArray()
-                    files.forEach { arr.put(it) }
-                    o.put("files", arr)
-                }
-                emit("share", o)
-            }, 300)
+            val o = JSONObject().put("text", text)
+            if (files.isNotEmpty()) o.put("files", org.json.JSONArray(files))
+            val script = eventScript("share", o)
+            ui.postDelayed({ deliver(script) }, 300)
+        }
+    }
+
+    private fun readLimited(input: java.io.InputStream, limit: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val n = input.read(buf, 0, minOf(buf.size, limit - out.size() + 1))
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > limit) return null
+            out.write(buf, 0, n)
         }
     }
 
@@ -421,6 +436,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         webReady = false
+        networkEvents.shutdownNow()
         triggerWorker.shutdownNow()
         ui.removeCallbacksAndMessages(null)
         try { stt?.stop() } catch (_: Exception) {}
@@ -428,7 +444,9 @@ class MainActivity : ComponentActivity() {
         try { voiceRec?.release() } catch (_: Exception) {}
         voiceRec = null
         Net.sseStop()
-        if (warpReady) WarpManager.setOnChange(null)
+        synchronized(warpListenerLock) {
+            if (warpReady) WarpManager.setOnChange(null)
+        }
         try { (web.parent as? android.view.ViewGroup)?.removeView(web) } catch (_: Exception) {}
         web.destroy()
         super.onDestroy()
@@ -442,11 +460,25 @@ class MainActivity : ComponentActivity() {
     // throttling (see render.js), not by reordering the event queue: batching here broke the strict
     // order between "http" replies and "sse" data, which left promise callbacks unresolved and made
     // the app look disconnected from the local server.
+    private val networkEvents = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun eventScript(name: String, data: JSONObject) =
+        "window.OCEvent&&window.OCEvent(" + JSONObject.quote(name) + "," + data + ")"
+
     fun emit(name: String, data: JSONObject) {
+        if (!webReady) return
+        if (name == "http" || name == "sse" || name == "exthttp" || name == "ws") {
+            try {
+                networkEvents.execute { deliver(eventScript(name, data)) }
+            } catch (_: java.util.concurrent.RejectedExecutionException) { /* destroyed */ }
+        } else deliver(eventScript(name, data))
+    }
+
+    private fun deliver(script: String) {
         runOnUiThread {
             if (!webReady) return@runOnUiThread
             try {
-                web.evaluateJavascript("window.OCEvent&&window.OCEvent(" + JSONObject.quote(name) + "," + data + ")", null)
+                web.evaluateJavascript(script, null)
             } catch (_: Exception) {}
         }
     }
@@ -768,8 +800,8 @@ class MainActivity : ComponentActivity() {
                     ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file.md"
                 if (kind == "wgconf") {
                     try {
-                        val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                        if (bytes.size > 131_072) {
+                        val bytes = contentResolver.openInputStream(uri)!!.use { readLimited(it, 131_072) }
+                        if (bytes == null) {
                             emit("picked_wg", JSONObject().put("ok", false).put("message", "Config file too large"))
                             return@thread
                         }
@@ -1840,7 +1872,10 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun isOnline(): Boolean = Runtime.isOnline(this@MainActivity)
 
         // --- WARP / WireGuard / Proxy Tunnel (opt-in, initialised on first use) ---
-        @JavascriptInterface fun warpStatus(): String = WarpManager.statusJson()
+        @JavascriptInterface fun warpStatus(): String {
+            if (warpEnabledAtLaunch) ensureWarp()
+            return WarpManager.statusJson()
+        }
 
         @JavascriptInterface fun warpRefreshGeo() {
             ensureWarp()

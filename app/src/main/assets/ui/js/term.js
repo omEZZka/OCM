@@ -2,6 +2,8 @@
 const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
 let logEl,xwrap,xhost,keys,term,fit,pty=null,wsid=null,ctrl=false,sub='agent',subBtns={},aPane,sPane,ctrlBtn;
 const logEls=new Map();
+const outputCache=new WeakMap(),pendingCommands=[];
+let shellReady=false;
 O.termInit=root=>{
   logEl=h('div',{id:'agentlog',class:'sel'});
   const inp=h('input',{class:'mono',placeholder:'команда (видна агенту)',autocapitalize:'off',autocorrect:'off',spellcheck:'false',onkeydown:e=>{if(e.key==='Enter')run()}});
@@ -19,7 +21,12 @@ O.termInit=root=>{
     h('button',{onclick:()=>{const t=OC.pasteText();if(t&&wsid)OC.wsSend(wsid,t)}},O.icon('copy')));
   sPane=h('div',{style:{display:'none',flexDirection:'column',flex:1,minHeight:0}},xwrap,keys);
   // Lets other modules push a command straight into the shell tab (e.g. a local llama.cpp server).
-  O.termRun=cmd=>{setSub('shell');const go=()=>{if(!wsid)return setTimeout(go,300);OC.wsSend(wsid,String(cmd)+'\r')};setTimeout(go,150)};
+  O.termRun=cmd=>{
+    setSub('shell');
+    const line=String(cmd)+'\r';
+    if(wsid&&shellReady)OC.wsSend(wsid,line);
+    else if(ptyCreating||wsid)pendingCommands.push(line);
+  };
   const tabs=h('div',{class:'tsub'},subBtns.agent=h('button',{class:'on',onclick:()=>setSub('agent')},'Агент'),subBtns.shell=h('button',{onclick:()=>setSub('shell')},'Shell'),h('span',{class:'grow'}),
     h('button',{class:'ibtn s',title:O.tr('Favorite commands','Избранные команды'),onclick:()=>O.openTermFavs&&O.openTermFavs()},O.icon('star')),
     h('button',{class:'ibtn s',onclick:restart},O.icon('refresh')));
@@ -38,7 +45,9 @@ function rebuildLog(){logEl.textContent='';logEls.clear();if(!S.sid)return;
 function upsertEntry(p,quiet){const st=p.state||{},i=st.input||{},md=st.metadata||{};
   // ANSI stripping of a growing output is pure string work: reuse it while the output is unchanged
   const raw=st.output!=null?st.output:(md.output||'');let out;
-  if(p._ocmRaw===raw&&p._ocmOut!=null){out=p._ocmOut}else{p._ocmRaw=raw;out=p._ocmOut=O.stripAnsi(raw)}
+  const cached=outputCache.get(p);
+  if(cached&&cached.raw===raw)out=cached.out;
+  else{out=O.stripAnsi(raw);outputCache.set(p,{raw,out})}
   let e=logEls.get(p.id);const near=quiet?false:logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<80;
   if(!e){e={cmd:h('div',{class:'cmd'}),out:h('div',{class:'out'}),meta:h('div',{class:'meta'})};logEls.set(p.id,e);logEl.append(e.cmd,e.out,e.meta)}
   e.cmd.textContent='$ '+(i.command||'');if(e.out._t!==out){e.out._t=out;e.out.textContent=out.length>20000?out.slice(-20000):out}
@@ -47,7 +56,7 @@ function upsertEntry(p,quiet){const st=p.state||{},i=st.input||{},md=st.metadata
 function theme(){const c=getComputedStyle(document.documentElement),g=n=>c.getPropertyValue(n).trim();return{background:g('--code'),foreground:g('--fg'),cursor:g('--acc'),selectionBackground:g('--bg3')}}
 function doFit(){if(!fit||!term||!xhost.offsetParent)return;try{fit.fit()}catch{}
   if(pty)api('PUT','/pty/'+pty.id,{size:{cols:term.cols,rows:term.rows}}).catch(()=>{})}
-let ptyCreating=false;
+let ptyCreating=false,ptyGeneration=0;
 async function startPty(){
   if(!term){term=new Terminal({fontSize:13,fontFamily:'ui-monospace,Menlo,Consolas,monospace',cursorBlink:true,scrollback:5000,theme:theme(),allowProposedApi:true});
     fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(xhost);
@@ -58,18 +67,31 @@ async function startPty(){
   // the first leaked with an orphaned websocket. One creation at a time.
   if(ptyCreating)return;
   ptyCreating=true;
-  try{if(!pty)pty=await api('POST','/pty',{cwd:S.dir,title:'shell'});
+  const generation=ptyGeneration,dir=S.dir;
+  try{if(!pty){
+      const created=await api('POST','/pty',{cwd:dir,title:'shell'});
+      if(generation!==ptyGeneration){api('DELETE','/pty/'+created.id,null,{dir}).catch(()=>{});return}
+      pty=created;
+    }
     wsid='w'+Date.now().toString(36);OC.wsOpen(wsid,'/pty/'+pty.id+'/connect?directory='+encodeURIComponent(S.dir))}
-  catch(e){term.write('\r\n\x1b[31mТерминал недоступен: '+(e.message||'ошибка')+'\x1b[0m\r\nИспользуйте вкладку «Агент», чтобы запускать команды.\r\n')}
-  finally{ptyCreating=false}}
+  catch(e){if(generation!==ptyGeneration)return;resetSocket();term.write('\r\n\x1b[31mТерминал недоступен: '+(e.message||'ошибка')+'\x1b[0m\r\nИспользуйте вкладку «Агент», чтобы запускать команды.\r\n')}
+  finally{if(generation===ptyGeneration)ptyCreating=false}}
+function resetSocket(){wsid=null;shellReady=false;pendingCommands.length=0}
 function onWs(d){if(d.id!==wsid)return;
-  if(d.t==='open'){setTimeout(doFit,50)}
+  if(d.t==='open'){shellReady=true;setTimeout(doFit,50);for(const line of pendingCommands.splice(0))OC.wsSend(wsid,line)}
   else if(d.t==='msg')term.write(d.d);
   else if(d.t==='bin'){const bin=atob(d.d),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);term.write(u)}
-  else if(d.t==='close'||d.t==='err'){term.write('\r\n\x1b[33m[сессия закрыта — нажмите ⟳, чтобы запустить новый shell]\x1b[0m\r\n');wsid=null}}
+  else if(d.t==='close'||d.t==='err'){term.write('\r\n\x1b[33m[сессия закрыта — нажмите ⟳, чтобы запустить новый shell]\x1b[0m\r\n');resetSocket()}}
 async function restart(){if(sub==='agent'){rebuildLog();return}
-  if(wsid){OC.wsClose(wsid);wsid=null}if(pty){api('DELETE','/pty/'+pty.id).catch(()=>{});pty=null}if(term)term.reset();startPty()}
+  dropPty();startPty()}
 // FIX (audit J9): switching projects leaked the server-side shell process — pty was dropped
 // without DELETE. Kill it properly.
-bus.on('dir',()=>{if(wsid){OC.wsClose(wsid);wsid=null}if(pty){api('DELETE','/pty/'+pty.id).catch(()=>{});pty=null}if(term)term.reset()});
+function dropPty(){
+  ptyGeneration++;ptyCreating=false;
+  if(wsid)OC.wsClose(wsid);
+  resetSocket();
+  if(pty){api('DELETE','/pty/'+pty.id).catch(()=>{});pty=null}
+  if(term)term.reset();
+}
+bus.on('dir',dropPty);
 })();

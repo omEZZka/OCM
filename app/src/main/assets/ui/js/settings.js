@@ -1497,10 +1497,10 @@ O.getCustomPlugins=()=>{
 
 function getLiveModelList(){
   const all=(O.allModels?O.allModels():[]);
-  const list=['Все модели'];
+  const byId=new Map([['Все модели',null]]);
   all.forEach(x=>{
     const id=x.mid||x.id||(x.m&&x.m.id);
-    if(id&&!list.includes(id))list.push(id);
+    if(id&&!byId.has(id))byId.set(id,x);
   });
   const fallbackZen=[
     'big-pickle',
@@ -1515,9 +1515,10 @@ function getLiveModelList(){
     'glm-5.3-flash-free'
   ];
   fallbackZen.forEach(id=>{
-    if(!list.includes(id))list.push(id);
+    if(!byId.has(id))byId.set(id,null);
   });
-  return list.filter(m=>!LEGACY_MODEL_IDS.has(m));
+  for(const id of LEGACY_MODEL_IDS)byId.delete(id);
+  return byId;
 }
 
 function openModelPickerSheet({title,current,includeAll,onSelect}){
@@ -1549,10 +1550,12 @@ function openModelPickerSheet({title,current,includeAll,onSelect}){
   function renderList(){
     listEl.textContent='';
     const models=getLiveModelList();
-    let filtered=includeAll?models:models.filter(m=>m!=='Все модели');
+    const infoFor=m=>m==='Все модели'?null:O.modelInfo('opencode',m)||models.get(m);
+    if(!includeAll)models.delete('Все модели');
+    let filtered=[...models.keys()];
     if(filterText){
       filtered=filtered.filter(m=>{
-        const info=(m!=='Все модели')?(O.modelInfo('opencode',m)||(O.allModels?O.allModels().find(x=>x.mid===m):null)):null;
+        const info=infoFor(m);
         const name=(info&&info.name)||'';
         return m.toLowerCase().includes(filterText)||name.toLowerCase().includes(filterText);
       });
@@ -1567,7 +1570,7 @@ function openModelPickerSheet({title,current,includeAll,onSelect}){
     filtered.forEach(m=>{
       const isSel=(current===m);
       const isAll=(m==='Все модели');
-      const info=!isAll?(O.modelInfo('opencode',m)||(O.allModels?O.allModels().find(x=>x.mid===m):null)):null;
+      const info=infoFor(m);
       const titleText=(info&&info.name)||m;
       const subText=isAll?O.tr('Applies to all current models','Применяется ко всем текущим моделям'):(m!==titleText?m:(info&&info.pname?info.pname:'OpenCode Zen (free)'));
 

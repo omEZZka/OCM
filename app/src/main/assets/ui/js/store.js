@@ -80,6 +80,20 @@ const tx=(mode,fn)=>db().then(d=>new Promise(res=>{
   try{fn(t.objectStore('kv'),res,t)}catch(e){res(undefined)}
 }));
 O.kv={
+  // Serialize directory updates and index eviction in one IndexedDB transaction.
+  async saveListing(dir,path,items){return tx('readwrite',(s,res,t)=>{
+    t.oncomplete=()=>res(true);t.onabort=t.onerror=()=>res(false);
+    const prefix='files:'+dir+':',key='files:idx:'+dir;
+    s.put(items,prefix+path);
+    const q=s.get(key);
+    q.onsuccess=()=>{
+      const idx=Array.isArray(q.result)?q.result:[];
+      if(idx.includes(path))return;
+      idx.push(path);
+      while(idx.length>120)s.delete(prefix+idx.shift());
+      s.put(idx,key);
+    };
+  }).catch(()=>false)},
   async get(k){return tx('readonly',(s,res)=>{const q=s.get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>res(undefined)}).catch(()=>undefined)},
   async set(k,v){return tx('readwrite',(s,res,t)=>{t.oncomplete=()=>res(true);t.onerror=()=>res(false);t.onabort=()=>res(false);try{s.put(v,k)}catch(e){res(false)}}).catch(()=>false)},
   async del(k){return tx('readwrite',(s,res,t)=>{t.oncomplete=()=>res(true);t.onerror=()=>res(false);try{s.delete(k)}catch(e){res(false)}}).catch(()=>false)},
@@ -278,7 +292,7 @@ async function syncMessages(sid){
   }catch(e){}
 }
 O.startLiveSync=(sid)=>{
-  if(liveSyncTimer)return;
+  if(document.hidden||liveSyncTimer)return;
   let busy=false;
   // An idle session must keep a slow heartbeat: SSE drops happen (background freeze, network
   // blip), and without any polling the UI never noticed the agent started until a restart.

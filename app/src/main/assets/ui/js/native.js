@@ -70,7 +70,7 @@ async function finishHttp(d){const p=pend.get(d.id);if(!p)return;pend.delete(d.i
     else p.rej(Object.assign(new Error((data&&data.data&&data.data.message)||(data&&data.message)||(typeof data==='string'&&data.slice(0,200))||('HTTP '+d.status)),{status:d.status,data}))}
   function reject(e){p.rej(e)}
 }
-async function finishExtHttp(d){const p=extPend.get(d.id);if(!p)return;extPend.delete(d.id);
+async function finishExtHttp(d){const p=extPend.get(d.id);if(!p)return;extPend.delete(d.id);clearTimeout(p.timer);
   if(d.err&&!d.status){p.rej(Object.assign(new Error(d.err),{status:0,net:true}));return}
   let text=d.body||'';
   if(d.file){try{text=await(await fetch('/_resp/'+d.id)).text()}catch(e){p.rej(e);return}finally{try{OC.drop(d.id)}catch{}}}
@@ -86,9 +86,9 @@ O.extFetch=(url,opt)=>{opt=opt||{};
   if(window.OC&&typeof OC.extHttp==='function'){
     return new Promise((res,rej)=>{
       const id='e'+(++seq)+'_'+Date.now().toString(36);
-      extPend.set(id,{res,rej});
-      try{OC.extHttp(id,method,url,JSON.stringify(headers),body)}catch(e){extPend.delete(id);rej(e);return}
-      setTimeout(()=>{if(extPend.has(id)){extPend.delete(id);rej(new Error('Таймаут запроса к '+url))}},ms);
+      const timer=setTimeout(()=>{if(extPend.delete(id))rej(new Error('Таймаут запроса к '+url))},ms);
+      extPend.set(id,{res,rej,timer});
+      try{OC.extHttp(id,method,url,JSON.stringify(headers),body)}catch(e){clearTimeout(timer);extPend.delete(id);rej(e)}
     });
   }
   const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),ms);

@@ -1061,7 +1061,7 @@ O.openMmGraph=async()=>{
   draw();
   sheet=O.sheet(O.tr('Multimodal agent graph','Граф мультимодального агента'),h('div',null,seg,wrap),{full:true});
   wrap.append(body);
-  const t=setInterval(()=>{if(!sheet||!sheet.root.isConnected){clearInterval(t);return}draw()},1500);
+  const t=setInterval(()=>{if(!sheet||!sheet.root.isConnected){clearInterval(t);return}if(!document.hidden)draw()},1500);
 };
 
 
@@ -1166,9 +1166,10 @@ O.mmSend=async(text,parts)=>{
       const delegInstr=PLAN_TAG+'\n'+delegation;
       await post({messageID:O.mid(),model:leadUsed||leadMain,parts:[{type:'text',text:delegInstr}]});
       // live tracking of the running subagent while the lead works
-      let tracking=true;
+      let tracking=true,polling=false;
       const tracker=setInterval(async()=>{
-        if(!tracking)return;
+        if(!tracking||polling)return;
+        polling=true;
         try{
           const running=await mmRunningTask(sid);
           if(!tracking)return;
@@ -1177,7 +1178,7 @@ O.mmSend=async(text,parts)=>{
             const j=!stoppedByUser&&run.jobs.find(x=>x.subagent===running&&x.state!=='done'&&x.state!=='stopped');
             if(j&&j.state!=='running'){j.state='running';j.started=j.started||Date.now();emit()}
           }
-        }catch(e){}
+        }catch(e){}finally{polling=false}
       },1500);
       try{
         await mmWaitIdle([sid],run,1800000);

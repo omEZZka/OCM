@@ -79,26 +79,18 @@ O.filesInit=root=>{
     searchWrap,
     treeEl
   );
-  bus.on('files',O.debounce(()=>{O.refreshFiles(false);if(O.scheduleProjectMap)O.scheduleProjectMap()},600));bus.on('dir',()=>{exp.clear();cache.clear();treeEl.textContent='';syncPathUi()});
-  bus.on('idle',()=>{O.refreshFiles(false);if(O.scheduleProjectMap)O.scheduleProjectMap()})};
-// Directory listings are cached in IndexedDB for offline use. Without an index the cache grew
-// forever (one key per directory ever opened, in every project), so keep a per-project list of the
-// paths we wrote and prune the ones that have since disappeared from the current tree.
-const idxKey=()=>'files:idx:'+S.dir;
-async function rememberIdx(p){
-  try{
-    const idx=(await O.kv.get(idxKey()))||[];
-    if(!idx.includes(p)){idx.push(p);await O.kv.set(idxKey(),idx)}
-    if(idx.length>120){const drop=idx.splice(0,idx.length-120);await O.kv.set(idxKey(),idx);for(const q of drop)await O.kv.del('files:'+S.dir+':'+q)}
-  }catch(_){}
-}
+  let refreshTimer;
+  const refresh=()=>{clearTimeout(refreshTimer);O.refreshFiles(false);if(O.scheduleProjectMap)O.scheduleProjectMap()};
+  bus.on('files',()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(refresh,600)});
+  bus.on('dir',()=>{clearTimeout(refreshTimer);exp.clear();cache.clear();treeEl.textContent='';syncPathUi()});
+  bus.on('idle',refresh)};
 let refreshGen=0;
 async function list(p,dir){
   const d=dir||S.dir;
   const tries=p==='.'?['.','']:[p];
   for(const t of tries){try{const n=await api('GET','/file?path='+encodeURIComponent(t),null,{cache:true,ttl:800,dir:d});
     if(d!==S.dir)return; // a late answer for the previous workspace must not repaint the new one
-    cache.set(p,sortN(n));O.kv.set('files:'+d+':'+p,n);rememberIdx(p);return}catch(e){}}
+    cache.set(p,sortN(n));O.kv.saveListing(d,p,n);return}catch(e){}}
   const c=await O.kv.get('files:'+d+':'+p);if(c&&d===S.dir)cache.set(p,sortN(c))}
 O.refreshFiles=async force=>{
   const gen=++refreshGen,dir=S.dir;
