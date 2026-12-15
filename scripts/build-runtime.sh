@@ -85,6 +85,7 @@ mkdir -p "$WORK/oc"
 curl -fsSL "https://github.com/anomalyco/opencode/releases/download/$TAG/opencode-linux-arm64.tar.gz" | tar -xz -C "$WORK/oc"
 test -f "$WORK/oc/opencode"
 echo "$TAG" > "$WORK/oc/version"
+install -m 755 "$ROOT/tools/browse/browse" "$WORK/oc/browse"
 
 echo "== 4/4 rootfs (Ubuntu 24.04 arm64) =="
 docker rm -f ocroot >/dev/null 2>&1 || true
@@ -107,6 +108,8 @@ docker run --platform linux/arm64 --name ocroot --dns 1.1.1.1 --dns 8.8.8.8 -v "
   apt-get install -y --no-install-recommends ca-certificates curl git ripgrep openssh-client \
     python3 nodejs npm unzip zip less nano procps
   install -m755 /oc/opencode /usr/local/bin/opencode
+  install -m755 /oc/browse /usr/local/bin/browse
+  /usr/local/bin/browse --help >/dev/null
   cp /oc/version /etc/opencode-version
   /usr/local/bin/opencode --version || echo "WARN: smoke test failed under qemu (non-fatal)"
 
