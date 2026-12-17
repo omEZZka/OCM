@@ -140,6 +140,30 @@ O.openSettings=()=>{
     O.listRow('list',O.tr('Call history','История звонков'),O.tr('Transcripts, continue by text','Транскрипты, продолжение текстом'),
       O.icon('chevR'),()=>{s.close();setTimeout(()=>{O.openCallHistory&&O.openCallHistory()},200)})));
 
+  // 1c. Phone control & the agent's second screen
+  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Phone & Second Screen','Телефон и второй экран')));
+  const ph=O.phone&&O.phone.status?O.phone.status():{};
+  const scr=O.screen&&O.screen.status?O.screen.status():{};
+  const shizukuText={ready:O.tr('Shizuku ready','Shizuku готов'),no_permission:O.tr('Shizuku: no permission','Shizuku: нет разрешения'),not_running:O.tr('Shizuku is not running','Shizuku не запущен'),no_app:O.tr('Shizuku is not installed','Shizuku не установлен')}[scr.shizuku]||'';
+  const screenRow=O.listRow('monitor',O.tr('Agent second screen','Второй экран агента'),
+    (scr.active?O.tr('open: ','открыт: ')+(scr.mode==='app'?(scr.package||'app'):(scr.title||scr.url||'page')):O.tr('closed — the agent opens it with `screen`','закрыт — агент открывает его командой `screen`'))+' · '+shizukuText,
+    O.icon('chevR'),()=>{
+      O.actions(O.tr('Agent second screen','Второй экран агента'),[
+        {label:scr.preview?O.tr('Hide the floating screen','Скрыть плавающий экран'):O.tr('Show the floating screen','Показать плавающий экран'),sub:O.tr('A small window mirrors what the agent sees','Маленькое окно показывает, что видит агент'),icon:'eye',fn:()=>O.screen.preview(!scr.preview)},
+        {label:O.tr('Grant Shizuku permission','Выдать разрешение Shizuku'),sub:O.tr('Needed to run installed apps on the agent screen','Нужно, чтобы на экране агента работали установленные приложения'),icon:'key',fn:()=>O.screen.shizukuRequest()},
+        {label:O.tr('Open Shizuku','Открыть Shizuku'),sub:O.tr('Start it from Wireless debugging on the phone itself','Запустите его через беспроводную отладку на самом телефоне'),icon:'smartphone',fn:()=>O.screen.shizukuOpen()}
+      ]);
+    });
+  const turnRow=O.toggleRow('phone',O.tr('Shared screen: wait for me','Общий экран: ждать меня'),
+    O.tr('The agent touches the phone only when you have not touched it for 15 s','Агент управляет телефоном, только если вы не касались экрана 15 с'),
+    ph.turnMode!==false,v=>O.phone.turnSet(v,15));
+  panes.main.append(h('div',{class:'settings-card'},
+    O.listRow('smartphone',O.tr('Phone control','Управление телефоном'),
+      ph.accessibility?O.tr('Accessibility is on','Специальные возможности включены'):O.tr('Tap to enable accessibility','Нажмите, чтобы включить спец. возможности'),
+      O.icon('chevR'),()=>O.phone.enableAccessibility()),
+    turnRow,
+    screenRow));
+
   // 2. Models & Providers
   panes.main.append(h('div',{class:'settings-section-title'},O.tr('Models & Providers','Модели и провайдеры')));
   const modelsCard=h('div',{class:'settings-card'});
@@ -186,6 +210,7 @@ O.openSettings=()=>{
       legendDot('#71717a',O.tr('idle','простой')),
       legendDot('#fab283',O.tr('working','работает')),
       legendDot('#f59e0b',O.tr('waiting for you','ждёт ответа')),
+      legendDot('#38bdf8',O.tr('agent on the phone screen','агент на экране телефона')),
       legendDot('#ef4444',O.tr('error','ошибка'))),
     h('div',{style:{marginTop:'4px',fontSize:'11px'}},O.tr('Small dots under the icon are the multimodal roles: green done, accent running, grey queued.','Точки под иконкой — роли мультимодального агента: зелёная готова, акцентная работает, серая в очереди.')));
   const onlyBusyRow=O.toggleRow('zap',O.tr('Only while working','Только во время работы'),
@@ -1378,7 +1403,13 @@ You have the built-in skill to preview web projects directly inside OpenCode Mob
 - \`phone see "optional question"\` takes a screenshot AND returns a vision-model description + OCR text immediately in the command output.
 - Image attachments from the user are visible to you if the model supports vision; otherwise they are auto-converted to OCR text + a vision-model description.
 
-## 6. Diff Statistics Reporting (MANDATORY)
+## 6. Second screen (independent of the user)
+- \`screen\` is the agent's OWN display (720x1600): nothing the user does on the phone can disturb it. Prefer it for anything long.
+- \`screen open <url|webapp>\` opens the agent's own WebView (telegram, youtube, vk, whatsapp, gmail, github, any https URL). \`screen open app:<package>\` runs an installed app on that display (needs Shizuku).
+- \`screen read\`, \`screen tap <x> <y>\`, \`screen click "<css>"\`, \`screen type "<text>"\`, \`screen scroll down|up\`, \`screen shot\`, \`screen see "question"\`, \`screen close\`.
+- \`phone\` drives the user's REAL screen and waits until the user is idle. \`phone waitidle\`, \`phone done\` (returns the user to their app). When \`phone\` answers \`user_active\`, wait or switch to \`screen\`.
+
+## 7. Diff Statistics Reporting (MANDATORY)
 At the very end of EVERY response, you MUST output a separate line with line additions and deletions:
 +N -M
 (If no files were edited, output: +0 -0)`;

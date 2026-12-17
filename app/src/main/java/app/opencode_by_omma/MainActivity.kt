@@ -1813,29 +1813,65 @@ class MainActivity : ComponentActivity() {
                 val args = try { org.json.JSONArray(argsJson) } catch (_: Exception) { org.json.JSONArray() }
                 fun a(i: Int) = args.optString(i, "")
                 val svc = PhoneAccessibilityService.instance
+                val name = cmd.lowercase()
+                // The real screen is shared with the user: wait until they stop touching it.
+                val gated = name in GATED_COMMANDS
+                val blocked = if (gated) PhoneTurn.await(this@MainActivity) else null
                 val result = try {
-                    if (svc == null && cmd !in listOf("shot", "screenshot")) JSONObject().put("ok", false).put("err", "accessibility_off").toString()
-                    else when (cmd.lowercase()) {
-                        "tap" -> JSONObject().put("ok", svc!!.tap(a(0).toFloat(), a(1).toFloat())).toString()
-                        "longpress" -> JSONObject().put("ok", svc!!.longPress(a(0).toFloat(), a(1).toFloat(), a(2).toLongOrNull() ?: 650)).toString()
-                        "swipe" -> JSONObject().put("ok", svc!!.swipe(a(0).toFloat(), a(1).toFloat(), a(2).toFloat(), a(3).toFloat(), a(4).toLongOrNull() ?: 300)).toString()
-                        "text", "taptext", "find" -> svc!!.tapTextSmart(a(0), a(1) == "exact", a(2).toIntOrNull() ?: 0, true).toString()
-                        "scroll" -> JSONObject().put("ok", svc!!.scroll(if (a(0) == "up" || a(0) == "-1") -1 else 1)).toString()
-                        "waittext" -> svc!!.waitText(a(0), a(1).toLongOrNull() ?: 8000).toString()
-                        "type" -> svc!!.typeAnywhere(a(0), a(1) == "append").toString()
-                        "screen" -> svc!!.screenText().put("ok", true).toString()
-                        "recorder" -> if (a(0) == "stop") svc!!.recorderStop().toString() else svc!!.recorderStart().toString()
-                        "journal" -> JSONObject().put("ok", true).put("journal", svc!!.journal()).toString()
-                        "replay" -> svc!!.replay(args).toString()
-                        "shot", "screenshot" -> {
-                            val dest = a(0).ifEmpty { "/sdcard/Download/OCM/screens/shot_" + System.currentTimeMillis() + ".png" }
-                            val host = Runtime.hostPath(this@MainActivity, uid(), dest)
-                            svc!!.screenshot(host.absolutePath)
+                    when {
+                        blocked != null -> blocked.toString()
+                        svc == null && name !in NO_ACCESSIBILITY -> JSONObject().put("ok", false).put("err", "accessibility_off").toString()
+                        else -> when (name) {
+                            "tap" -> JSONObject().put("ok", svc!!.tap(a(0).toFloat(), a(1).toFloat())).toString()
+                            "longpress" -> JSONObject().put("ok", svc!!.longPress(a(0).toFloat(), a(1).toFloat(), a(2).toLongOrNull() ?: 650)).toString()
+                            "swipe" -> JSONObject().put("ok", svc!!.swipe(a(0).toFloat(), a(1).toFloat(), a(2).toFloat(), a(3).toFloat(), a(4).toLongOrNull() ?: 300)).toString()
+                            "text", "taptext", "find" -> svc!!.tapTextSmart(a(0), a(1) == "exact", a(2).toIntOrNull() ?: 0, true).toString()
+                            "scroll" -> JSONObject().put("ok", svc!!.scroll(if (a(0) == "up" || a(0) == "-1") -1 else 1)).toString()
+                            "waittext" -> svc!!.waitText(a(0), a(1).toLongOrNull() ?: 8000).toString()
+                            "type" -> svc!!.typeAnywhere(a(0), a(1) == "append").toString()
+                            "screen" -> svc!!.screenText().put("ok", true).toString()
+                            "recorder" -> if (a(0) == "stop") svc!!.recorderStop().toString() else svc!!.recorderStart().toString()
+                            "journal" -> JSONObject().put("ok", true).put("journal", svc!!.journal()).toString()
+                            "replay" -> svc!!.replay(args).toString()
+                            "open", "app" -> { svc?.markAgent(4000); PhoneControl.openAppDetailed(this@MainActivity, a(0)).toString() }
+                            "waitidle" -> {
+                                val w = PhoneTurn.await(this@MainActivity, (a(0).toLongOrNull() ?: 60L) * 1000L)
+                                (w ?: JSONObject().put("ok", true).put("idle", true)).toString()
+                            }
+                            "done" -> PhoneTurn.finish(this@MainActivity, a(0) != "keep").toString()
+                            "shot", "screenshot" -> {
+                                val dest = a(0).ifEmpty { "/sdcard/Download/OCM/screens/shot_" + System.currentTimeMillis() + ".png" }
+                                val host = Runtime.hostPath(this@MainActivity, uid(), dest)
+                                svc!!.screenshot(host.absolutePath)
+                            }
+                            else -> phoneCommand(cmd, argsJson)
                         }
-                        else -> phoneCommand(cmd, argsJson)
                     }
                 } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
+                if (gated && blocked == null) PhoneTurn.touch()
                 emit("phoneResult", JSONObject().put("id", id).put("result", result))
+            }
+        }
+
+        @JavascriptInterface fun phoneTurnSet(on: Boolean, idleSec: Int) {
+            Prefs.putFlag(this@MainActivity, "phone_turn_mode", on)
+            Prefs.put(this@MainActivity, "phone_idle_sec", idleSec.coerceIn(3, 300).toString())
+        }
+
+        // ================= AGENT SECOND SCREEN (own virtual display) =================
+
+        @JavascriptInterface fun screenStatus(): String = try {
+            AgentScreen.status(this@MainActivity).toString()
+        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "status failed").toString() }
+
+        @JavascriptInterface fun screenShizukuRequest() { runOnUiThread { ShizukuBridge.requestPermission() } }
+
+        @JavascriptInterface fun screenShizukuOpen() { runOnUiThread { ShizukuBridge.openApp(this@MainActivity) } }
+
+        @JavascriptInterface fun screenPreview(on: Boolean) {
+            thread {
+                val r = try { AgentDisplay.preview(this@MainActivity, on) } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "preview failed") }
+                emit("screenPreview", r)
             }
         }
 
@@ -2592,5 +2628,15 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         val FLAG_KEYS = listOf("snd_done", "snd_action", "snd_quota", "snd_media", "noseccomp", "overlay_only_busy")
+
+        /** Agent commands that change the shared screen: they wait until the user is idle. */
+        private val GATED_COMMANDS = setOf(
+            "tap", "longpress", "swipe", "text", "taptext", "find", "scroll", "type", "open", "app",
+            "back", "home", "recents", "notifications", "quicksettings", "power", "lock", "split",
+            "screenshot_system", "replay"
+        )
+
+        /** Agent commands that work without the accessibility service. */
+        private val NO_ACCESSIBILITY = setOf("shot", "screenshot", "open", "app", "waitidle", "done")
     }
 }

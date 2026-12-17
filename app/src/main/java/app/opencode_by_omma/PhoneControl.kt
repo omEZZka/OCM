@@ -323,6 +323,18 @@ object PhoneControl {
         } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed") }
     }
 
+    /** Launch a known package (brings the user back after the agent's turn on the shared screen). */
+    fun openPackage(c: Context, pkg: String): JSONObject {
+        val ctx = launchContext(c)
+        val li = ctx.packageManager.getLaunchIntentForPackage(pkg)
+            ?: return JSONObject().put("ok", false).put("err", "no launch intent for $pkg")
+        return try {
+            li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            ctx.startActivity(li)
+            JSONObject().put("ok", true).put("package", pkg)
+        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "start blocked") }
+    }
+
     fun openSettingsPage(c: Context, page: String): Boolean = try {
         val a = when (page.lowercase()) {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
@@ -350,6 +362,9 @@ object PhoneControl {
         val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         return JSONObject()
             .put("accessibility", PhoneAccessibilityService.enabled())
+            .put("turnMode", PhoneTurn.enabled(c))
+            .put("turnIdleSec", PhoneTurn.idleSec(c))
+            .put("agentOnScreen", PhoneTurn.onScreen(c))
             .put("overlay", Settings.canDrawOverlays(c))
             .put("dndAccess", nm.isNotificationPolicyAccessGranted)
             .put("dndFilter", nm.currentInterruptionFilter)

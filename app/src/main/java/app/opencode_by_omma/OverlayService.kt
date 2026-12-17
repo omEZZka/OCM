@@ -288,23 +288,27 @@ class OverlayService : Service() {
         val jobsRaw = Prefs.get(this, "overlay_jobs", "")
         val perm = Prefs.flag(this, "overlay_attention", false)
         val err = Prefs.flag(this, "overlay_error", false)
+        // the agent must keep sending commands; an abandoned sequence must not paint the bubble forever
+        val onScreenAt = Prefs.get(this, "agent_on_screen_at", "0").toLongOrNull() ?: 0L
+        val onScreen = Prefs.flag(this, "agent_on_screen", false) && System.currentTimeMillis() - onScreenAt < 180_000
 
-        b.working = busy
+        b.working = busy || onScreen
         b.stateColor = when {
             err -> Bubble.ERROR
             perm -> Bubble.ATTENTION
+            onScreen -> Bubble.SCREEN
             busy -> Bubble.ACCENT
             else -> Bubble.IDLE
         }
         // No text on the bubble: only the ring colour, the pulse and the job markers carry state.
         b.jobs = jobsRaw.split(',').filter { it.isNotBlank() }.take(4)
 
-        if (busy) { idleSince = 0 } else if (idleSince == 0L) idleSince = System.currentTimeMillis()
+        if (busy || onScreen) { idleSince = 0 } else if (idleSince == 0L) idleSince = System.currentTimeMillis()
 
         // "Only while working" mode: hide the bubble when nothing is running for a while.
         val onlyBusy = Prefs.flag(this, "overlay_only_busy", false)
-        val hiddenFor = if (onlyBusy && !busy && idleSince > 0L) System.currentTimeMillis() - idleSince else 0L
-        val shouldHide = onlyBusy && !busy && hiddenFor > 2500L
+        val hiddenFor = if (onlyBusy && !busy && !onScreen && idleSince > 0L) System.currentTimeMillis() - idleSince else 0L
+        val shouldHide = onlyBusy && !busy && !onScreen && hiddenFor > 2500L
         if (shouldHide && b.visibility == View.VISIBLE) {
             b.visibility = View.GONE
         } else if (!shouldHide && b.visibility != View.VISIBLE) {
@@ -350,6 +354,7 @@ class OverlayService : Service() {
             const val ACCENT = 0xFFFAB283.toInt()
             const val ATTENTION = 0xFFF59E0B.toInt()
             const val ERROR = 0xFFEF4444.toInt()
+            const val SCREEN = 0xFF38BDF8.toInt()
             const val IDLE = 0xFF71717A.toInt()
         }
 

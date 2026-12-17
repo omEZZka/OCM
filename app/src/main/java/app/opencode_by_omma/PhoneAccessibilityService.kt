@@ -47,6 +47,19 @@ class PhoneAccessibilityService : AccessibilityService() {
     @Volatile var lastPackage: String = ""
     @Volatile var lastWindow: String = ""
 
+    // ---- shared screen turn-taking: tell the user's touches from the agent's own actions ----
+    @Volatile var lastUserEventAt = 0L
+        private set
+    @Volatile var userPackage = ""
+        private set
+    @Volatile private var agentBusyUntil = 0L
+
+    /** Every agent action opens a short window in which the resulting events are ours, not the user's. */
+    fun markAgent(ms: Long = 1500) { agentBusyUntil = System.currentTimeMillis() + ms }
+
+    /** Milliseconds since the user last touched the screen (Long.MAX_VALUE when never). */
+    fun userIdleMs(): Long = if (lastUserEventAt == 0L) Long.MAX_VALUE else System.currentTimeMillis() - lastUserEventAt
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -66,9 +79,27 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            lastPackage = event.packageName?.toString() ?: lastPackage
-            lastWindow = event.className?.toString() ?: ""
+        val now = System.currentTimeMillis()
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                lastPackage = event.packageName?.toString() ?: lastPackage
+                lastWindow = event.className?.toString() ?: ""
+                if (now > agentBusyUntil) userPackage = lastPackage
+            }
+            // clicks and scrolls are the user; text changes count only when typed into a field
+            // (incoming messages change non-editable text all the time)
+            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                if (now > agentBusyUntil) lastUserEventAt = now
+            }
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                if (now > agentBusyUntil) {
+                    val src = try { event.source } catch (_: Exception) { null }
+                    val typed = try { src?.isEditable == true } catch (_: Exception) { false }
+                    if (typed) lastUserEventAt = now
+                    @Suppress("DEPRECATION")
+                    try { src?.recycle() } catch (_: Exception) {}
+                }
+            }
         }
     }
 
@@ -89,12 +120,14 @@ class PhoneAccessibilityService : AccessibilityService() {
             "split" -> if (Build.VERSION.SDK_INT >= 28) GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN else return false
             else -> return false
         }
+        markAgent(1500)
         return performGlobalAction(a)
     }
 
     // ---------- gestures ----------
 
     private fun gesture(path: Path, start: Long, dur: Long): Boolean {
+        markAgent(start + dur + 1500)
         val latch = CountDownLatch(1)
         var ok = false
         val g = GestureDescription.Builder()
@@ -237,6 +270,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (lastPackage == pkg) return true
+            markAgent(1200)
             try { rootInActiveWindow?.packageName?.toString()?.let { if (it == pkg) { lastPackage = it; return true } } } catch (_: Exception) {}
             Thread.sleep(200)
         }
@@ -244,9 +278,10 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     /** Wait until the screen changes (tap had a visible effect). */
-    private fun waitChange(before: String, timeoutMs: Long = 2500): Boolean {
+    private fun waitChange(before: String, timeoutMs: Long): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
+            markAgent(900)
             Thread.sleep(220)
             if (fingerprint() != before) return true
         }
@@ -254,6 +289,7 @@ class PhoneAccessibilityService : AccessibilityService() {
     }
 
     private fun clickNode(target: AccessibilityNodeInfo): Boolean {
+        markAgent(1500)
         var n: AccessibilityNodeInfo? = target
         var hops = 0
         while (n != null && !n.isClickable && hops < 7) { n = n.parent; hops++ }
@@ -273,6 +309,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             walk(r, 0)
             if (found != null) {
+                markAgent(1500)
                 val act = if (dir > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 if (found!!.performAction(act)) return true
             }
@@ -380,6 +417,7 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
             walk(r, 0)
             if (ed != null) {
+                markAgent(1500)
                 ed!!.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 val current = ed!!.text?.toString() ?: ""
                 val newText = if (append && current.isNotEmpty()) "$current $text" else text
@@ -393,6 +431,7 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     /** Type into the focused field; falls back to the first editable node. Verified by read-back. */
     fun typeText(text: String): Boolean {
+        markAgent(1500)
         for (r in roots()) {
             val focus = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (focus != null && focus.isEditable) {

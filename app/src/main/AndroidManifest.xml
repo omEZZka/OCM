@@ -17,6 +17,9 @@
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- Shizuku: shell rights for the agent's second screen, granted by the user from the Shizuku app -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <uses-permission android:name="dev.rikka.shizuku.permission.SHIZUKU" />
 
     <queries>
         <intent>
@@ -38,6 +41,7 @@
         <package android:name="com.android.settings" />
         <package android:name="com.google.android.apps.photos" />
         <package android:name="com.google.android.calculator" />
+        <package android:name="moe.shizuku.privileged.api" />
     </queries>
 
     <application
@@ -88,6 +92,31 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:hardwareAccelerated="true" />
+
+        <!-- The agent's own app window: lives only on the agent's virtual display -->
+        <activity
+            android:name=".AgentWebActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
+            android:hardwareAccelerated="true" />
+
+        <!-- Runs inside a process started by Shizuku (shell uid); only Shizuku may bind it -->
+        <service
+            android:name=".ShellService"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <service
             android:name=".ServerTileService"

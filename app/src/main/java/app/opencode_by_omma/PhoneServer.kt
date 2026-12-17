@@ -56,11 +56,27 @@ object PhoneServer {
             f.parentFile?.mkdirs()
             f.writeText(JSONObject().put("port", port).put("token", token).toString())
             val bin = File(home, "bin"); bin.mkdirs()
-            val script = File(bin, "phone")
             val S = "$"
-            val sh = """
-                |#!/bin/sh
-                |# Phone control without ADB. Usage:
+            fun cli(name: String, endpoint: String, help: String) {
+                val sh = """
+                    |#!/bin/sh
+                    |$help
+                    |INFO="§HOME/.ocm/phone.json"
+                    |[ -f "§INFO" ] || { echo 'phone bridge is not running' >&2; exit 1; }
+                    |PORT=§(sed -n 's/.*"port":\([0-9]*\).*/\1/p' "§INFO")
+                    |TOKEN=§(sed -n 's/.*"token":"\([a-f0-9]*\)".*/\1/p' "§INFO")
+                    |CMD="§1"; shift 2>/dev/null || true
+                    |ARGS=§(python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "§@")
+                    |BODY=§(python3 -c 'import json,sys;print(json.dumps({"cmd":sys.argv[1],"args":json.loads(sys.argv[2])}))' "§CMD" "§ARGS")
+                    |curl -s --max-time 120 -X POST "http://127.0.0.1:§PORT/$endpoint" \
+                    |  -H "X-OCM-Token: §TOKEN" -H 'Content-Type: application/json' -d "§BODY"
+                    |""".trimMargin().replace("§", S)
+                val script = File(bin, name)
+                script.writeText(sh + "\n")
+                try { android.system.Os.chmod(script.path, 0x1ED) } catch (_: Exception) {}
+            }
+            cli("phone", "phone", """
+                |# Phone control without ADB (the user's real screen, shared with them). Usage:
                 |#   phone status
                 |#   phone open <app|package>
                 |#   phone tap <x> <y> | phone swipe <x1> <y1> <x2> <y2> [ms]
@@ -76,18 +92,24 @@ object PhoneServer {
                 |#   phone find "<text>"             (smart tap: fuzzy+translit+scroll+verify)
                 |#   phone scroll down|up
                 |#   phone waittext "<text>" [ms]
-                |INFO="§HOME/.ocm/phone.json"
-                |[ -f "§INFO" ] || { echo 'phone bridge is not running' >&2; exit 1; }
-                |PORT=§(sed -n 's/.*"port":\([0-9]*\).*/\1/p' "§INFO")
-                |TOKEN=§(sed -n 's/.*"token":"\([a-f0-9]*\)".*/\1/p' "§INFO")
-                |CMD="§1"; shift 2>/dev/null || true
-                |ARGS=§(python3 -c 'import json,sys;print(json.dumps(sys.argv[1:]))' "§@")
-                |BODY=§(python3 -c 'import json,sys;print(json.dumps({"cmd":sys.argv[1],"args":json.loads(sys.argv[2])}))' "§CMD" "§ARGS")
-                |curl -s --max-time 120 -X POST "http://127.0.0.1:§PORT/phone" \
-                |  -H "X-OCM-Token: §TOKEN" -H 'Content-Type: application/json' -d "§BODY"
-                |""".trimMargin().replace("§", S)
-            script.writeText(sh + "\n")
-            try { android.system.Os.chmod(script.path, 0x1ED) } catch (_: Exception) {}
+                |#   phone waitidle [sec]             (wait until the user stopped touching the screen)
+                |#   phone done [keep]                (end the turn; returns the user to their app)
+                |# Commands that change the screen wait until the user is idle and may answer user_active.""".trimMargin())
+            cli("screen", "screen", """
+                |# The agent's own screen: a private virtual display (720x1600) nobody else sees. Usage:
+                |#   screen status
+                |#   screen open <url|webapp>          own WebView: telegram, youtube, vk, whatsapp, gmail, github, any https URL
+                |#   screen open app:<package>         installed app on that display (needs Shizuku)
+                |#   screen tap <x> <y> | screen swipe <x1> <y1> <x2> <y2> [ms] | screen scroll down|up
+                |#   screen click "<css selector>"     own page only
+                |#   screen type "<text>"              own page: any text; installed app: ASCII only
+                |#   screen read                       own page: visible text + clickable items (JSON)
+                |#   screen eval "<js>"                own page only
+                |#   screen back|forward|reload|home
+                |#   screen shot [path]                screenshot of the agent screen
+                |#   screen see ["question"]           screenshot + immediate vision analysis
+                |#   screen preview on|off             floating mirror of the agent screen for the user
+                |#   screen close""".trimMargin())
         } catch (_: Exception) {}
     }
 
@@ -117,7 +139,7 @@ object PhoneServer {
                 }
                 if (givenToken != token) { reply(401, JSONObject().put("ok", false).put("err", "bad token").toString()); return }
                 val path = parts.getOrNull(1)?.substringBefore('?') ?: ""
-                if (path != "/phone" || parts.getOrNull(0) != "POST") { reply(404, JSONObject().put("ok", false).put("err", "not found").toString()); return }
+                if ((path != "/phone" && path != "/screen") || parts.getOrNull(0) != "POST") { reply(404, JSONObject().put("ok", false).put("err", "not found").toString()); return }
                 if (contentLength > 1024 * 1024) { reply(413, JSONObject().put("ok", false).put("err", "body too large").toString()); return }
                 val buf = CharArray(contentLength.coerceAtLeast(0))
                 var read = 0
@@ -126,8 +148,26 @@ object PhoneServer {
                 val id = "ph-" + System.currentTimeMillis().toString(36) + (100..999).random()
                 val answered = java.util.concurrent.atomic.AtomicBoolean(false)
                 val done = java.util.concurrent.atomic.AtomicBoolean(false)
+                // The agent's own screen is handled natively; only its vision analysis needs the UI.
+                val ask: () -> Unit
+                if (path == "/screen") {
+                    val cmd = req.optString("cmd", "")
+                    val args = req.optJSONArray("args") ?: org.json.JSONArray()
+                    val uid = Prefs.get(c, "uid")
+                    if (cmd.lowercase() != "see") {
+                        reply(200, AgentScreen.handle(c, cmd, args, uid).toString())
+                        return
+                    }
+                    val shot = AgentScreen.handle(c, "shot", org.json.JSONArray().put("/sdcard/Download/OCM/screens/agent_see_" + System.currentTimeMillis() + ".jpg"), uid)
+                    if (!shot.optBoolean("ok")) { reply(200, shot.toString()); return }
+                    val question = args.optString(0, "")
+                    val shotPath = shot.optString("path", "")
+                    ask = { emit("screenSee", JSONObject().put("id", id).put("path", shotPath).put("question", question)) }
+                } else {
+                    ask = { emit("phoneRequest", JSONObject().put("id", id).put("cmd", req.optString("cmd", "")).put("args", req.optJSONArray("args") ?: org.json.JSONArray())) }
+                }
                 pending[id] = { res -> if (done.compareAndSet(false, true)) { answered.set(true); reply(200, res.toString()) } }
-                emit("phoneRequest", JSONObject().put("id", id).put("cmd", req.optString("cmd", "")).put("args", req.optJSONArray("args") ?: org.json.JSONArray()))
+                ask()
                 val deadline = System.currentTimeMillis() + 110_000
                 while (!answered.get() && System.currentTimeMillis() < deadline) Thread.sleep(150)
                 if (!answered.get() && done.compareAndSet(false, true)) {
