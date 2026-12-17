@@ -103,12 +103,14 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:hardwareAccelerated="true" />
 
-        <!-- Runs inside a process started by Shizuku (shell uid); only Shizuku may bind it -->
+        <!-- Runs inside a process started by Shizuku (shell uid); only Shizuku may bind it.
+             Shizuku instantiates the class itself and hands it over as a Binder, so it is not a Service. -->
         <service
             android:name=".ShellService"
             android:enabled="true"
             android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
+            tools:ignore="Instantiatable" />
 
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
