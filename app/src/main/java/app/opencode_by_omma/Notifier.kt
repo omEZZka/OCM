@@ -142,7 +142,6 @@ object Notifier {
             .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(open(c))
-            .build()
         try { NotificationManagerCompat.from(c).notify(11, b.build()) } catch (_: SecurityException) {}
     }
 

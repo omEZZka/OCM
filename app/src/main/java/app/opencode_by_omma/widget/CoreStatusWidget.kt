@@ -28,15 +28,8 @@ class CoreStatusWidget : AppWidgetProvider() {
         val progress = Prefs.get(context, "widget_progress", "-1").toIntOrNull() ?: -1
 
         views.setTextViewText(R.id.widget_status_title, title)
-        views.setTextViewText(R.id.widget_status_sub, sub)
         views.setTextColor(R.id.widget_status_title, if (running) 0xFFF59E0B.toInt() else 0xFF22C55E.toInt())
-        views.setViewVisibility(R.id.widget_status_progress, if (running) View.VISIBLE else View.GONE)
-        if (progress in 0..100) {
-            views.setProgressBar(R.id.widget_status_progress, 100, progress, false)
-        } else {
-            views.setProgressBar(R.id.widget_status_progress, 0, 0, true)
-        }
-        views.setTextViewText(R.id.widget_status_btn_text, if (running) "Открыть задачу" else "Открыть OpenCode")
+        views.setTextViewText(R.id.widget_status_btn, if (running) "Открыть задачу" else "Открыть Liry")
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

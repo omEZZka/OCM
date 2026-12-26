@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
     private val pathPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onPathPicked(it) }
     private val microphonePerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
+    private val overlayPerm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { emit("perms", JSONObject()) }
     // Android 10: полного доступа к файлам нет, вместо него обычные разрешения на хранилище
     private val storagePerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { emit("perms", JSONObject()) }
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -757,6 +758,12 @@ class MainActivity : ComponentActivity() {
         try { (web.parent as? android.view.ViewGroup)?.removeView(web) } catch (_: Exception) {}
         web.destroy()
         super.onDestroy()
+    }
+
+    private fun checkpointRepo(dir: String): String {
+        val h = java.security.MessageDigest.getInstance("SHA-256").digest(dir.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(16)
+        return "/root/.ocm/checkpoints/p-" + h
     }
 
     private fun openExternal(u: Uri) {
