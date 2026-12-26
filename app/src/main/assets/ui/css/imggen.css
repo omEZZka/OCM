@@ -1,0 +1,37 @@
+/* Картинки в чате: те же плотные поверхности, что у композера и пузырей. */
+html:root[data-theme] .msg.assistant .m-body>.ig-part{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.ig-card{position:relative;width:min(280px,78%);flex:none;overflow:hidden;border-radius:22px;
+  background:var(--fx-bubble,var(--lc-g));color:var(--lc-t);box-shadow:var(--lc-sh2);font-family:var(--lc-font)}
+.ig-dots{position:absolute;inset:0;width:100%;height:100%;color:var(--lc-m);pointer-events:none}
+.ig-pct{position:absolute;left:16px;bottom:14px;font:600 13px var(--lc-mono);color:var(--lc-t);font-variant-numeric:tabular-nums}
+.ig-gen .ig-pct{bottom:20px}
+.ig-bar{position:absolute;left:16px;right:16px;bottom:12px;height:3px;border-radius:999px;background:var(--lc-ln);overflow:hidden}
+.ig-bar i{display:block;height:100%;background:var(--lc-t);transform:scaleX(0);transform-origin:left;transition:transform .5s linear}
+.ig-chip{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);height:34px;box-sizing:border-box;display:flex;align-items:center;gap:8px;
+  padding:0 12px;border-radius:999px;background:var(--bg);font:550 13px var(--lc-font)}
+.ig-chip b{font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ig-chip i{font-style:normal;color:var(--lc-m);flex:none}
+.ig-done{background:var(--fx-bubble,var(--lc-g))}
+.ig-img{display:block;width:100%;height:100%;object-fit:cover}
+.ig-acts{position:absolute;right:8px;top:8px;display:flex;align-items:center;padding:0 2px;border-radius:999px;background:var(--fx-btn,var(--lc-g))}
+.ig-acts button{width:38px;height:38px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--lc-t);display:grid;place-items:center}
+.ig-acts button:active{transform:scale(.92)}
+.ig-acts .ic,.ig-acts svg{width:18px;height:18px}
+html:root[data-theme] .ig-prompt{display:block;width:min(280px,78%);padding:0 8px;border:0;background:none;text-align:left;
+  font:500 13px var(--lc-font);color:var(--lc-m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:22px}
+.ig-fail{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:18px;text-align:center}
+.ig-fail-t{display:flex;align-items:center;gap:8px;font-size:15px}
+.ig-fail-t b{font-weight:600}
+.ig-err-dot{width:7px;height:7px;border-radius:50%;background:var(--lc-no);flex:none}
+.ig-fail>span{font-size:13px;line-height:1.4;color:var(--lc-m);overflow-wrap:anywhere;max-height:4.2em;overflow:hidden}
+/* белая пилюля в обеих темах */
+html:root[data-theme="light"] .ig-retry{background:var(--lc-av);color:var(--lc-t)}
+html:root[data-theme="opencode"] .ig-retry{background:var(--lc-t);color:var(--bg)}
+.ig-retry{height:38px;padding:0 20px;border:0;border-radius:999px;font:600 14px var(--lc-font);box-shadow:var(--lc-sh1);margin-top:4px}
+.ig-retry:active{transform:scale(.96)}
+/* фото от человека: та же карточка, что у сгенерированной картинки, справа в пузыре */
+.ig-user-photo{display:flex;flex-direction:column;align-items:flex-end;gap:6px;width:min(280px,calc(84vw - 56px))}
+.ig-user-card{width:100%;aspect-ratio:4/3;max-height:420px;cursor:pointer}
+.ig-user-cap{width:100%;padding:0 8px;box-sizing:border-box;text-align:left;
+  font:500 13px var(--lc-font);color:var(--lc-m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:22px}
+html:root[data-theme] .msg.user .part.fchips:has(.ig-user-photo){width:100%}

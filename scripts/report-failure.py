@@ -18,7 +18,6 @@ def main():
     if len(content) < 50000:
         summary_text = "### ❌ Complete Gradle Build Log:\n```\n" + content + "\n```\n"
     else:
-        error_lines = [l for l in lines if re.search(r'(?i)error|exception|failed|failure|caused by', l)]
         summary_text = "### ❌ Compiler Errors Found:\n```\n" + "\n".join(error_lines[:80]) + "\n```\n\n"
         summary_text += "### Top of Log:\n```\n" + "\n".join(lines[:60]) + "\n```\n\n"
         summary_text += "### Log Tail:\n```\n" + "\n".join(lines[-80:]) + "\n```\n"

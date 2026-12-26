@@ -6,9 +6,8 @@
     android:background="@drawable/widget_card_bg"
     android:gravity="center"
     android:orientation="vertical"
-    android:padding="13dp">
+    android:padding="12dp">
 
-    <!-- Top search/prompt pill bar (opens composer on click) -->
     <LinearLayout
         android:id="@+id/widget_prompt_input_bar"
         android:layout_width="match_parent"
@@ -16,104 +15,37 @@
         android:background="@drawable/widget_pill_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingEnd="12dp">
+        android:paddingStart="5dp"
+        android:paddingEnd="14dp">
 
-        <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:contentDescription="OpenCode AI"
-            android:src="@drawable/ic_widget_sparkle" />
-
-        <TextView
-            android:id="@+id/widget_prompt_text"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif"
-            android:maxLines="1"
-            android:text="Сообщение в OpenCode…"
-            android:textColor="#A1A1AA"
-            android:textSize="14sp" />
-
-        <ImageView
-            android:layout_width="16dp"
-            android:layout_height="16dp"
-            android:contentDescription="Go"
-            android:src="@drawable/ic_widget_arrow" />
+        <ImageView android:layout_width="36dp" android:layout_height="36dp" android:contentDescription="Liry" android:src="@drawable/widget_liry" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end" android:text="Что сделаем?" android:textColor="@color/w_text" android:textSize="15sp" android:id="@+id/widget_prompt_text" android:layout_weight="1" android:layout_marginStart="10dp"/>
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Liry" android:src="@drawable/ic_widget_arrow" android:tint="@color/w_mut" />
     </LinearLayout>
 
-    <!-- Bottom row of 4 action buttons (Voice, Code, Terminal, Files) -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginTop="10dp"
-        android:gravity="center"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="8dp"
+        android:minHeight="48dp"
         android:orientation="horizontal">
 
-        <LinearLayout
-            android:id="@+id/btn_action_voice"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_btn_bg"
-            android:gravity="center">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="Voice Input"
-                android:src="@drawable/ic_widget_waveform" />
+        <LinearLayout android:id="@+id/btn_action_voice" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp" android:background="@drawable/widget_btn_bg" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Голос" android:src="@drawable/ic_widget_waveform" android:tint="@color/w_text" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:maxLines="1" android:ellipsize="end" android:text="Голос" android:textColor="@color/w_mut" android:textSize="11sp" android:layout_marginTop="3dp"/>
         </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/btn_action_chat"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_btn_bg"
-            android:gravity="center">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="New Code Session"
-                android:src="@drawable/ic_widget_code" />
+        <LinearLayout android:id="@+id/btn_action_chat" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp" android:background="@drawable/widget_btn_bg" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Чат" android:src="@drawable/ic_widget_chat" android:tint="@color/w_text" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:maxLines="1" android:ellipsize="end" android:text="Чат" android:textColor="@color/w_mut" android:textSize="11sp" android:layout_marginTop="3dp"/>
         </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/btn_action_term"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_btn_bg"
-            android:gravity="center">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="Terminal"
-                android:src="@drawable/ic_widget_terminal" />
+        <LinearLayout android:id="@+id/btn_action_term" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp" android:background="@drawable/widget_btn_bg" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Терминал" android:src="@drawable/ic_widget_terminal" android:tint="@color/w_text" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:maxLines="1" android:ellipsize="end" android:text="Терминал" android:textColor="@color/w_mut" android:textSize="11sp" android:layout_marginTop="3dp"/>
         </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/btn_action_files"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:background="@drawable/widget_btn_bg"
-            android:gravity="center">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:contentDescription="Files"
-                android:src="@drawable/ic_widget_folder" />
+        <LinearLayout android:id="@+id/btn_action_files" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/widget_btn_bg" android:gravity="center" android:orientation="vertical">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp" android:contentDescription="Файлы" android:src="@drawable/ic_widget_folder" android:tint="@color/w_text" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif" android:maxLines="1" android:ellipsize="end" android:text="Файлы" android:textColor="@color/w_mut" android:textSize="11sp" android:layout_marginTop="3dp"/>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

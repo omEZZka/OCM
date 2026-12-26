@@ -1,0 +1,301 @@
+/* Liry 2D avatar in the top header: round window centered in #top,
+   menu/tokens left, status button right, name+status pill overlapping
+   the bottom of the circle and hanging slightly over the content,
+   like the reference. Gray-black-silver palette, no emoji. */
+
+#top.liry-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  min-height: 78px;
+  padding: 14px 14px 4px;
+}
+#top.liry-top .top-left-box {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+}
+#top.liry-top .top-menu-btn { flex: none; }
+#top.liry-top .top-tokens-btn {
+  min-width: 0;
+  max-width: 100%;
+}
+#top.liry-top .top-tokens-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#top.liry-top .top-status-btn { justify-self: end; }
+
+.liry {
+  --liry-size: clamp(60px, 17vw, 72px);
+  position: relative;
+  justify-self: center;
+  width: var(--liry-size);
+  height: var(--liry-size);
+  margin-bottom: -12px; /* circle + pill hang over the content below */
+  z-index: 11;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.liry-ring {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  padding: 2px;
+  background: linear-gradient(145deg, #fafafa 0%, #a1a1aa 34%, #52525b 58%, #d4d4d8 82%, #3f3f46 100%);
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.42),
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    inset 0 1px 1px rgba(255, 255, 255, 0.65);
+}
+html[data-theme="light"] .liry-ring {
+  box-shadow:
+    0 10px 22px rgba(24, 24, 27, 0.22),
+    0 2px 6px rgba(24, 24, 27, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.8);
+}
+
+.liry-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #fff; /* avatar art is on white; zoomed-out media blends in */
+  box-shadow: inset 0 0 0 1px rgba(24, 24, 27, 0.14);
+}
+/* glass highlight */
+.liry-inner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(58% 42% at 30% 16%, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.liry-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 42%;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.liry-poster { z-index: 1; }
+.liry-art {
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.liry-art.on {
+  opacity: 1;
+  animation: liryBob 3.4s ease-in-out infinite alternate;
+}
+.liry-video {
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.liry-video.on { opacity: 1; }
+
+/* картинки уже подогнаны под круг: чуть крупнее единицы, чтобы покачивание не открывало край */
+@keyframes liryBob {
+  from { transform: scale(1.02) translateY(1px) rotate(-0.4deg); }
+  to   { transform: scale(1.035) translateY(-1px) rotate(0.4deg); }
+}
+
+/* thinking: slower, deeper head-tilt sway than the generic art bob —
+   same still in the header circle and on the voice-chat screen */
+.liry[data-state="thinking"] .liry-art.on,
+.vc[data-liry="thinking"] .vc-liry-art.on {
+  animation: liryThink 2.6s ease-in-out infinite alternate;
+}
+@keyframes liryThink {
+  from { transform: scale(1.04) translateY(1px) rotate(-1.15deg); }
+  to   { transform: scale(1.05) translateY(-1px) rotate(0.9deg); }
+}
+.vc[data-liry="thinking"] .vc-liry-ring { animation: liryRingPulse 1.9s ease-in-out infinite; }
+
+/* floating "?" + gear glass discs around the circle, thinking only */
+.liry-think-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+.liry-think-q, .liry-think-gear {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #f4f4f5;
+  background: rgba(24, 24, 27, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+.liry-think-q { left: -8px; top: -5px; width: 18px; height: 18px; }
+.liry-think-q svg { width: 11.5px; height: 11.5px; display: block; }
+.liry-think-gear { right: -9px; top: 7px; width: 15px; height: 15px; }
+.liry-think-gear svg { width: 10px; height: 10px; display: block; }
+.liry[data-state="thinking"] .liry-think-q,
+.liry[data-state="thinking"] .liry-think-gear,
+.vc[data-liry="thinking"] .liry-think-q,
+.vc[data-liry="thinking"] .liry-think-gear { opacity: 1; }
+.liry[data-state="thinking"] .liry-think-q,
+.vc[data-liry="thinking"] .liry-think-q { animation: liryThinkFloat 2.2s ease-in-out infinite alternate; }
+.liry[data-state="thinking"] .liry-think-gear,
+.vc[data-liry="thinking"] .liry-think-gear { animation: liryThinkFloat 2.2s ease-in-out -1.1s infinite alternate-reverse; }
+@keyframes liryThinkFloat {
+  from { transform: translateY(1.6px) rotate(-5deg); }
+  to   { transform: translateY(-2.4px) rotate(5deg); }
+}
+.liry[data-state="thinking"] .liry-think-gear svg,
+.vc[data-liry="thinking"] .liry-think-gear svg { animation: liryGearSpin 3.4s linear infinite; }
+@keyframes liryGearSpin { to { transform: rotate(360deg); } }
+
+/* activity badge: detailed SVG in a glass disc, bottom-right of the circle */
+.liry-badge {
+  position: absolute;
+  right: -6px;
+  bottom: 7px;
+  z-index: 7;
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #f4f4f5;
+  background: rgba(24, 24, 27, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: width 0.25s ease, height 0.25s ease, background 0.25s ease;
+}
+.liry-badge svg { width: 13.5px; height: 13.5px; display: block; }
+.liry[data-state="idle"] .liry-badge {
+  width: 13px;
+  height: 13px;
+  right: 2px;
+  bottom: 5px;
+  color: #d4d4d8;
+  background: rgba(63, 63, 70, 0.92);
+}
+.liry[data-state="idle"] .liry-badge svg { width: 7px; height: 7px; }
+.liry-badge.pop { animation: liryBadgePop 0.38s cubic-bezier(0.34, 1.56, 0.64, 1); }
+/* thinking badge is a gear: turn it slowly while she thinks */
+.liry[data-state="thinking"] .liry-badge svg { animation: liryGearSpin 3.4s linear infinite; }
+@keyframes liryBadgePop {
+  0% { transform: scale(0.4); }
+  60% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+/* name + status pill overlapping the bottom of the circle */
+.liry-pill {
+  position: absolute;
+  left: 50%;
+  bottom: -12px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  max-width: min(52vw, 200px);
+  padding: 3px 11px 4px;
+  border-radius: 999px;
+  background: var(--card);
+  background: color-mix(in srgb, var(--card) 84%, transparent);
+  border: 1px solid var(--line2);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(10px) saturate(1.25);
+  -webkit-backdrop-filter: blur(10px) saturate(1.25);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.liry-name { font-weight: 700; letter-spacing: 0.01em; }
+.liry-sep { color: var(--mut); }
+.liry-status {
+  color: var(--mut);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.liry-pill.pop { animation: liryPillPop 0.38s cubic-bezier(0.34, 1.4, 0.64, 1); }
+@keyframes liryPillPop {
+  0% { transform: translateX(-50%) translateY(3px) scale(0.92); }
+  100% { transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+/* state motion on the ring */
+.liry[data-state="search"] .liry-ring,
+.liry[data-state="code"] .liry-ring,
+.liry[data-state="terminal"] .liry-ring,
+.liry[data-state="files"] .liry-ring,
+.liry[data-state="connector"] .liry-ring,
+.liry[data-state="helpers"] .liry-ring,
+.liry[data-state="working"] .liry-ring,
+.liry[data-state="thinking"] .liry-ring,
+.liry[data-state="retry"] .liry-ring {
+  animation: liryRingPulse 1.9s ease-in-out infinite;
+}
+@keyframes liryRingPulse {
+  0%, 100% {
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42), 0 0 0 0 rgba(212, 212, 216, 0.34),
+      inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  }
+  50% {
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42), 0 0 0 6px rgba(212, 212, 216, 0),
+      inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  }
+}
+.liry[data-state="listening"] .liry-ring,
+.liry[data-state="speaking"] .liry-ring {
+  animation: liryBreathe 2.4s ease-in-out infinite;
+}
+@keyframes liryBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+.liry[data-state="done"] .liry-ring { animation: liryDonePop 0.65s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes liryDonePop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.09) rotate(-1.2deg); }
+  100% { transform: scale(1); }
+}
+.liry[data-state="error"] .liry-ring {
+  background: linear-gradient(145deg, #a1a1aa, #3f3f46 55%, #71717a);
+  filter: saturate(0.4);
+}
+.liry[data-state="error"] .liry-badge { background: rgba(39, 39, 42, 0.94); }
+
+@media (max-width: 360px) {
+  .liry { --liry-size: 58px; }
+  .liry-pill { font-size: 11px; padding: 2px 9px 3px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liry-art.on, .liry-ring, .liry-badge.pop, .liry-pill.pop,
+  .liry[data-state="thinking"] .liry-art.on,
+  .vc[data-liry="thinking"] .vc-liry-art.on,
+  .vc[data-liry="thinking"] .vc-liry-ring,
+  .liry-think-q, .liry-think-gear, .liry-think-gear svg,
+  .liry[data-state="thinking"] .liry-badge svg { animation: none !important; }
+  .liry-art, .liry-video, .liry-think-q, .liry-think-gear { transition: none; }
+}

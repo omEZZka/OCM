@@ -1,0 +1,637 @@
+/* ==========================================================================
+   OCM · Liquid Glass design layer (загружается последним, переопределяет
+   app.css). Эталон: скриншоты мессенджер-чата с Лирой — светлая
+   монохромная палитра, плавающие стеклянные капсулы, крупные радиусы.
+   Плюс подключениеLiquidGlass через data-glass в app.js.
+   ========================================================================== */
+
+/* ---------- 1. Токены дизайна ---------- */
+:root {
+  --gl-r-xl: 34px;
+  --gl-r-lg: 28px;
+  --gl-r-md: 22px;
+  --gl-r-sm: 16px;
+  --gl-blur: blur(16px) saturate(1.55);
+  --gl-blur-strong: blur(26px) saturate(1.8);
+  --gl-ease: cubic-bezier(0.32, 0.72, 0.24, 1);
+  --gl-spring: cubic-bezier(0.34, 1.45, 0.5, 1);
+}
+html[data-theme="light"], :root {
+  --gl-bg: #f1f2f5;
+  --gl-bg2: #e9eaee;
+  --gl-surface: rgba(255, 255, 255, 0.66);
+  --gl-surface-2: rgba(255, 255, 255, 0.84);
+  --gl-solid: #ffffff;
+  --gl-fg: #101013;
+  --gl-mut: #87878e;
+  --gl-line: rgba(16, 16, 19, 0.075);
+  --gl-line2: rgba(16, 16, 19, 0.14);
+  --gl-shadow: 0 10px 30px rgba(15, 18, 30, 0.10), 0 1px 2px rgba(15, 18, 30, 0.07);
+  --gl-shadow-float: 0 14px 38px rgba(15, 18, 30, 0.16), 0 2px 6px rgba(15, 18, 30, 0.08);
+  --gl-shadow-deep: 0 24px 60px rgba(15, 18, 30, 0.22);
+  --gl-btn-dark: #1d1d21;
+  --gl-btn-dark-fg: #ffffff;
+  --gl-link: #1b66f2;
+  --gl-blob-1: rgba(226, 228, 235, 0.9);
+  --gl-blob-2: rgba(214, 218, 226, 0.7);
+  --gl-blob-3: rgba(240, 240, 244, 0.9);
+  --gl-user-bubble: #202024;
+  --gl-user-bubble-fg: #f7f7f8;
+  --gl-assist-bubble: rgba(255, 255, 255, 0.78);
+  --gl-danger: #c0152f;
+}
+html[data-theme="opencode"] {
+  --gl-bg: #0d0d10;
+  --gl-bg2: #131317;
+  --gl-surface: rgba(30, 30, 36, 0.62);
+  --gl-surface-2: rgba(36, 36, 43, 0.78);
+  --gl-solid: #1c1c21;
+  --gl-fg: #f4f4f6;
+  --gl-mut: #8e8e96;
+  --gl-line: rgba(255, 255, 255, 0.09);
+  --gl-line2: rgba(255, 255, 255, 0.16);
+  --gl-shadow: 0 10px 30px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --gl-shadow-float: 0 14px 38px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --gl-shadow-deep: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --gl-btn-dark: #f4f4f6;
+  --gl-btn-dark-fg: #101013;
+  --gl-link: #6aa5ff;
+  --gl-blob-1: rgba(38, 38, 46, 0.85);
+  --gl-blob-2: rgba(30, 30, 38, 0.8);
+  --gl-blob-3: rgba(26, 26, 32, 0.9);
+  --gl-user-bubble: #3a3a42;
+  --gl-user-bubble-fg: #f7f7f8;
+  --gl-assist-bubble: rgba(36, 36, 43, 0.72);
+  --gl-danger: #ff5c6c;
+}
+
+/* ---------- 2. Фон: мягкие пятна, чтобы стеклу было что преломлять ---------- */
+#app {
+  background:
+    radial-gradient(52vw 38vh at 88% -6%, var(--gl-blob-1) 0%, transparent 62%),
+    radial-gradient(60vw 42vh at -14% 24%, var(--gl-blob-2) 0%, transparent 58%),
+    radial-gradient(70vw 46vh at 52% 108%, var(--gl-blob-3) 0%, transparent 64%),
+    var(--gl-bg) !important;
+  background-attachment: fixed !important;
+}
+.pane { background: transparent !important; }
+#top, #bottom-bar, #banner { background: transparent !important; }
+
+/* ---------- 3. Шапка: плавающие стеклянные капсулы ---------- */
+.liry { pointer-events: auto; cursor: pointer; }
+.liry-slot {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+#top {
+  padding: calc(var(--sai-t) + 10px) 14px 6px !important;
+  min-height: 64px !important;
+}
+#top.liry-top { min-height: 84px; padding-bottom: 10px; }
+
+.top-menu-btn, .top-status-btn, .top-right-pill .pill-ibtn {
+  width: 44px !important;
+  height: 44px !important;
+  border-radius: 999px !important;
+  color: var(--gl-fg) !important;
+  background: var(--gl-surface) !important;
+  -webkit-backdrop-filter: var(--gl-blur) !important;
+  backdrop-filter: var(--gl-blur) !important;
+  border: 1px solid var(--gl-line) !important;
+  box-shadow: var(--gl-shadow) !important;
+  transition: transform 0.22s var(--gl-spring), background 0.18s, box-shadow 0.18s !important;
+}
+.top-menu-btn:active, .top-status-btn:active, .top-right-pill .pill-ibtn:active {
+  transform: scale(0.9) !important;
+  background: var(--gl-surface-2) !important;
+}
+.top-menu-btn .ic, .top-status-btn .ic, .top-right-pill .ic { width: 21px; height: 21px; }
+
+/* стеклянная капсула справа: голос + ещё */
+.top-right-pill {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: var(--gl-surface);
+  -webkit-backdrop-filter: var(--gl-blur);
+  backdrop-filter: var(--gl-blur);
+  border: 1px solid var(--gl-line);
+  box-shadow: var(--gl-shadow);
+  transition: transform 0.22s var(--gl-spring), box-shadow 0.2s;
+}
+.top-right-pill:active { transform: scale(0.96); }
+.top-right-pill .pill-ibtn {
+  border: none !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  width: 38px !important;
+  height: 38px !important;
+}
+.top-right-pill .pill-ibtn:active { background: var(--gl-line) !important; }
+.top-right-pill .pill-sep {
+  width: 1px; height: 18px; background: var(--gl-line2); margin: 0 1px; flex: none;
+}
+/* бейджи активности поверх кнопки меню */
+.top-menu-btn.has-busy::after, .top-menu-btn.has-unread::after { top: 6px; right: 6px; }
+
+/* токены больше не в шапке (техно-мусор) — прячет любой остаток */
+.top-tokens-btn { display: none !important; }
+
+/* ---------- 4. Нижняя панель: стеклянная капсула-навигация ---------- */
+#bottom-bar {
+  padding: 0 14px calc(var(--sai-b) + 12px) !important;
+  gap: 0 !important;
+}
+.glass-tabs {
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  padding: 8px 10px;
+  border-radius: 30px;
+  background: var(--gl-surface);
+  -webkit-backdrop-filter: var(--gl-blur-strong);
+  backdrop-filter: var(--gl-blur-strong);
+  border: 1px solid var(--gl-line);
+  box-shadow: var(--gl-shadow-float);
+  position: relative;
+  animation: glRise 0.5s var(--gl-ease) both;
+}
+.glass-tab {
+  position: relative;
+  flex: 1 1 0;
+  height: 46px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 20px;
+  color: var(--gl-mut);
+  background: transparent;
+  border: none;
+  transition: color 0.2s, transform 0.25s var(--gl-spring), background 0.2s;
+  -webkit-tap-highlight-color: transparent;
+}
+.glass-tab .ic { width: 23px; height: 23px; transition: transform 0.25s var(--gl-spring); }
+.glass-tab:active { transform: scale(0.88); }
+.glass-tab.active { color: var(--gl-fg); }
+.glass-tab.active .ic { transform: scale(1.06); }
+.glass-tab .tab-dot {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 4.5px; height: 4.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: translateX(-50%) scale(0.3);
+  transition: opacity 0.2s, transform 0.25s var(--gl-spring);
+}
+.glass-tab.active .tab-dot { opacity: 0.85; transform: translateX(-50%) scale(1); }
+.glass-tab .tab-badge {
+  position: absolute;
+  top: 5px; right: 12%;
+  min-width: 8px; height: 8px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: var(--gl-danger);
+  border: 1.5px solid var(--gl-solid);
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 0.2s, transform 0.3s var(--gl-spring);
+}
+.glass-tab .tab-badge.show { opacity: 1; transform: scale(1); }
+/* без LiquidGlass капля-индикатор всё равно есть — мягкая подсветка */
+.glass-tab.active::before {
+  content: '';
+  position: absolute;
+  inset: 3px 14%;
+  border-radius: 18px;
+  background: var(--gl-line);
+  z-index: -1;
+}
+
+/* ---------- 5. Композер: стеклянная капсула ввода ---------- */
+#composer { padding: 0 12px calc(var(--sai-b) + 8px) !important; }
+.cbox {
+  background: var(--gl-surface-2) !important;
+  -webkit-backdrop-filter: var(--gl-blur-strong) !important;
+  backdrop-filter: var(--gl-blur-strong) !important;
+  border: 1px solid var(--gl-line) !important;
+  border-radius: var(--gl-r-xl) !important;
+  padding: 16px 18px 12px !important;
+  box-shadow: var(--gl-shadow-float) !important;
+  transition: box-shadow 0.25s var(--gl-ease), transform 0.25s var(--gl-ease), border-color 0.2s !important;
+}
+.cbox:focus-within {
+  box-shadow: var(--gl-shadow-deep) !important;
+  border-color: var(--gl-line2) !important;
+  transform: translateY(-1px);
+}
+.cbox textarea { font-size: 15.5px !important; padding: 2px 2px 12px !important; }
+.attach-btn {
+  width: 40px !important; height: 40px !important;
+  color: var(--gl-fg) !important;
+  background: var(--gl-line) !important;
+  border-radius: 999px !important;
+  transition: transform 0.22s var(--gl-spring), background 0.18s !important;
+}
+.attach-btn:active { transform: scale(0.88); background: var(--gl-line2) !important; }
+.hud-pill {
+  background: var(--gl-line) !important;
+  border: 1px solid transparent !important;
+  height: 36px !important;
+  border-radius: 999px !important;
+  padding: 0 13px !important;
+  font-weight: 600 !important;
+}
+.hud-pill:active { background: var(--gl-line2) !important; }
+.hud-icon-btn {
+  width: 40px !important; height: 40px !important;
+  border-radius: 999px !important;
+  color: var(--gl-fg) !important;
+  background: var(--gl-line) !important;
+  transition: transform 0.22s var(--gl-spring), background 0.18s !important;
+}
+.hud-icon-btn:active { transform: scale(0.88); background: var(--gl-line2) !important; }
+#send, #send:disabled {
+  width: 44px !important; height: 44px !important;
+  border-radius: 999px !important;
+  background: var(--gl-btn-dark) !important;
+  color: var(--gl-btn-dark-fg) !important;
+  box-shadow: 0 6px 16px rgba(16, 16, 19, 0.25);
+  transition: transform 0.25s var(--gl-spring), opacity 0.2s, box-shadow 0.2s !important;
+}
+#send:active { transform: scale(0.86) !important; }
+#send:disabled { opacity: 0.35; box-shadow: none; }
+#send .ic { width: 21px; height: 21px; }
+
+/* ---------- 6. Чат в формате мессенджера ---------- */
+#msgs { padding: 6px 14px 10px !important; }
+.msg { margin: 0 0 16px !important; animation: glMsgIn 0.34s var(--gl-ease) both; }
+.msg.assistant { display: flex; flex-direction: column; align-items: stretch; }
+.msg.user { display: flex; flex-direction: column; align-items: flex-end; }
+.msg.user .m-body {
+  background: var(--gl-user-bubble) !important;
+  color: var(--gl-user-bubble-fg) !important;
+  border: none !important;
+  border-radius: 26px 26px 8px 26px !important;
+  padding: 13px 17px !important;
+  max-width: 86% !important;
+  box-shadow: var(--gl-shadow) !important;
+}
+.msg.assistant .m-body > .part.p-text,
+.msg.assistant .m-body > .part.think {
+  background: var(--gl-assist-bubble) !important;
+  -webkit-backdrop-filter: var(--gl-blur) !important;
+  backdrop-filter: var(--gl-blur) !important;
+  border: 1px solid var(--gl-line) !important;
+  border-radius: 26px 26px 26px 8px !important;
+  padding: 14px 17px !important;
+  box-shadow: var(--gl-shadow) !important;
+}
+/* остальные части ответа (тулзы, диффы, карточки) — мягкие карточки */
+.msg.assistant .m-body > .part:not(.p-text):not(.think) {
+  background: var(--gl-assist-bubble);
+  -webkit-backdrop-filter: var(--gl-blur);
+  backdrop-filter: var(--gl-blur);
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-lg);
+  box-shadow: var(--gl-shadow);
+}
+.msg.assistant .m-body > .part:not(.p-text):not(.think) > .tool-head,
+.msg.assistant .m-body > .part:not(.p-text):not(.think) > .tool-body { border-radius: inherit; }
+.msg.user .m-meta { justify-content: flex-end; }
+.m-meta { margin-top: 7px !important; padding: 0 6px; }
+
+/* ---------- 7. Листы, карточки настроек, тосты ---------- */
+.sheet {
+  background: var(--gl-solid) !important;
+  border-radius: var(--gl-r-xl) var(--gl-r-xl) 0 0 !important;
+  box-shadow: var(--gl-shadow-deep) !important;
+}
+.sheet.drawer { border-radius: 0 var(--gl-r-xl) var(--gl-r-xl) 0 !important; }
+.sh-root.on .sheet { animation: glSheetUp 0.38s var(--gl-ease) both; }
+.sh-back { background: rgba(10, 10, 14, 0.32) !important; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.settings-card {
+  background: var(--gl-surface) !important;
+  -webkit-backdrop-filter: var(--gl-blur) !important;
+  backdrop-filter: var(--gl-blur) !important;
+  border: 1px solid var(--gl-line) !important;
+  border-radius: var(--gl-r-lg) !important;
+  box-shadow: var(--gl-shadow) !important;
+}
+.settings-row { border-radius: var(--gl-r-md); }
+#toast {
+  background: var(--gl-btn-dark) !important;
+  color: var(--gl-btn-dark-fg) !important;
+  border-radius: 999px !important;
+  padding: 12px 20px !important;
+  box-shadow: var(--gl-shadow-float) !important;
+  animation: glToastIn 0.35s var(--gl-spring) both;
+}
+.btn {
+  border-radius: 999px !important;
+  font-weight: 600 !important;
+  transition: transform 0.22s var(--gl-spring), background 0.18s, box-shadow 0.2s !important;
+}
+.btn:active { transform: scale(0.95); }
+.btn.pri { background: var(--gl-btn-dark) !important; color: var(--gl-btn-dark-fg) !important; }
+.btn.pri .ic { color: inherit; }
+
+/* ---------- 8. Лента новостей ---------- */
+#pane-news { padding: 0 0 8px; }
+.news-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 4px;
+}
+.news-title {
+  font-size: clamp(26px, 7vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--gl-fg);
+  margin: 0;
+}
+.news-head .grow { flex: 1; }
+.news-plus {
+  width: 44px; height: 44px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--gl-btn-dark-fg);
+  background: var(--gl-btn-dark);
+  border: none;
+  box-shadow: var(--gl-shadow-float);
+  transition: transform 0.25s var(--gl-spring), box-shadow 0.2s;
+}
+.news-plus:active { transform: scale(0.88) rotate(90deg); }
+.news-plus .ic { width: 22px; height: 22px; }
+.news-list {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.news-card {
+  background: var(--gl-surface-2);
+  -webkit-backdrop-filter: var(--gl-blur);
+  backdrop-filter: var(--gl-blur);
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-xl);
+  box-shadow: var(--gl-shadow);
+  overflow: hidden;
+  animation: glMsgIn 0.4s var(--gl-ease) both;
+  transition: transform 0.25s var(--gl-ease);
+}
+.news-card:active { transform: scale(0.985); }
+.news-cover {
+  width: 100%;
+  max-height: 240px;
+  object-fit: cover;
+  display: block;
+  border-radius: 0;
+}
+.news-body { padding: 16px 18px 14px; }
+.news-title-post {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: var(--gl-fg);
+  margin: 0 0 8px;
+}
+.news-text {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--gl-fg);
+  opacity: 0.88;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.news-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--gl-mut);
+  font-size: 12px;
+}
+.news-meta .news-ava {
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--gl-line2);
+  background: var(--gl-bg2);
+  display: grid; place-items: center;
+}
+.news-meta .news-ava .ic { width: 12px; height: 12px; color: var(--gl-mut); }
+.news-empty {
+  margin: 40px 24px;
+  text-align: center;
+  color: var(--gl-mut);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.news-empty b { display: block; color: var(--gl-fg); font-size: 17px; margin-bottom: 6px; }
+/* форма поста */
+.news-form { display: flex; flex-direction: column; gap: 12px; }
+.news-form input[type="text"], .news-form textarea {
+  width: 100%;
+  border: 1px solid var(--gl-line);
+  background: var(--gl-bg2);
+  border-radius: var(--gl-r-md);
+  padding: 13px 16px;
+  font-size: 15px;
+  color: var(--gl-fg);
+  outline: none;
+  font-family: inherit;
+}
+.news-form textarea { min-height: 150px; resize: vertical; line-height: 1.55; }
+.news-form input:focus, .news-form textarea:focus { border-color: var(--gl-line2); background: var(--gl-solid); }
+.news-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1.5px dashed var(--gl-line2);
+  border-radius: var(--gl-r-md);
+  padding: 13px 16px;
+  color: var(--gl-mut);
+  font-size: 14px;
+  cursor: pointer;
+  background: transparent;
+  transition: background 0.18s, border-color 0.18s;
+}
+.news-pick:active { background: var(--gl-line); }
+.news-pick img {
+  width: 52px; height: 52px;
+  border-radius: var(--gl-r-sm);
+  object-fit: cover;
+  max-width: none;
+}
+
+/* ---------- 9. Профиль/админка ---------- */
+.ava-circle {
+  width: 44px; height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--gl-bg2);
+  border: 1px solid var(--gl-line2);
+  display: grid; place-items: center;
+  overflow: hidden;
+  flex: none;
+}
+.ava-circle .ic { width: 20px; height: 20px; color: var(--gl-mut); }
+.ava-circle.lg { width: 64px; height: 64px; }
+.ava-circle.lg .ic { width: 28px; height: 28px; }
+.profile-row { cursor: pointer; }
+.admin-badge {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gl-btn-dark);
+  background: var(--gl-line);
+  border-radius: 999px;
+  padding: 3px 8px;
+  margin-top: 3px;
+}
+html[data-theme="light"] .admin-badge { background: rgba(27, 102, 242, 0.12); color: #1b66f2; }
+.admin-sheet-title { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 800; letter-spacing: -0.01em; }
+.admin-sheet-title .ic { width: 22px; height: 22px; color: #1b66f2; }
+.admin-hint { font-size: 12.5px; color: var(--gl-mut); line-height: 1.5; margin: 2px 0 10px; }
+
+/* ---------- 10. Онбординг (boot) на стекле ---------- */
+#boot {
+  background:
+    radial-gradient(60vw 40vh at 90% 0%, var(--gl-blob-1) 0%, transparent 60%),
+    radial-gradient(70vw 46vh at 0% 100%, var(--gl-blob-2) 0%, transparent 62%),
+    var(--gl-bg) !important;
+}
+#boot .center {
+  width: min(92vw, 400px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  animation: glRise 0.5s var(--gl-ease) both;
+}
+#boot .glass-card {
+  background: var(--gl-surface-2);
+  -webkit-backdrop-filter: var(--gl-blur-strong);
+  backdrop-filter: var(--gl-blur-strong);
+  border: 1px solid var(--gl-line);
+  border-radius: var(--gl-r-xl);
+  box-shadow: var(--gl-shadow-float);
+  padding: 22px 20px;
+}
+#boot h1.bt-title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 4px 0 6px;
+  color: var(--gl-fg);
+  text-align: center;
+}
+#boot .bt-sub { color: var(--gl-mut); font-size: 14px; line-height: 1.55; text-align: center; margin: 0 6px 6px; }
+.lang-seg {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+.lang-seg button {
+  flex: 1;
+  height: 52px;
+  border-radius: var(--gl-r-md);
+  border: 1.5px solid var(--gl-line);
+  background: transparent;
+  color: var(--gl-fg);
+  font-size: 15.5px;
+  font-weight: 650;
+  font-family: inherit;
+  transition: transform 0.22s var(--gl-spring), background 0.18s, border-color 0.18s, color 0.18s;
+}
+.lang-seg button:active { transform: scale(0.96); }
+.lang-seg button.on {
+  border-color: var(--gl-fg);
+  background: var(--gl-btn-dark);
+  color: var(--gl-btn-dark-fg);
+}
+.boot-progress-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--gl-mut);
+  margin: 10px 2px 6px;
+}
+.boot-progress-label b { color: var(--gl-fg); font-weight: 650; }
+
+/* ---------- 11. Жестовая плашка и прочая мелочь ---------- */
+.stuck-banner {
+  background: var(--gl-surface-2) !important;
+  -webkit-backdrop-filter: var(--gl-blur) !important;
+  backdrop-filter: var(--gl-blur) !important;
+  border: 1px solid var(--gl-line) !important;
+  border-radius: var(--gl-r-lg) !important;
+  box-shadow: var(--gl-shadow) !important;
+}
+
+/* ---------- 12. Анимации ---------- */
+@keyframes glRise {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes glSheetUp {
+  from { transform: translateY(46px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes glMsgIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes glToastIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.9); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes glRipple {
+  0% { opacity: 0.9; transform: scale(0.5); }
+  100% { opacity: 0; transform: scale(2.1); }
+}
+@keyframes glPillGlow {
+  0%, 100% { box-shadow: var(--gl-shadow); }
+  50% { box-shadow: var(--gl-shadow-float); }
+}
+/* появление шапки и переключение вкладок */
+#top .top-menu-btn, #top .top-right-pill, #top .liry { animation: glRise 0.45s var(--gl-ease) both; }
+#top .top-right-pill { animation-delay: 0.05s; }
+#top .liry { animation-delay: 0.03s; }
+.pane.show > * { animation: glRise 0.32s var(--gl-ease) both; }
+.pane.show > *:nth-child(2) { animation-delay: 0.03s; }
+.pane.show > *:nth-child(3) { animation-delay: 0.06s; }
+
+@media (prefers-reduced-motion: reduce) {
+  #top .top-menu-btn, #top .top-right-pill, #top .liry,
+  .glass-tabs, .glass-tab, .msg, .news-card, .sheet, #toast,
+  .pane.show > * { animation: none !important; }
+}
+
+/* ---------- 13. Широкий экран ---------- */
+@media (min-width: 820px) {
+  .glass-tabs { max-width: 460px; }
+  .news-list { max-width: 720px; align-self: center; width: 100%; }
+  .news-head { max-width: 720px; margin: 0 auto; width: 100%; }
+}

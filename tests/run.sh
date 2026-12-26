@@ -6,6 +6,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export UITEST_DIR="$(mktemp -d)"; export SHOTS="${SHOTS:-$UITEST_DIR}"
 cp -r "$ROOT/app/src/main/assets/ui/." "$UITEST_DIR/"
 cd "$UITEST_DIR"; mkdir -p vendor icons/files
+# Chromium requests a site icon on HTTP. The app uses a native adaptive icon in WebView.
+sed -i 's|<head>|<head><link rel="icon" href="data:,">|' index.html
 echo 'window.DOMPurify={sanitize:s=>s};' > vendor/purify.js
 cat > vendor/marked.js <<'JS'
 (function(){const e=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -15,4 +17,6 @@ echo "window.hljs={getLanguage:()=>false,highlightElement(){},highlight:(t)=>({v
 echo "window.Terminal=class{constructor(){this.cols=80;this.rows=24}open(){}loadAddon(){}onData(f){}onResize(){}write(d){window.__termOut=(window.__termOut||'')+(typeof d==='string'?d:'')}reset(){}focus(){}};" > vendor/xterm.js
 echo "window.FitAddon={FitAddon:class{fit(){}}};" > vendor/addon-fit.js
 : > vendor/xterm.css; echo '["python","folder","document","markdown"]' > icons/files/index.json
+python3 "$ROOT/tests/imggen_e2e.py"
+python3 "$ROOT/tests/snow_e2e.py"
 python3 "$ROOT/tests/e2e.py"

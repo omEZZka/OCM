@@ -9,6 +9,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import kotlin.math.PI
@@ -22,6 +23,31 @@ object Notifier {
     const val MEDIA = "media"
     const val IP_ROTATE = "ip_rotate"
 
+    /**
+     * True while the full-screen voice chat is open (set from JS via OC.setVoiceChatActive).
+     * The user is already looking at the conversation and hearing the answer, so event
+     * notifications and chimes would only talk over the voice: [event] and [beep] drop
+     * everything while this is set, with no queue to replay after the chat closes.
+     * The ongoing foreground-service notification ([runtime]/[updateRuntime]) is not affected.
+     */
+    @Volatile var voiceChatActive = false
+        private set
+
+    fun setVoiceChatActive(c: Context, active: Boolean) {
+        voiceChatActive = active
+        Log.i("OCM-NOTIFY", "voiceChatActive=$active")
+        if (active) {
+            // Clear event notifications posted just before the chat opened, so the shade
+            // does not greet the user with stale "done/action/quota" entries afterwards.
+            try {
+                val nm = NotificationManagerCompat.from(c)
+                listOf(DONE, ACTION, QUOTA).forEach { nm.cancel(eventId(it)) }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun eventId(kind: String) = 10 + kind.hashCode() % 1000
+
     fun ensureChannels(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("runtime", "Фоновая служба", NotificationManager.IMPORTANCE_LOW))
@@ -31,20 +57,15 @@ object Notifier {
         }
     }
 
-    private fun open(c: Context, sessionId: String = "") = PendingIntent.getActivity(
-        c,
-        if (sessionId.isEmpty()) 0 else sessionId.hashCode(),
-        Intent(c, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("widget_action", "open_chat")
-            .putExtra("widget_session", sessionId),
+    private fun open(c: Context) = PendingIntent.getActivity(
+        c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
     fun runtime(c: Context, text: String): Notification =
         NotificationCompat.Builder(c, "runtime")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("OpenCode")
+            .setSmallIcon(R.drawable.ic_stat_liry)
+            .setContentTitle("Liry Code")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(open(c))
@@ -56,28 +77,23 @@ object Notifier {
 
     private var lastProgress = 0L
 
-    /**
-     * Live progress of a multimodal run: "role 2 of 4" plus a determinate bar. Uses its own low
-     * importance notification id so it never replaces the "needs action" one, and is throttled
-     * because role transitions can be frequent.
-     */
+    /** Live progress of a multimodal run: "role 2 of 4" plus a determinate bar. */
     fun progress(c: Context, phase: String, done: Int, total: Int, sessionId: String = "") {
         val now = System.currentTimeMillis()
         if (now - lastProgress < 900 && done < total) return
         lastProgress = now
         if (total <= 0) { cancelProgress(c); return }
-        val id = 9
         val text = if (phase.isNotEmpty()) "$phase · $done/$total" else "$done/$total"
         val b = NotificationCompat.Builder(c, DONE)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(c.getString(R.string.notif_mm_title))
+            .setSmallIcon(R.drawable.ic_stat_liry)
+            .setContentTitle("Мультимедиа")
             .setContentText(text)
             .setOngoing(done < total)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setProgress(total, done, false)
-            .setContentIntent(open(c, sessionId))
-        try { NotificationManagerCompat.from(c).notify(id, b.build()) } catch (_: SecurityException) {}
+            .setContentIntent(open(c))
+        try { NotificationManagerCompat.from(c).notify(9, b.build()) } catch (_: SecurityException) {}
     }
 
     fun cancelProgress(c: Context) {
@@ -86,10 +102,11 @@ object Notifier {
     }
 
     fun event(c: Context, kind: String, title: String, text: String, sessionId: String = "", sessionTitle: String = "", permissionId: String = "", questionId: String = "") {
+        // Single gate for every caller (service watcher, JS bridge): no notification,
+        // no chime, nothing queued while the voice chat is open.
+        if (voiceChatActive) { Log.i("OCM-NOTIFY", "dropped $kind event: voice chat active"); return }
         if (!Prefs.flag(c, "snd_$kind")) return
         beep(kind)
-        // One notification per kind AND session: a single id per kind meant a permission prompt in
-        // another session silently replaced the one the user had not answered yet.
         val id = 10 + (((kind + "#" + sessionId).hashCode() and 0x7fffffff) % 100_000)
         val prefix = if (kind == ACTION) {
             when {
@@ -100,32 +117,13 @@ object Notifier {
         } else ""
         val shownTitle = if (sessionTitle.isNotEmpty()) prefix + sessionTitle else prefix + title
         val b = NotificationCompat.Builder(c, kind)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_liry)
             .setContentTitle(shownTitle)
             .setContentText(text)
             .setAutoCancel(true)
-            .setContentIntent(open(c, sessionId))
-        if (kind == ACTION && permissionId.isNotEmpty()) {
-            b.addAction(0, "Разрешить", action(c, id, 1, "permission_once", sessionId, permissionId))
-            b.addAction(0, "Отклонить", action(c, id, 2, "permission_reject", sessionId, permissionId))
-        } else if (kind == ACTION && questionId.isNotEmpty()) {
-            b.addAction(0, "Открыть вопрос", open(c, sessionId))
-            // Answer a simple question without opening the app.
-            b.addAction(androidx.core.app.RemoteInput.Builder("reply_text")
-                .setLabel("Ответить").build().let { ri ->
-                NotificationCompat.Action.Builder(0, "Ответить", replyAction(c, id, 7, sessionId, questionId))
-                    .addRemoteInput(ri).setAllowGeneratedReplies(true).build()
-            })
-        } else if (kind == ACTION) {
-            b.addAction(0, "Открыть", open(c, sessionId))
-            if (sessionId.isNotEmpty()) b.addAction(0, "Стоп", action(c, id, 3, "abort", sessionId, ""))
-        }
-        if (kind == DONE && sessionId.isNotEmpty()) {
-            b.addAction(0, "Открыть", open(c, sessionId))
-            b.addAction(0, "Стоп", action(c, id, 3, "abort", sessionId, ""))
-        }
-        if (kind == QUOTA || kind == IP_ROTATE) {
-            b.addAction(0, "Настройки", open(c, sessionId))
+            .setContentIntent(open(c))
+        if (kind == ACTION || kind == DONE || kind == QUOTA || kind == IP_ROTATE) {
+            b.addAction(0, "Открыть", open(c))
         }
         try { NotificationManagerCompat.from(c).notify(id, b.build()) } catch (_: SecurityException) {}
     }
@@ -135,47 +133,24 @@ object Notifier {
         event(c, IP_ROTATE, "Смена IP (WARP)", text, sessionId, sessionTitle)
     }
 
-    private fun replyAction(c: Context, notifId: Int, slot: Int, sessionId: String, questionId: String): PendingIntent {
-        val i = Intent(c, ActionReceiver::class.java).apply {
-            putExtra("op_action", "question_reply")
-            putExtra("session_id", sessionId)
-            putExtra("question_id", questionId)
-            putExtra("notif_id", notifId)
-        }
-        return PendingIntent.getBroadcast(c, notifId * 10 + slot, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-    }
-
-    /** Media job finished: tapping opens the Media screen, not a chat. */
+    /** Media job finished: tapping opens the app. */
     fun media(c: Context, title: String, text: String) {
         if (!Prefs.flag(c, "snd_media", true)) return
-        val id = 11
-        val openMedia = PendingIntent.getActivity(
-            c, 42,
-            Intent(c, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("widget_action", "media"),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
         val b = NotificationCompat.Builder(c, MEDIA)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_liry)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
-            .setContentIntent(openMedia)
-        try { NotificationManagerCompat.from(c).notify(id, b.build()) } catch (_: SecurityException) {}
-    }
-
-    private fun action(c: Context, notifId: Int, slot: Int, op: String, sessionId: String, permissionId: String): PendingIntent {
-        val i = Intent(c, ActionReceiver::class.java).apply {
-            putExtra("op_action", op)
-            putExtra("session_id", sessionId)
-            putExtra("permission_id", permissionId)
-            putExtra("notif_id", notifId)
-        }
-        return PendingIntent.getBroadcast(c, notifId * 10 + slot, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            .setContentIntent(open(c))
+            .build()
+        try { NotificationManagerCompat.from(c).notify(11, b.build()) } catch (_: SecurityException) {}
     }
 
     fun beep(kind: String) {
+        // Gated unconditionally, including OC.testSound: that bridge call is not only the
+        // settings preview (unreachable under the full-screen voice chat anyway), JS also
+        // uses it as the actual quota/event chime, which must stay silent in voice chat.
+        if (voiceChatActive) { Log.i("OCM-NOTIFY", "dropped $kind beep: voice chat active"); return }
         Thread {
             try {
                 playChime(kind)
@@ -194,9 +169,9 @@ object Notifier {
 
         val tones = when (kind) {
             DONE -> listOf(
-                Tone(659.25, 110, 20), // E5
-                Tone(880.00, 130, 20), // A5
-                Tone(1318.51, 360, 0)  // E6 warm bell fadeout
+                // те же мягкие ноты, что и в голосовом режиме: E5 -> A5
+                Tone(659.25, 260, 0),
+                Tone(880.00, 520, 0)
             )
             ACTION -> listOf(
                 Tone(784.00, 110, 30), // G5
@@ -205,10 +180,6 @@ object Notifier {
             QUOTA -> listOf(
                 Tone(587.33, 150, 30), // D5 mellow low
                 Tone(493.88, 320, 0)   // B4 soft descending note
-            )
-            IP_ROTATE -> listOf(
-                Tone(659.25, 110, 20), // E5
-                Tone(987.77, 280, 0)   // B5 rising switch note
             )
             else -> listOf(
                 Tone(523.25, 180, 0)
@@ -222,15 +193,14 @@ object Notifier {
         var offset = 0
         for (tone in tones) {
             val noteSamples = (sampleRate * tone.durationMs) / 1000
-            val attackSamples = (sampleRate * 0.015).toInt()
+            val attackSamples = (sampleRate * 0.028).toInt()
             val decayRate = 4.2 / noteSamples
 
             for (i in 0 until noteSamples) {
                 val t = i.toDouble() / sampleRate
-                // Harmonic timbre: fundamental (1.0) + 2nd harmonic (0.32) + 3rd harmonic (0.10)
+                // Тот же тембр, что у звуков интерфейса: синус и тихая октава
                 val wave = sin(2.0 * PI * tone.freq * t) +
-                        0.32 * sin(4.0 * PI * tone.freq * t) +
-                        0.10 * sin(6.0 * PI * tone.freq * t)
+                        0.16 * sin(4.0 * PI * tone.freq * t)
 
                 val env = if (i < attackSamples) {
                     i.toDouble() / attackSamples
@@ -238,7 +208,7 @@ object Notifier {
                     exp(-(i - attackSamples) * decayRate)
                 }
 
-                val sample = (wave * env * 14000.0).coerceIn(-32767.0, 32767.0).toInt().toShort()
+                val sample = (wave * env * 3800.0).coerceIn(-32767.0, 32767.0).toInt().toShort()
                 if (offset + i < pcm.size) {
                     pcm[offset + i] = sample
                 }

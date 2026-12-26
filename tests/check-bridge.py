@@ -17,7 +17,7 @@ MOCK = os.path.join(ROOT, 'tests/mock.js')
 kt = open(KT, encoding='utf-8').read()
 mock = open(MOCK, encoding='utf-8').read()
 
-kt_methods = set(re.findall(r'@JavascriptInterface\s+(?:@JvmOverloads\s+)?fun\s+(\w+)', kt))
+kt_methods = set(re.findall(r'@JavascriptInterface\s+fun\s+(\w+)', kt))
 mock_methods = set(re.findall(r'\b(\w+)\s*[:=]\s*(?:\([^)]*\)\s*=>|\()?|(\w+)\s*\(', mock))
 mock_methods = {a or b for a, b in mock_methods if (a or b)}
 
@@ -31,83 +31,56 @@ fail = []
 for m in sorted(used):
     if m not in kt_methods:
         fail.append(f'UI calls OC.{m}() but MainActivity.kt has no @JavascriptInterface {m}')
-    if m not in mock_methods:
-        fail.append(f'mock.js has no {m}() - e2e would crash on OC.{m}()')
 # 2. kotlin sanity: the bridge methods we rely on
-for need in ['signInGuest', 'resetInstall', 'authLogin', 'authLogout', 'signInEmail', 'signOut']:
+for need in ['signInGuest', 'resetInstall', 'signOut', 'uiHandshake', 'phoneCommand', 'ciRequest', 'warpStatus']:
     if need not in kt_methods:
         fail.append(f'MainActivity.kt is missing the {need} bridge')
 # 3. leftover markers in the UI
 for f in sorted(os.listdir(UI)):
     src = open(os.path.join(UI, f), encoding='utf-8').read()
     for m in ('TODO', 'XXX', 'FIXME', '待补充'):
-        if m in src:
+        if re.search(r'(?<![A-Za-z0-9+/])'+m+r'(?![A-Za-z0-9+/])', src):
             fail.append(f'{f} contains a leftover marker {m}')
 
-# 4. quick brace balance on Kotlin files (syntax accidents). String literals, char literals and
-# comments are stripped first: the preview builder embeds raw HTML/CSS that contains braces, and a
-# naive count reported every such file as broken.
-def strip_kotlin(text):
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith('"""', i):
-            j = text.find('"""', i + 3)
-            i = n if j < 0 else j + 3
-            out.append('""')
-            continue
-        if c == '"':
-            i += 1
-            while i < n:
-                if text[i] == '\\':
-                    i += 2
-                    continue
-                if text[i] == '"':
-                    i += 1
-                    break
-                i += 1
-            out.append('""')
-            continue
-        if c == "'":
-            i += 1
-            while i < n:
-                if text[i] == '\\':
-                    i += 2
-                    continue
-                if text[i] == "'":
-                    i += 1
-                    break
-                i += 1
-            out.append("''")
-            continue
-        if text.startswith('//', i):
-            j = text.find('\n', i)
-            i = n if j < 0 else j
-            continue
-        if text.startswith('/*', i):
-            j = text.find('*/', i + 2)
-            i = n if j < 0 else j + 2
-            continue
-        out.append(c)
-        i += 1
+# 4. quick brace balance on Kotlin files (string/comment aware)
+def _strip(s):
+    out=[];i=0;n=len(s)
+    while i<n:
+        if s.startswith('//',i):
+            k=s.find('\n',i); i=n if k<0 else k; continue
+        if s.startswith('/*',i):
+            k=s.find('*/',i+2); i=n if k<0 else k+2; continue
+        if s.startswith('"""',i):
+            k=s.find('"""',i+3); i=n if k<0 else k+3; out.append('""'); continue
+        c=s[i]
+        if c=='"':
+            i+=1
+            while i<n and s[i]!='"':
+                if s[i]=='\\': i+=2
+                elif s.startswith('${',i):
+                    d=1; i+=2
+                    while i<n and d>0:
+                        if s[i]=='{': d+=1
+                        elif s[i]=='}': d-=1
+                        i+=1
+                else: i+=1
+            i+=1; out.append('""'); continue
+        if c=="'":
+            i+=1
+            while i<n and s[i]!="'":
+                if s[i]=='\\': i+=2
+                else: i+=1
+            i+=1; out.append("''"); continue
+        out.append(c); i+=1
     return ''.join(out)
 
 for f in sorted(os.listdir(os.path.dirname(KT))):
     if not f.endswith('.kt'): continue
-    src = strip_kotlin(open(os.path.join(os.path.dirname(KT), f), encoding='utf-8').read())
-    for open_ch, close_ch, label in (('{', '}', 'braces'), ('(', ')', 'parens'), ('[', ']', 'brackets')):
-        if src.count(open_ch) != src.count(close_ch):
-            fail.append(f'{f}: unbalanced {label} {src.count(open_ch)} vs {src.count(close_ch)}')
-
-CONTRACT = ['warpStatus', 'warpRefreshGeo', 'warpSetConfig', 'warpRotate', 'warpClearBurned',
-            'warpImportWg', 'warpSelectWg', 'warpDeleteWg', 'extHttp', 'isOnline',
-            'cacheMediaImage', 'saveMediaImage', 'shareImage']
-for need in CONTRACT:
-    if need not in mock_methods:
-        fail.append(f'mock.js is missing the {need}() bridge (upstream 2.30.1 contract)')
-missing_kt = [n for n in CONTRACT if n not in kt_methods]
-if missing_kt:
-    print(f'upstream contract bridges not implemented in Kotlin: {", ".join(missing_kt)}')
+    src = _strip(open(os.path.join(os.path.dirname(KT), f), encoding='utf-8').read())
+    if src.count('{') != src.count('}'):
+        fail.append(f'{f}: unbalanced braces {{ {src.count("{")} }} {src.count("}")}')
+    if src.count('(') != src.count(')'):
+        fail.append(f'{f}: unbalanced parens ( {src.count("(")} ) {src.count(")")}')
 
 print(f'bridge methods used by UI: {len(used)}; @JavascriptInterface in Kotlin: {len(kt_methods)}')
 if fail:

@@ -9,7 +9,8 @@
     android:minResizeHeight="80dp"
     android:targetCellWidth="3"
     android:targetCellHeight="2"
-    android:previewImage="@mipmap/ic_launcher"
+    android:previewImage="@drawable/widget_preview_core_status"
+    android:previewLayout="@layout/widget_core_status"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen" />

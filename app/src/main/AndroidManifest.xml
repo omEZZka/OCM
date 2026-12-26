@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
     <!-- Shizuku: shell rights for the agent's second screen, granted by the user from the Shizuku app -->
@@ -22,6 +24,9 @@
     <uses-permission android:name="dev.rikka.shizuku.permission.SHIZUKU" />
 
     <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
         </intent>
@@ -50,6 +55,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
         android:hardwareAccelerated="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.OpenCode">
@@ -86,13 +92,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Sandboxed viewer for generated project previews: a separate WebView with no OC bridge -->
-        <activity
-            android:name=".PreviewActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
-            android:hardwareAccelerated="true" />
-
         <!-- The agent's own app window: lives only on the agent's virtual display -->
         <activity
             android:name=".AgentWebActivity"
@@ -121,29 +120,13 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <service
-            android:name=".ServerTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_tile_server"
-            android:label="@string/tile_server_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.service.quicksettings.ACTIVE_TILE"
-                android:value="true" />
-            <meta-data
-                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
-                android:value="true" />
+            android:name=".OpenCodeService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="local_coding_agent_server" />
         </service>
-
-        <receiver
-            android:name=".ActionReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="app.opencode_by_omma.NOTIFICATION_ACTION" />
-            </intent-filter>
-        </receiver>
 
         <service
             android:name=".PhoneAccessibilityService"
@@ -156,24 +139,6 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/phone_accessibility" />
-        </service>
-
-        <service
-            android:name=".OverlayService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="agent_status_bubble" />
-        </service>
-
-        <service
-            android:name=".OpenCodeService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="local_coding_agent_server" />
         </service>
 
         <provider

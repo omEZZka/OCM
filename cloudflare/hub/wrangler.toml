@@ -1,0 +1,24 @@
+name = "liry-hub"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+# Состояние лежит в Durable Objects (бесплатный SQLite-вариант): ключи и модели, лента новостей.
+[[durable_objects.bindings]]
+name = "POOL"
+class_name = "Pool"
+
+[[durable_objects.bindings]]
+name = "NEWS"
+class_name = "News"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Pool", "News"]
+
+# Проверка моделей раз в 5 минут — на сервере, а не на телефонах.
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Секреты задаются командой, в файл их не кладут:
+#   wrangler secret put ADMIN_TOKEN
+# Необязательные переменные: USER_PER_MIN (по умолчанию 20), USER_PER_DAY (по умолчанию 1000).

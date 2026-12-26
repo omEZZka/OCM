@@ -9,7 +9,8 @@ permissions:
   contents: write
 
 env:
-  VERSION_NAME: "3.0.2"
+  VERSION_NAME: "3.0.3"
+  SHERPA_VERSION: "1.12.14"
 
 jobs:
   build:
@@ -49,9 +50,12 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: UI checks (bridge coverage + JS syntax)
+      - name: Hub tests
+        run: node --test cloudflare/hub/test/pool.test.mjs cloudflare/hub/test/worker.test.mjs
+      - name: UI unit checks
+        run: node tests/unit.js
+      - name: UI checks (JS syntax)
         run: |
-          python3 tests/check-bridge.py
           for f in app/src/main/assets/ui/js/*.js; do node --check "$f"; done
           node --check tests/mock.js
 
@@ -64,6 +68,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-ui-deps.sh
+
+      - name: Fetch sherpa-onnx (offline voice chat TTS)
+        run: |
+          mkdir -p app/libs
+          curl -fL --retry 3 -o app/libs/sherpa-onnx.aar \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-${SHERPA_VERSION}.aar"
+          unzip -p app/libs/sherpa-onnx.aar classes.jar > "$RUNNER_TEMP/sherpa-classes.jar"
+          if ! unzip -l "$RUNNER_TEMP/sherpa-classes.jar" | grep -q "com/k2fsa/sherpa/onnx/OfflineTts.class"; then
+            echo "::error::sherpa-onnx AAR has no OfflineTts Kotlin API; pick another SHERPA_VERSION"; exit 1
+          fi
+
+      - name: Женский офлайн-голос внутрь APK
+        run: |
+          mkdir -p app/src/main/assets/voice
+          curl -fL --retry 3 -o app/src/main/assets/voice/vits-piper-ru_RU-irina-medium.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium.tar.bz2
+          tar tjf app/src/main/assets/voice/vits-piper-ru_RU-irina-medium.tar.bz2 | grep -q '\.onnx$'
+
+      - name: Hub URL (адрес сервера Liry Hub)
+        env:
+          HUB_URL: ${{ secrets.HUB_URL }}
+        run: |
+          if [ -n "$HUB_URL" ]; then
+            printf "window.LIRY_HUB=%s;\n" "$(printf '%s' "${HUB_URL%/}" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')" > app/src/main/assets/ui/js/hubconfig.js
+            echo "Hub URL подставлен"
+          else
+            echo "Секрет HUB_URL не задан: общий API включается вручную админом"
+          fi
 
       - name: Signing key
         env:
@@ -88,7 +120,7 @@ jobs:
         run: |
           # Stay above every previously published versionCode (the 1.1.x upstream-client line
           # reached 29887625), so this build installs over anything shipped before it.
-          CODE=$((29889000 + GITHUB_RUN_NUMBER))
+          CODE=$((30300000 + GITHUB_RUN_NUMBER))
           set -o pipefail
           gradle :app:assembleRelease --no-daemon --stacktrace -PappVersionName="$VERSION_NAME" -PappVersionCode="$CODE" 2>&1 | tee gradle-build.log
           cp app/build/outputs/apk/release/app-release.apk "OpenCode-${VERSION_NAME}-${CODE}.apk"

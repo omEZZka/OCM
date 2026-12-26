@@ -481,6 +481,67 @@ object Runtime {
         return out.toString().trim()
     }
 
+    /** Запасной запуск: убирает наши агенты из настроек, если ядро с ними не поднялось. */
+    fun removeLiryAgents(c: Context, uid: String) {
+        try {
+            val file = File(home(c, uid), ".config/opencode/opencode.json")
+            val json = org.json.JSONObject(file.readText().ifBlank { "{}" })
+            val agents = json.optJSONObject("agent") ?: return
+            agents.keys().asSequence().toList().forEach { name ->
+                val a = agents.optJSONObject(name) ?: return@forEach
+                if (a.optString("prompt").startsWith("<!-- liry-prompt -->")) {
+                    a.remove("prompt")
+                    if (name.startsWith("liry-") || a.length() == 0) agents.remove(name)
+                }
+            }
+            if (agents.length() == 0) json.remove("agent")
+            file.writeText(json.toString(2))
+        } catch (_: Exception) {}
+    }
+
+    /** Промпт Лири вместо стандартного промпта ядра. Свой промпт пользователя не заменяется. */
+    fun applyLiryAgents(c: Context, uid: String) {
+        try {
+            val file = File(home(c, uid), ".config/opencode/opencode.json")
+            val json = org.json.JSONObject(if (file.exists()) file.readText().ifBlank { "{}" } else "{}")
+            fun asset(name: String) = c.assets.open(name).bufferedReader().use { it.readText() }
+            val main = asset("liry-prompt.txt")
+            val agents = json.optJSONObject("agent") ?: org.json.JSONObject()
+            fun setPrompt(name: String, text: String): org.json.JSONObject {
+                val a = agents.optJSONObject(name) ?: org.json.JSONObject()
+                val old = a.optString("prompt")
+                if (old.isEmpty() || old.startsWith("<!-- liry-prompt -->")) a.put("prompt", text)
+                agents.put(name, a)
+                return a
+            }
+            setPrompt("build", main)
+            setPrompt("plan", main)
+            // Лёгкий агент для моделей на телефоне: короткий промпт и только основные инструменты.
+            val tools = org.json.JSONObject().put("*", false)
+            listOf("read", "write", "edit", "bash", "glob", "grep").forEach { tools.put(it, true) }
+            setPrompt("liry-local", asset("liry-local-prompt.txt")).put("mode", "primary")
+                .put("description", "Для моделей на телефоне").put("tools", tools)
+            // Голосовой режим: самый короткий промпт, чтобы ответ начинался быстро.
+            setPrompt("liry-voice", asset("liry-voice-prompt.txt")).put("mode", "primary")
+                .put("description", "Голосовой режим").put("tools", tools)
+            // Студия: ведущий агент и пять исполнителей для игр, карт и 3D.
+            setPrompt("liry-studio", asset("studio-prompt.txt")).put("mode", "primary").put("description", "Студия: команда агентов для игр и карт")
+            listOf(
+                "liry-modeler" to "Makes 3D models with headless Blender Python scripts and exports glTF. Original work only.",
+                "liry-level" to "Designs maps and places objects: layout files, coordinates, scale, navigation.",
+                "liry-physics" to "Implements collisions, movement and physics, and verifies them with small tests.",
+                "liry-code" to "Writes game logic, UI and build scripts.",
+                "liry-tester" to "Runs the project, checks results against the plan and reports concrete bugs with fixes."
+            ).forEach { (name, role) ->
+                setPrompt(name, "<!-- liry-prompt -->\nYou are a member of the Liry Code studio. Your role: $role Do only the task you were given, then report briefly what files you changed and what is still wrong.")
+                    .put("mode", "subagent").put("description", role)
+            }
+            json.put("agent", agents)
+            file.parentFile?.mkdirs()
+            file.writeText(json.toString(2))
+        } catch (_: Exception) {}
+    }
+
     fun sanitizeConfig(c: Context, uid: String, forceReset: Boolean = false) {
         try {
             val home = home(c, uid)
@@ -659,31 +720,36 @@ object Runtime {
         } catch (_: Exception) {}
     }
 
-    fun ensureDefaults(c: Context, uid: String) {
+    fun ensureDefaults(c: Context, uid: String, plain: Boolean = false) {
         try {
             sanitizeConfig(c, uid)
+            if (plain) removeLiryAgents(c, uid) else applyLiryAgents(c, uid)
             rewriteOpenAiProviders(c, uid)
             val root = rootfs(c)
             val home = home(c, uid)
             val cfg = File(home, ".config/opencode").apply { mkdirs() }
             val dotOpencode = File(home, ".opencode").apply { mkdirs() }
 
-            // Purge poisoned/empty models cache from previous builds
+            val online = isOnline(c)
             val cacheDir = File(home, ".cache/opencode").apply { mkdirs() }
             val cacheModels = File(cacheDir, "models.json")
+            val rootCacheModels = File(root, "root/.cache/opencode/models.json")
             if (cacheModels.exists()) {
                 try {
                     val txt = cacheModels.readText()
-                    if (txt.length < 50000 || txt.contains("\"models\": {}") || !txt.contains("\"anthropic\"")) {
+                    val invalid = txt.contains("\"models\": {}") || (txt.length < 50000 && !txt.contains("\"anthropic\""))
+                    if (invalid && (online || rootCacheModels.exists())) {
                         cacheModels.delete()
                     }
                 } catch (_: Exception) {
                     cacheModels.delete()
                 }
             }
-            val rootCacheModels = File(root, "root/.cache/opencode/models.json")
             if (!cacheModels.exists() && rootCacheModels.exists()) {
                 try { rootCacheModels.copyTo(cacheModels, overwrite = true) } catch (_: Exception) {}
+            }
+            if (!cacheModels.exists() && !online) {
+                try { cacheModels.writeText("{}") } catch (_: Exception) {}
             }
 
             // Ensure tmp directories exist with proper access
@@ -926,6 +992,49 @@ object Runtime {
                 File(skillPrevHome, "SKILL.md").writeText(skillPrevContent)
             } catch (_: Exception) {}
 
+            val skillImgContent = """
+                ---
+                name: image-output
+                description: Produce images only on explicit request, by writing code that renders a real file, then attaching it by absolute path.
+                ---
+
+                # Image Output Skill
+
+                Do not generate, draw, or attach an image unless the user explicitly asked for one (a photo, illustration, logo, chart, diagram, or screenshot).
+
+                - If your model cannot generate images, say so in one line and offer a detailed drawing made with code.
+                - For charts, plots, diagrams, UI mockups and similar, write code (Python + Pillow / matplotlib, HTML + screenshot, etc.), render it to a real `.png` file, then embed it:
+                  `![description](/absolute/path/to/file.png)`
+                - Keep the image in the workspace (or `/root/.cache/opencode-mob/media/`). Never invent paths.
+                - Text answers stay text: do not decorate ordinary replies with generated images.
+            """.trimIndent() + "\n"
+
+            val skillTimeoutContent = """
+                ---
+                name: command-timeout
+                description: Run shell commands with explicit timeouts, detect hangs, and never block the session silently.
+                ---
+
+                # Command Timeout Skill
+
+                Long-running or interactive commands must never hang the session.
+
+                - Wrap potentially slow commands: `timeout 120 <cmd>` (use 300 max unless the user asked for a build).
+                - Always surface the exit code; treat `124` as a timeout and report it instead of waiting forever.
+                - Never start interactive programs (`vim`, `nano`, `top`, `less`, REPLs) unless the user asked; use non-interactive flags.
+                - For servers use `nohup ... &` / `setsid` and print the PID, then poll the port with a short timeout.
+                - If a command produced no output for a long time, kill it and explain what was tried.
+            """.trimIndent() + "\n"
+
+            for ((slug, content) in listOf("image-output" to skillImgContent, "command-timeout" to skillTimeoutContent)) {
+                for (base in listOf(cfg, home, dotOpencode)) {
+                    try {
+                        val d = File(base, "skills/$slug").apply { mkdirs() }
+                        File(d, "SKILL.md").writeText(content)
+                    } catch (_: Exception) {}
+                }
+            }
+
             // Slash command definitions
             val cmdDir = File(cfg, "commands").apply { mkdirs() }
             try {
@@ -1074,7 +1183,7 @@ For example:
         if (activeServerProc === p) activeServerProc = null
     }
 
-    fun startServer(c: Context, uid: String, port: Int, password: String, noSeccomp: Boolean): Process {
+    fun startServer(c: Context, uid: String, port: Int, password: String, noSeccomp: Boolean, plain: Boolean = false): Process {
         val lib = c.applicationInfo.nativeLibraryDir
         val root = rootfs(c)
         val home = home(c, uid)
@@ -1085,7 +1194,7 @@ For example:
         // original inline proot invocation and ProxyShim behaviour untouched.
         if (warpEnabled(c)) {
             stopActiveServer()
-            ensureDefaults(c, uid)
+            ensureDefaults(c, uid, plain)
             updateDns(c)
             WarpManager.init(c)
             val a = prootBase(c, uid)
@@ -1117,7 +1226,7 @@ For example:
             return proc
         }
 
-        ensureDefaults(c, uid)
+        ensureDefaults(c, uid, plain)
         val a = mutableListOf(
             "$lib/libproot.so", "--kill-on-exit", "--link2symlink", "--sysvipc", "-0",
             "-r", root.path, "-w", "/root",

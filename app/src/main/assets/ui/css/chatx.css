@@ -1,0 +1,229 @@
+/* чат: эмодзи, реакции, меню сообщения, кнопки-предложения, схемы, избранное */
+.msg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.msg pre,.msg pre *{-webkit-user-select:text;user-select:text}
+html:root[data-theme] .msg img.lc-emo{display:inline-block !important;width:1.75em !important;height:1.75em !important;min-width:0;margin:0 1px !important;vertical-align:-.45em;border-radius:50% !important;background:#fff;box-shadow:0 0 0 1px var(--lc-ln) !important}
+html:root[data-theme] .msg .p-text p>img.lc-emo:only-child{width:92px !important;height:92px !important;margin:4px 0 !important;vertical-align:top;border-radius:28px !important}
+.lc-ic{display:inline-grid;place-items:center;width:26px;height:26px;margin-right:7px;border-radius:9px;vertical-align:-7px;background:color-mix(in srgb,var(--lc-t) 9%,transparent)}
+.lc-ic .ic,.lc-ic svg{width:15px;height:15px}
+.lc-choices{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 2px}
+html:root[data-theme] .lc-choice{min-width:74px;padding:9px 18px;border-radius:999px;border:1px solid var(--lc-ln);background:var(--sheet);color:var(--lc-t);font:600 14px var(--lc-font);display:inline-flex;justify-content:center;transition:transform .12s}
+.lc-choice:active{transform:scale(.95)}
+html:root[data-theme] .lc-choice.on{background:var(--lc-t);border-color:var(--lc-t);color:var(--bg)}
+.lc-choices.used .lc-choice:not(.on){opacity:.45}
+
+html:root[data-theme] .msg>.m-react{align-self:flex-start;display:inline-grid;place-items:center;width:max-content;min-width:36px;height:28px;margin:-2px 0 0 8px;padding:0 9px;border-radius:999px;background:var(--sheet);border:1px solid var(--lc-ln);font-size:15px;line-height:1;position:relative;z-index:1;animation:xPop .24s ease both}
+html:root[data-theme] .msg.user>.m-react{align-self:flex-end;margin:-8px 10px 0 auto}
+.m-react img,.mm-r img{width:22px;height:22px;border-radius:50%;background:#fff}
+@keyframes xPop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+
+.mm{position:fixed;inset:0;z-index:400;background:rgba(14,14,16,.34);animation:xFade .14s ease both}
+@keyframes xFade{from{opacity:0}}
+.mm-col{position:absolute;left:14px;right:14px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;max-height:calc(100% - 24px);overflow-y:auto;scrollbar-width:none}
+.mm-col.right{align-items:flex-end}
+.mm-col>*{flex:none;animation:xRise .18s cubic-bezier(.2,.8,.2,1) both}
+@keyframes xRise{from{transform:translateY(8px) scale(.97);opacity:0}}
+.mm-react{display:flex;gap:2px;padding:6px;border-radius:999px;background:var(--sheet);box-shadow:0 8px 28px rgba(0,0,0,.16)}
+html:root[data-theme] .mm-r{width:42px;height:42px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;font-size:23px;line-height:1;color:var(--lc-t);transition:transform .12s}
+.mm-r:active{transform:scale(1.3)}
+html:root[data-theme] .mm-r.on{background:color-mix(in srgb,var(--lc-t) 12%,transparent)}
+.mm-more{display:grid;grid-template-columns:repeat(6,42px);gap:4px;padding:8px;border-radius:22px;background:var(--sheet);box-shadow:0 8px 28px rgba(0,0,0,.16)}
+.mm-more.hide,.mm-extra.hide{display:none}
+.mm-msg{max-width:86%;max-height:22vh;overflow:hidden;padding:11px 15px;border-radius:20px;background:var(--sheet);color:var(--lc-t);font-size:14.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.mm-card{width:min(262px,100%);padding:6px;border-radius:22px;background:var(--sheet);box-shadow:0 14px 40px rgba(0,0,0,.2)}
+html:root[data-theme] .mm-it{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border:0;border-radius:15px;background:transparent;color:var(--lc-t);font:500 15px var(--lc-font);text-align:left}
+html:root[data-theme] .mm-it:active{background:color-mix(in srgb,var(--lc-t) 8%,transparent)}
+html:root[data-theme] .mm-it.danger{color:var(--err,#d9443f)}
+.mm-it .ic{width:19px;height:19px;flex:none}
+.mm-it .ic svg{width:19px;height:19px}
+.mm-extra{border-top:1px solid var(--lc-ln);margin-top:4px;padding-top:4px}
+.mm-info{padding:8px 14px 5px;border-top:1px solid var(--lc-ln);margin-top:4px;color:var(--lc-m);font:11.5px/1.4 'JetBrains Mono',monospace;overflow-wrap:anywhere}
+.mm-select{-webkit-user-select:text;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;padding:2px 4px 16px}
+
+.reply-quote{border-left:3px solid color-mix(in srgb,var(--lc-t) 35%,transparent);padding:1px 0 1px 9px;margin-bottom:6px;font-size:13px;opacity:.72;max-height:3em;overflow:hidden}
+.x-bar{display:flex;flex-wrap:wrap;gap:6px;padding:2px 4px 6px}
+.x-bar.hide{display:none}
+.x-chip{display:flex;align-items:center;gap:7px;max-width:100%;padding:5px 6px 5px 11px;border-radius:999px;background:color-mix(in srgb,var(--lc-t) 8%,transparent);color:var(--lc-t);font-size:12.5px}
+.x-chip span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.x-chip.quote{border-radius:14px;flex:1 1 100%}
+.x-chip.quote span{flex:1;min-width:0;text-align:left}
+.x-chip .ic svg,.x-chip .ic{width:14px;height:14px;flex:none}
+html:root[data-theme] .x-chip button{width:22px;height:22px;flex:none;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:inherit;padding:0}
+
+.lc-viz{margin:10px 0;border-radius:20px;border:1px solid var(--lc-ln);background:var(--sheet);overflow:hidden;animation:xRise .25s ease both}
+.vz-head-bar{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;border-bottom:1px solid var(--lc-ln)}
+.vz-head-bar b{flex:1;font-size:13.5px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.vz-head-bar .ic,.vz-head-bar .ic svg{width:16px;height:16px}
+.vz-body{padding:12px;overflow-x:auto}
+.vz-body.big{overflow:auto;padding:4px 2px 18px}
+.vz-body.big .vz-svg{max-width:none !important;width:140%;min-width:480px}
+.lc-viz-wait{margin:10px 0;padding:22px;border-radius:20px;border:1px dashed var(--lc-ln);text-align:center;color:var(--lc-m);font-size:13px;animation:xBlink 1.4s ease-in-out infinite}
+@keyframes xBlink{50%{opacity:.45}}
+.vz-node{display:flex;gap:10px;align-items:flex-start;padding:10px 13px;border-radius:14px;background:color-mix(in srgb,var(--lc-t) 6%,transparent);min-width:0}
+.vz-node.root{background:var(--lc-t);color:var(--bg)}
+.vz-node>.ic{width:18px;height:18px;flex:none;margin-top:1px}
+.vz-node>.ic svg{width:18px;height:18px}
+.vz-node b{display:block;font-size:13.5px;line-height:1.35}
+.vz-node>div{flex:1;min-width:0}
+.vz-node .vz-sub{display:block;font-size:12.5px;line-height:1.4;opacity:.7;margin-top:2px}
+.vz-flow{display:flex;flex-direction:column;gap:20px;counter-reset:vz}
+.vz-flow .vz-node{position:relative;counter-increment:vz}
+.vz-flow .vz-node:before{content:counter(vz);flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--lc-t);color:var(--bg);font:600 11.5px var(--lc-font)}
+.vz-flow .vz-node:not(:last-child):after{content:'';position:absolute;left:23px;top:100%;width:2px;height:20px;background:color-mix(in srgb,var(--lc-t) 22%,transparent)}
+.vz-flow.cycle:after{content:'↻ по кругу';align-self:center;font-size:12px;color:var(--lc-m);margin-top:-12px}
+.vz-time{display:flex;flex-direction:column;gap:10px;border-left:2px solid var(--lc-ln);margin-left:5px;padding-left:14px}
+.vz-ev{position:relative}
+.vz-ev:before{content:'';position:absolute;left:-20px;top:4px;width:10px;height:10px;border-radius:50%;background:var(--lc-t)}
+.vz-ev em{display:block;font-style:normal;font-size:11.5px;color:var(--lc-m);margin-bottom:3px}
+.vz-kids{margin:6px 0 0 11px;padding-left:12px;border-left:2px solid var(--lc-ln);display:flex;flex-direction:column;gap:6px}
+.vz-kids>.vz-branch{margin-top:0}
+.vz-bars{display:flex;flex-direction:column;gap:11px}
+.vz-bar{display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:13px}
+.vz-bar i{grid-column:1/-1;height:9px;border-radius:9px;background:color-mix(in srgb,var(--lc-t) 8%,transparent);overflow:hidden}
+.vz-bar u{display:block;height:100%;border-radius:9px;background:var(--lc-t)}
+.vz-table table{width:100%;border-collapse:collapse;font-size:12.5px}
+.vz-table th,.vz-table td{padding:7px 8px;border-bottom:1px solid var(--lc-ln);text-align:left;vertical-align:top}
+.vz-svg{display:block;width:100%;height:auto;margin:0 auto}
+.vz-box{fill:color-mix(in srgb,var(--lc-t) 6%,var(--sheet));stroke:color-mix(in srgb,var(--lc-t) 24%,transparent);stroke-width:1.2}
+.vz-txt{fill:var(--lc-t);font:600 12px var(--lc-font)}
+.vz-edge{fill:none;stroke:color-mix(in srgb,var(--lc-t) 45%,transparent);stroke-width:1.6}
+.vz-head{fill:color-mix(in srgb,var(--lc-t) 55%,transparent)}
+.vz-lab{fill:var(--lc-m);font:10.5px var(--lc-font);paint-order:stroke;stroke:var(--sheet);stroke-width:4px}
+.vz-raw svg{display:block;width:100%;height:auto;max-height:70vh}
+
+.fav-list{display:flex;flex-direction:column;gap:10px;padding-bottom:14px}
+.fav-empty{text-align:center;padding:24px 8px}
+.fav-card{padding:12px 14px;border-radius:18px;border:1px solid var(--lc-ln)}
+.fav-head{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;margin-bottom:5px}
+.fav-head span{color:var(--lc-m);min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fav-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45;max-height:7.3em;overflow:hidden}
+.fav-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+
+/* новогоднее оформление: поверх экрана, но под окнами */
+#winter{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:40}
+/* карточки идей мигают перед сменой */
+html:root[data-theme] .hub-card.idea-blink{animation:ideaBlink .9s ease both !important}
+@keyframes ideaBlink{0%,100%{opacity:1;transform:none}22%{opacity:.25}34%{opacity:.85}46%{opacity:.08;transform:scale(.96)}}
+
+/* ответы Лири — просто текст, без пузыря; пузырь только у сообщений пользователя */
+html:root[data-theme] #msgs .msg.assistant .part.p-text,
+html:root[data-theme] #msgs .msg.assistant .p-text,
+html:root[data-theme] #msgs .msg.assistant .p-text .bub{background:transparent !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;width:auto !important;max-width:100% !important;padding:2px 6px !important}
+html:root[data-theme] #msgs .msg.assistant .p-text .bub{padding:0 !important}
+html:root[data-theme] #msgs .msg.assistant .p-text :is(pre,.codeblock){background:var(--fx-bubble) !important}
+html:root[data-theme] .lcd-scroll{padding-bottom:52px}
+
+/* кнопка «что делает Лири» и её окно — в стиле приложения, без стекла */
+html:root[data-theme] :is(.liry-pill,.lc-sheet,.top-menu-btn,.top-right-pill,.glass-tabs,.cbox){-webkit-backdrop-filter:none !important;backdrop-filter:none !important}
+html:root[data-theme] .liry .liry-pill{background:var(--lc-user) !important;background-image:none !important;border:0 !important;box-shadow:none !important;padding:5px 13px !important}
+html:root[data-theme] .liry .liry-pill:active{transform:scale(.95) !important}
+html:root[data-theme] .lc-sheet.lc-drop{background:var(--sheet) !important;background-image:none !important;border:1px solid var(--lc-ln) !important;box-shadow:0 12px 32px rgba(0,0,0,.14) !important;border-radius:28px !important;animation:xDown .24s cubic-bezier(.2,.8,.2,1) both !important}
+html:root[data-theme] .lc-drop-root.out .lc-sheet.lc-drop{animation:xDown .18s ease-in reverse both !important}
+.lc-drop::after,.lc-drop::before{content:none !important}
+@keyframes xDown{from{opacity:0;transform:translateY(-22px)}}
+html:root[data-theme] .lc-sheet :is(.lc-btn,.lc-dx){box-shadow:none !important;border:0 !important;background-image:none !important}
+
+/* ---------- «Что делает Лири»: шапка и кнопки на месте, прокручивается только середина ---------- */
+html:root[data-theme] .lc-sheet.lc-drop{display:flex !important;flex-direction:column;overflow:hidden !important;padding-bottom:16px}
+html:root[data-theme] .lc-sheet.lc-drop>*{flex:none}
+html:root[data-theme] .lc-sheet .lc-dbody{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none;padding:2px 0 4px}
+html:root[data-theme] .lc-sheet .lc-dfoot{position:static !important;margin-top:10px;padding-top:12px;border-top:1px solid var(--lc-ln)}
+html:root[data-theme] .lc-sheet .lc-think{max-height:none;overflow:visible;-webkit-mask-image:none;mask-image:none;margin-bottom:6px}
+html:root[data-theme] .lc-sheet .lc-think[hidden],html:root[data-theme] .lc-sheet .lc-ssub[hidden],html:root[data-theme] .lc-sheet .lc-btn[hidden]{display:none}
+html:root[data-theme] .lc-sheet .lc-think-t{max-height:30vh;overflow-y:auto;overscroll-behavior:contain;white-space:pre-wrap;word-break:break-word;touch-action:pan-y;scrollbar-width:none}
+
+/* ---------- окна снизу: список не вылезает за скруглённые углы, под шапкой и снизу мягкое затухание ---------- */
+html:root[data-theme] .sheet:not(.drawer){overflow:hidden !important}
+html:root[data-theme] .sheet:not(.drawer):not(.full)>:is(.sh-h,.sh-header-row){position:relative;z-index:3}
+html:root[data-theme] .sheet:not(.drawer):not(.full)>:is(.sh-h,.sh-header-row)::after{content:'';position:absolute;left:0;right:0;top:100%;height:18px;pointer-events:none;opacity:0;transition:opacity .15s;background:linear-gradient(180deg,var(--sheet),transparent)}
+html:root[data-theme] .sheet.scrolled:not(.drawer):not(.full)>:is(.sh-h,.sh-header-row)::after{opacity:1}
+html:root[data-theme] .sheet.model-sheet{margin-bottom:0}
+html:root[data-theme] .sheet.model-sheet .sh-b{padding-bottom:calc(24px + var(--sai-b,0px)) !important}
+
+/* ---------- «Лири печатает»: маленькое сообщение с тремя точками ---------- */
+html:root[data-theme] .status-line:has(>.typing){background:none !important;border:0 !important;box-shadow:none !important;padding:4px 16px 10px;animation:none}
+html:root[data-theme] .status-line .typing{display:inline-flex;align-items:center;gap:5px;background:var(--lc-user);border-radius:18px;padding:13px 15px;animation:tyIn .28s cubic-bezier(.2,1.5,.35,1) backwards}
+html:root[data-theme] .status-line .typing i{width:8px;height:8px;border-radius:50%;background:var(--lc-t);animation:tyDot 1.15s ease-in-out infinite}
+html:root[data-theme] .status-line .typing i:nth-child(2){animation-delay:.16s}
+html:root[data-theme] .status-line .typing i:nth-child(3){animation-delay:.32s}
+@keyframes tyDot{0%,62%,100%{transform:translateY(0);opacity:.22}20%{opacity:.6}32%{transform:translateY(-6px);opacity:.95}}
+@keyframes tyIn{from{opacity:0;transform:translateY(8px) scale(.6)}to{opacity:1;transform:none}}
+html[data-anim="off"] .status-line .typing i{animation:none;opacity:.6}
+/* свой пузырь: только текст, ровные отступы со всех сторон */
+html:root[data-theme] .msg.user .m-body[data-time]::after{display:none}
+html:root[data-theme] .msg.user .p-text .bub{line-height:1.4;padding:11px 16px;text-align:left}
+html:root[data-theme] .msg.user .p-text .bub>:first-child{margin-top:0}
+html:root[data-theme] .msg.user .p-text .bub p{margin:0}
+html:root[data-theme] .msg.user .p-text .bub p+p{margin-top:6px}
+.lc-leak{color:var(--lc-m);font:500 13px/1.45 var(--lc-font)}
+
+/* ---------- «Задачи» ---------- */
+.tk{background:var(--sheet);border:1px solid var(--lc-ln);border-radius:22px;box-shadow:0 6px 20px rgba(0,0,0,.07);overflow:hidden;animation:fxUp .28s ease both}
+.tk-head{display:flex;align-items:center;gap:12px;width:100%;padding:10px 14px 10px 10px;background:none;border:0;color:var(--lc-t);text-align:left;font-family:var(--lc-font)}
+.tk-ring{--p:0;flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--lc-t) calc(var(--p)*1%),var(--lc-ln) 0)}
+.tk-ring b{width:30px;height:30px;border-radius:50%;background:var(--sheet);display:grid;place-items:center;font:700 11px var(--lc-font)}
+.tk-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.tk-t b{font:700 14px var(--lc-font)}
+.tk-t span{font:500 12.5px var(--lc-font);color:var(--lc-m);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk-chev{display:flex;color:var(--lc-m);transition:transform .22s ease}
+.tk.open .tk-chev{transform:rotate(180deg)}
+.tk.open .tk-t span{visibility:hidden}
+.tk-wrap{display:none;max-height:34vh;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none}
+.tk.open .tk-wrap{display:block;animation:xFade .2s ease both}
+.tk-list{list-style:none;margin:0;padding:2px 16px 12px 17px}
+.tk-list li{display:flex;gap:12px;align-items:flex-start;padding:7px 0;font:500 13.5px/1.4 var(--lc-font);color:var(--lc-t)}
+.tk-list i{flex:none;width:22px;height:22px;margin-top:-2px;border-radius:50%;border:2px solid var(--lc-ln);box-sizing:border-box;display:grid;place-items:center}
+.tk-list i .ic{width:12px;height:12px}
+.tk-list li.done i{background:var(--lc-t);border-color:var(--lc-t);color:var(--sheet)}
+.tk-list li.done span{color:var(--lc-m);text-decoration:line-through}
+.tk-list li.now i{border-color:var(--lc-t);animation:tkNow 1.4s ease-in-out infinite}
+.tk-list li.now span{font-weight:700}
+@keyframes tkNow{50%{box-shadow:0 0 0 4px var(--lc-ln)}}
+
+/* ---------- вопрос от модели ---------- */
+.ask{display:flex;flex-direction:column;max-height:58vh;margin:0 0 8px;background:var(--sheet);border:1px solid var(--lc-ln);border-radius:28px;box-shadow:0 10px 34px rgba(0,0,0,.14);color:var(--lc-t);font-family:var(--lc-font);animation:fxUp .3s cubic-bezier(.22,.9,.3,1) both;overflow:hidden}
+.ask-head{flex:none;display:flex;align-items:center;gap:10px;padding:14px 16px 6px}
+.ask-head>b{flex:1;font:700 13px var(--lc-font);color:var(--lc-m)}
+.ask-ava{width:30px;height:30px;border-radius:50%;background:var(--lc-t);color:var(--sheet);display:grid;place-items:center}
+.ask-ava .ic{width:16px;height:16px}
+.ask-dots{display:flex;gap:5px}
+.ask-dots button{width:8px;height:8px;padding:0;border:0;border-radius:99px;background:var(--lc-ln);transition:width .22s ease,background .22s}
+.ask-dots button.done{background:var(--lc-m)}
+.ask-dots button.on{width:22px;background:var(--lc-t)}
+.ask-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none;padding:4px 16px 8px}
+.ask-page{animation:xFade .22s ease both}
+.ask-page[hidden]{display:none}
+.ask-kicker{font:700 11px var(--lc-font);letter-spacing:.06em;text-transform:uppercase;color:var(--lc-m);margin:2px 0}
+.ask-q{font:700 17px/1.35 var(--lc-font);margin:2px 0 4px}
+.ask-hint{font:500 12px var(--lc-font);color:var(--lc-m)}
+.ask-opts{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.ask-opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:1.5px solid transparent;border-radius:18px;background:var(--lc-user);color:var(--lc-t);text-align:left;font-family:var(--lc-font);transition:border-color .16s,transform .12s}
+.ask-opt:active{transform:scale(.98)}
+.ask-opt.on{border-color:var(--lc-t)}
+.ask-opt i{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--lc-ln);background:var(--sheet);box-sizing:border-box;display:grid;place-items:center;color:transparent}
+.ask-opt.multi i{border-radius:7px}
+.ask-opt i .ic{width:12px;height:12px}
+.ask-opt.on i{background:var(--lc-t);border-color:var(--lc-t);color:var(--sheet)}
+.ask-opt span{display:flex;flex-direction:column;min-width:0}
+.ask-opt b{font:600 14.5px/1.35 var(--lc-font)}
+.ask-opt small{font:500 12.5px/1.4 var(--lc-font);color:var(--lc-m)}
+.ask-inp{width:100%;box-sizing:border-box;margin-top:8px;padding:13px 16px;border:1.5px solid var(--lc-ln);border-radius:18px;background:var(--sheet);color:var(--lc-t);font:500 14.5px var(--lc-font);outline:none}
+.ask-inp:focus{border-color:var(--lc-t)}
+.ask-foot{flex:none;display:flex;gap:10px;padding:10px 16px 14px;border-top:1px solid var(--lc-ln)}
+.ask-btn{flex:1;height:46px;border:0;border-radius:999px;background:var(--lc-user);color:var(--lc-t);font:700 14px var(--lc-font);transition:opacity .15s}
+.ask-btn.pri{background:var(--lc-t);color:var(--sheet)}
+.ask-btn.pri.off{opacity:.45}
+
+/* ---------- предпросмотр HTML прямо в чате ---------- */
+html:root[data-theme] .lc-preview{padding:0;margin:10px 0;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;border-radius:22px;background:var(--sheet);border:1px solid var(--lc-ln);box-shadow:0 8px 24px rgba(0,0,0,.08)}
+html:root[data-theme] .lc-preview header{display:flex;align-items:center;gap:6px;margin:0;padding:7px 8px 7px 14px;border-bottom:1px solid var(--lc-ln)}
+html:root[data-theme] .lc-preview header>.ic{width:16px;height:16px;color:var(--lc-m);flex:none}
+html:root[data-theme] .lc-preview header span{font:600 13px var(--mono,monospace);margin-left:2px}
+html:root[data-theme] .lc-preview header .ibtn{flex:none;width:34px;height:34px;border-radius:50%;background:var(--lc-user);color:var(--lc-t);display:grid;place-items:center;border:0;padding:0}
+html:root[data-theme] .lc-preview header .ibtn .ic{width:16px;height:16px}
+html:root[data-theme] .lc-preview iframe{display:block;width:100%;height:min(54vh,430px);border:0;border-radius:0;background:#fff}
+/* затухание над полем ввода: короткое, плотное только у самого края */
+html:root[data-theme] #composer::before{height:16px;background:linear-gradient(0deg,var(--bg) 0,color-mix(in srgb,var(--bg) 55%,transparent) 34%,transparent 100%)}
+
+/* причина отказа своего API — отдельной строкой во всю ширину */
+html:root .lcx-meta:has(>.lcx-probe){flex-wrap:wrap;row-gap:4px}
+html:root .lcx-probe{flex:1 0 100%;min-width:0;white-space:normal;overflow-wrap:anywhere}

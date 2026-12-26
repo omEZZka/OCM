@@ -1,19 +1,12 @@
 (function(){
 const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
-let msgsEl,dockEl,popEl,ta,sendBtn,agentChip,modelChip,t2iChip,memChip,varChip,attsEl,jumpEl,statusEl,todoEl,revEl,fileIn,nokeyEl,comp,projChip,vcsChip,projTxt,vcsTxt,footerPrompt,chatRoot,mmProgressEl,mmFloatBtn,stickyEl,agentAvatar;
+let msgsEl,dockEl,popEl,ta,sendBtn,agentChip,modelChip,varChip,attsEl,jumpEl,statusEl,todoEl,revEl,fileIn,nokeyEl,comp,projChip,vcsChip,projTxt,vcsTxt,footerPrompt,chatRoot;
+const onDevice=()=>S.model&&S.model.providerID==='liry-device';
+const nickPrompt=()=>{const n=O.nick?O.nick():'';return n?'The user\'s name is '+JSON.stringify(n)+'. Address them by this name naturally, especially in greetings and when you finish a task; do not repeat it in every sentence.':''};
+const sendAgent=()=>O.voiceChatActive&&S.agent==='build'&&!onDevice()&&S.agents.some(a=>a.name==='liry-voice')?'liry-voice':onDevice()&&S.agent==='build'&&S.agents.some(a=>a.name==='liry-local')?'liry-local':S.agent;
+const selfCheck=()=>!O.voiceChatActive&&O.store.get('selfCheck',true)&&S.agent==='build'?'Self-check is on: after finishing a task that changed files, test the result yourself, fix the bugs you find, then make one round of improvements within the scope of the request before answering.':'';
 const msgEls=new Map(),partEls=new Map(),open=new Set(),timers=new Map();
-// Parts the user expanded/collapsed by hand: survives re-renders, never auto-collapsed.
-const manualParts=new Set();
-let atts=[],mentions=[],stick=true,revKey='',trail=[],t2iOn=false,lastModelKey='',pendingResumeSid='',lastAutoRotateAt=0,warpWaiter=null;
-// True while WE move scrollTop programmatically: the scroll handler must not interpret our own
-// intermediate positions as "user scrolled away" (that killed pinning mid-inflation and left the
-// session opened in the middle).
-let suppressScroll=false;
-// Scroll events fire far faster than we can paint: coalesce them into one animation frame.
-let scRaf=0;
-let histIdx=-1;
-let pendingHead=[],loadingOlder=false;
-const RENDER_TAIL=28, RENDER_CHUNK=24;
+let atts=[],pathAtts=[],mentions=[],stick=true,revKey='',trail=[],lastModelKey='',wdNudges=0,attSeq=0;
 O.rel=p=>{p=String(p||'');return S.dir&&p.startsWith(S.dir+'/')?p.slice(S.dir.length+1):p};
 const cur=()=>S.sessions.find(x=>x.id===S.sid)||O.child(S.sid);
 const modelStr=()=>S.model?S.model.providerID+'/'+S.model.modelID:undefined;
@@ -21,1509 +14,563 @@ const busy=()=>{const s=S.status[S.sid];return !!s&&s.type!=='idle'};
 
 O.chatInit=root=>{
   chatRoot=root;
-  msgsEl=h('div',{id:'msgs',class:'sel',onscroll:()=>{
-    if(suppressScroll||scRaf)return; // our own programmatic scroll, not the user's finger
-    scRaf=requestAnimationFrame(()=>{scRaf=0;
-      const nb=nearBottom();
-      if(!nb&&stick){stick=false;if(pinT){clearInterval(pinT);pinT=null}}
-      else if(nb&&!stick)stick=true;
-      jumpEl.classList.toggle('hide',stick);
-      maybeLoadOlder();
-      scheduleSticky();saveReadPos();
-    });
-  }});
-  // Any real touch inside the list cancels bottom-pinning immediately: the finger wins.
-  const takeScroll=()=>{
-    clearInterval(pinT);pinT=null;
-    clearTimeout(followTimer);suppressScroll=false;
-    cancelAnimationFrame(followFrame);followFrame=0;forceFollow=false;
+  const syncMsgFade=()=>{
+    if(!msgsEl)return;
+    const topOn=msgsEl.scrollTop>2;
+    const botOn=(msgsEl.scrollHeight-msgsEl.scrollTop-msgsEl.clientHeight)>6;
+    msgsEl.classList.toggle('scrolled',topOn);
+    msgsEl.classList.toggle('has-below',botOn);
+    const wrap=msgsEl.parentElement;
+    if(wrap)wrap.classList.toggle('fog-active',botOn);
   };
-  msgsEl.addEventListener('touchstart',takeScroll,{passive:true});
-  msgsEl.addEventListener('wheel',takeScroll,{passive:true});
+  msgsEl=h('div',{id:'msgs',class:'sel',onscroll:onMsgsScroll});
+  if(window.IntersectionObserver&&window.MutationObserver){
+    const io=new IntersectionObserver(es=>es.forEach(e=>e.target.classList.toggle('away',!e.isIntersecting&&msgsEl.offsetHeight>0)),{root:msgsEl,rootMargin:'-104px 0px -8px 0px'});
+    new MutationObserver(rs=>rs.forEach(r=>{
+      r.addedNodes.forEach(n=>{if(n.classList&&n.classList.contains('msg'))io.observe(n)});
+      r.removedNodes.forEach(n=>{if(n.classList&&n.classList.contains('msg'))io.unobserve(n)});
+    })).observe(msgsEl,{childList:true,subtree:true});
+  }
+  watchFinger(msgsEl);
+  O.syncMsgFade=syncMsgFade;
   jumpEl=h('button',{id:'jump',class:'hide',onclick:()=>scrollEnd(true)},O.icon('chevD'));
-  stickyEl=h('div',{id:'chat-sticky',class:'hide'});
   revEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});
   todoEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});
   dockEl=h('div',{id:'dock'});statusEl=h('div',{class:'status-line hide'});
-  mmProgressEl=h('div',{id:'mm-progress',class:'hide'});
-  mmFloatBtn=h('button',{id:'mm-float-btn',class:'hide',title:O.tr('Multimodal agent','Мультимодальный агент')});
   popEl=h('div',{id:'pop',class:'hide'});attsEl=h('div',{class:'atts hide'});
   nokeyEl=h('div',{class:'nokey hide'},h('span',{class:'grow'},O.tr('No models connected.','Модели не подключены.')),h('button',{class:'btn sm',onclick:()=>O.openConnect()},O.icon('key'),O.tr('Connect','Подключить')));
-  ta=h('textarea',{rows:1,placeholder:O.tr('Chat with OpenCode...','Чат с OpenCode...'),oninput:onInput,onclick:onInput,
-    // Arrow-up on an empty composer walks the prompt history, like a shell.
-    onkeydown:e=>{
-      if(e.key!=='ArrowUp')return;
-      const empty=!ta.value.trim();
-      const atStart=ta.selectionStart===0||empty;
-      if(!atStart)return;
-      const hist=O.promptHistory?O.promptHistory():[];
-      if(!hist.length)return;
-      e.preventDefault();
-      histIdx=Math.min(hist.length-1,histIdx+1);
-      ta.value=hist[histIdx]||'';
-      onInput();
-      ta.setSelectionRange(ta.value.length,ta.value.length);
-    },
-    onkeyup:e=>{if(e.key.length>1)onInput()}});
-  ta.addEventListener('keydown',e=>{if(e.key!=='ArrowDown')return;if(!ta.value.trim()){e.preventDefault();histIdx=Math.max(-1,histIdx-1);ta.value=histIdx<0?'':(O.promptHistory()[histIdx]||'');onInput()}});
+  ta=h('textarea',{rows:1,placeholder:O.tr('Message Liry…','Сообщение Лири…'),oninput:onInput,onclick:onInput,onkeyup:e=>{if(e.key.length>1)onInput()}});
   fileIn=h('input',{type:'file',multiple:true,class:'hide',accept:'image/*,application/pdf,text/*',onchange:onFiles});
-  const plusBtn=h('button',{class:'attach-btn','aria-label':'Действия чата',onclick:()=>{
-    const menu=h('div'),sheet=O.sheet('Действия чата',menu);
-    menu.append(h('button',{class:'btn wide',onclick:()=>{sheet.close();fileIn.click()}},'Прикрепить файл'),
-      h('button',{class:'btn wide',onclick:async e=>{e.currentTarget.disabled=true;sheet.close();try{await O.generateProjectGraph()}catch(err){O.toast(err.message)}}},'Создать граф по проекту'));
+  let plusMenu=null;
+  const closePlus=()=>{if(plusMenu){plusMenu.remove();plusMenu=null;document.removeEventListener('pointerdown',plusOutside,true)}};
+  const plusOutside=e=>{if(plusMenu&&!plusMenu.contains(e.target)&&!plusBtn.contains(e.target))closePlus()};
+  const pickFiles=(accept,capture)=>{fileIn.accept=accept;if(capture)fileIn.setAttribute('capture','environment');else fileIn.removeAttribute('capture');fileIn.click()};
+  const plusBtn=h('button',{class:'attach-btn',title:O.tr('Attach a file','Прикрепить файл'),onclick:()=>{
+    if(plusMenu){closePlus();return}
+    const md=O.chatModes?O.chatModes():{};
+    const row=(icon,label,sub,fn)=>h('button',{class:'plus-row',onclick:()=>{closePlus();fn()}},
+      h('span',{class:'plus-ic'},O.icon(icon)),h('span',{class:'plus-txt'},h('b',null,label),sub?h('i',null,sub):null));
+    plusMenu=h('div',{class:'plus-menu',role:'menu'},
+      row('camera',O.tr('Camera','Камера'),O.tr('Take a photo','Сделать снимок'),()=>pickFiles('image/*',true)),
+      row('image',O.tr('Photos','Фото'),O.tr('From the gallery','Из галереи'),()=>pickFiles('image/*')),
+      row('video',O.tr('Videos','Видео'),O.tr('From the gallery','Из галереи'),()=>pickFiles('video/*')),
+      row('doc',O.tr('Files','Файлы'),O.tr('Upload to chat: documents and text','Загрузить в чат: документы и текст'),()=>pickFiles('image/*,application/pdf,text/*')),
+      O.native&&O.native.pickPath?row('folder',O.tr('File from phone','Файл с телефона'),O.tr('Adds its path, no upload','Добавляет путь, без загрузки'),()=>O.native.pickPath()):null,
+      h('div',{class:'plus-sep'}),
+      row('bulb',md.school?O.tr('School mode: on','Режим школы: включён'):O.tr('School mode','Режим школы'),null,()=>O.setChatMode('school',!md.school)),
+      row('sparkles',md.viz?O.tr('Visualization: on','Визуализация: включена'):O.tr('Visualization','Режим визуализации'),null,()=>O.setChatMode('viz',!md.viz)),
+      row('check',O.tr('Favorites','Избранное'),null,()=>O.openFavorites()),
+      O.openConnectors?row('plug',O.tr('Connectors','Коннекторы'),null,()=>O.openConnectors()):null);
+    comp.append(plusMenu);
+    requestAnimationFrame(()=>plusMenu&&plusMenu.classList.add('on'));
+    document.addEventListener('pointerdown',plusOutside,true);
   }},O.icon('plus'));
-  const outlineBtn=h('button',{class:'hud-icon-btn outline-btn',title:O.tr('Conversation outline','Оглавление диалога'),onclick:()=>O.openOutline&&O.openOutline()},O.icon('list'));
-  const ctxBtn=h('button',{class:'hud-icon-btn ctx-btn',title:O.tr('Context snapshot','Снимок контекста'),onclick:()=>O.openContextPreview&&O.openContextPreview()},O.icon('eye'));
-  const planBtn=h('button',{class:'hud-icon-btn plan-btn',title:O.tr('Step-by-step plan','Пошаговый план'),onclick:()=>O.openPlan()},O.icon('list'));
-  const syncPlanBtn=()=>{planBtn.classList.toggle('hide',!O.planMode())};
-  bus.on('planMode',syncPlanBtn);syncPlanBtn();
   agentChip=h('button',{class:'hud-pill agent-pill',onclick:()=>O.openAgents()},h('span',null,'Build'),O.icon('chevD'));
-  if(agentChip._mmWatch===undefined){agentChip._mmWatch=1;bus.on('mm',updateChips)}
-  // Agent avatar with pulse (06) + who-is-answering card (43); long-press switches mode fast.
-  agentAvatar=h('button',{class:'agent-avatar',title:O.tr('Who is answering','Кто отвечает'),onclick:agentCard},O.icon('bot'));
-  O.longPress(agentAvatar,()=>O.openAgents(),500);
   modelChip=h('button',{class:'hud-pill model-pill',onclick:()=>O.openModels()},h('span',null,O.tr('Select model','Выбрать модель')),O.icon('chevD'));
-  t2iChip=h('button',{class:'hud-pill t2i-pill hide',title:O.tr('Toggle T2I photo generation mode','Режим генерации фото (T2I)'),onclick:()=>{t2iOn=!t2iOn;t2iChip.classList.toggle('on',t2iOn);updateChips()}},O.icon('image'),h('span',null,'T2I'));
-  // Project memory chip: shows how big the shared snapshot is and opens the memory screen.
-  memChip=h('button',{class:'hud-pill mem-pill hide',onclick:()=>{const pid=O.projectOf?O.projectOf(S.sid):'';if(pid&&O.openProjectMemory)O.openProjectMemory(pid);else if(O.openSessions)O.openSessions()}},O.icon('memory'),h('span',null,''));
-  bus.on('sessions',()=>updateMemChip());bus.on('open',()=>updateMemChip());
-  // Tap: while a call runs it ends it, otherwise a sheet asks what the user wants.
-  // Long-press: straight to dictation, the fastest path for a single phrase.
-  const micBtn=h('button',{class:'hud-icon-btn mic-btn',onclick:()=>{
-    if(O.callActive&&O.callActive()){O.endCall();return}
-    if(O.onMicChoice)O.onMicChoice();else onMic();
-  }},O.icon('mic'));
-  O.longPress(micBtn,()=>{if(O.voiceDictate)O.voiceDictate();else onMic();},450);
-  bus.on('call',()=>micBtn.classList.toggle('on-call',!!(O.callActive&&O.callActive())));
-  sendBtn=h('button',{id:'send',onclick:()=>onSend()},O.icon('send'));
-  // Send-to-another-model (20): long-press on send picks a model for THIS message.
-  O.longPress(sendBtn,()=>{
-    const text=ta.value.trim();
-    if(!text&&!atts.length){O.openModels();return}
-    const curKey=S.model?S.model.providerID+'/'+S.model.modelID:'';
-    const others=O.allModels().filter(x=>!O.isModelHidden(x.pid+'/'+x.mid)).slice(0,14);
-    O.actions(O.tr('Send with model…','Отправить моделью…'),others.map(x=>{
-      const key=x.pid+'/'+x.mid;
-      return{label:x.name||x.mid,sub:key===curKey?O.tr('current','текущая'):x.pid,icon:key===curKey?'check':'cpu',fn:()=>{
-        // FIX (audit #8): pass the model as a parameter — mutating S.model on a 600ms timer raced
-        // the async send (session creation can take longer) and could clobber a manual switch.
-        onSend({providerID:x.pid,modelID:x.mid});
-      }};
-    }));
-  },500);
-  // Composer chips: ONLY + / mode / model / voice / send. Outline, context, plan and the avatar
-  // moved into the mode chip's long-press menu — the row overflowed on narrow phones.
-  const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip,t2iChip,memChip);
-  // Zen IP rotation chip (only for OpenCode provider models): manual rotate on tap.
-  const zenIpBtn=h('button',{class:'hud-icon-btn zen-ip-btn hide',title:O.tr('Rotate IP for Zen models','Сменить IP для моделей Zen'),onclick:async()=>{
-    if(O.rotateZenIp){await O.rotateZenIp();return}
-    try{const r=await api('POST','/instance/rotate-ip',{});O.toast(r.ok?O.tr('IP rotated','IP сменён'):O.tr('Rotate failed','Не удалось сменить IP'),2000)}catch(e){O.toast(e.message,3000)}
-  }},O.icon('zen','zen-ic'));
-  const cbarRight=h('div',{class:'cbar-right'},zenIpBtn,micBtn,sendBtn);
-  O.longPress(agentChip,()=>{
-    O.actions(O.tr('Chat tools','Инструменты чата'),[
-      {label:O.tr('Who is answering','Кто отвечает'),sub:O.tr('Model, mode, state, context','Модель, режим, состояние, контекст'),icon:'bot',fn:agentCard},
-      {label:O.tr('Conversation outline','Оглавление диалога'),icon:'list',fn:()=>O.openOutline&&O.openOutline()},
-      {label:O.tr('AI outline','ИИ-оглавление'),icon:'bulb',fn:()=>O.openAiToc&&O.openAiToc()},
-      {label:O.tr('Context snapshot','Снимок контекста'),icon:'eye',fn:()=>O.openContextPreview&&O.openContextPreview()},
-      {label:O.tr('Step-by-step plan','Пошаговый план'),icon:'list',fn:()=>O.openPlan()},
-      {label:O.tr('Session summary','Саммари сессии'),icon:'doc',fn:()=>O.openSessionSummary&&O.openSessionSummary()},
-      {label:O.tr('Session media','Медиа сессии'),icon:'film',fn:()=>O.openSessionRibbon&&O.openSessionRibbon()},
-      {label:O.tr('Project template','Шаблон проекта'),icon:'doc',fn:()=>O.openProjectTpls&&O.openProjectTpls(true)},
-      {label:O.tr('Personal memory','Персональная память'),icon:'memory',fn:()=>O.openUserFacts&&O.openUserFacts()},
-      {label:O.tr('Night lamp','Ночная лампа'),icon:'bulb',fn:()=>O.setNightLamp&&O.setNightLamp(!O.nightLamp())}
-    ]);
-  },500);
+  const micBtn=h('button',{class:'hud-icon-btn mic-btn',title:O.tr('Dictate','Диктовка'),onclick:onMic},O.icon('mic'));
+  sendBtn=h('button',{id:'send',onclick:onSend},O.icon('send'));
+  const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip);
+  const cbarRight=h('div',{class:'cbar-right'},micBtn,sendBtn);
   const cbarRow=h('div',{class:'cbar-row'},cbarLeft,cbarRight);
   comp=h('div',{id:'composer'},popEl,h('div',{class:'cbox'},nokeyEl,attsEl,ta,cbarRow),fileIn);
-  const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,stickyEl,jumpEl);
-  root.append(wrap,revEl,todoEl,statusEl,dockEl,mmProgressEl,mmFloatBtn,comp);
-  bus.on('open',()=>{renderAll()});
-  // Live-resync snapshot: merge into the DOM incrementally. NEVER force-scroll here — the user
-  // may be reading far above; only follow when already glued to the bottom.
-  bus.on('resync',sid=>{
-    if(sid!==S.sid)return;
-    const list=O.visibleMsgs(sid);
-    const was=stick;
-    // FIX (turn merge): resync must respect merged turn cards — ensureMsg aliases them itself.
-    for(const m of list.slice(-RENDER_TAIL))ensureMsg(m);
-    if(was)scrollEnd();
-  });
-  // The store is updated synchronously. Paint each streaming response once per frame.
-  const pending=new Map();
-  let paintFrame=0;
-  const queuePaint=(sid,m)=>{
-    if(sid!==S.sid||!m)return;
-    pending.set(m.info.id,m);
-    if(paintFrame)return;
-    paintFrame=requestAnimationFrame(()=>{
-      paintFrame=0;
-      const batch=[...pending.values()];pending.clear();
-      if(!S.sid)return;
-      const index=O.msgs(S.sid).idx;
-      for(const item of batch)if(item.info.sessionID===S.sid&&index.get(item.info.id)===item)ensureMsg(item);
-      if(stick)scrollEnd();
-    });
+  const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,jumpEl);
+  root.append(wrap,revEl,todoEl,statusEl,dockEl,comp);
+  bus.on('open',()=>{renderAll();if(pending)showPending()});
+  // отправить готовый ответ из кнопки-предложения, не трогая набранный черновик
+  O.sendQuick=text=>{if(busy()||pending){O.toast('Подождите, Лири ещё отвечает');return false}const draft=ta.value;ta.value=text;onSend();ta.value=draft;onInput();return true};
+  O.chatBar&&setTimeout(O.chatBar,0);
+  bus.on('msg',(sid,m)=>{if(sid!==S.sid)return;if(!m){renderAll();return;}const was=stick;ensureMsg(m);if(was)scrollEnd()});
+  bus.on('part',(sid,m)=>{if(sid!==S.sid)return;const was=stick;ensureMsg(m);if(busy()||statusEl._k)renderStatus();if(was)scrollEnd()});
+  bus.on('msg-removed',(sid,id)=>{const e=msgEls.get(id);if(e){e.remove();msgEls.delete(id)}});
+  bus.on('part-removed',(sid,m,pid)=>{const e=partEls.get(pid);if(e){e.remove();partEls.delete(pid)}});
+  bus.on('status',sid=>{if(sid===S.sid){renderStatus();updateSend();refreshStatusLine()}});
+  let game;
+  const syncGame=()=>{
+    const last=O.visibleMsgs(S.sid).slice().reverse().find(m=>m.info.role==='user');
+    const text=last?.parts.filter(p=>p.type==='text').map(p=>p.text).join(' ')||'';
+    const model=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
+    const image=model?.modalities?.output?.includes('image')||/^(?:пожалуйста,? )?(нарисуй|создай (?:мне )?(?:изображение|картин|фото|логотип)|сгенерируй (?:мне )?(?:изображение|картин|фото|логотип)|draw |generate (?:an? )?(image|photo|picture))/i.test(text.trim());
+    if(!busy()||!image){game?.remove();game=null;return}
+    if(!game){game=O.imageGame();msgsEl.append(game);scrollEnd()}
   };
-  bus.on('msg',(sid,m)=>{if(sid!==S.sid)return;
-    if(m.info.role==='assistant')queuePaint(sid,m);else{ensureMsg(m);if(stick)scrollEnd()}
-    O.runHook('onReceive',{message:m,sessionID:sid})});
-  bus.on('part',queuePaint);
-  bus.on('msg-removed',(sid,id)=>{
-    // FIX (audit #4): guard foreign sessions; purge partEls/timers of the removed card's parts
-    if(sid!==S.sid)return;
-    const e=msgEls.get(id);if(!e)return;
-    let shared=false;for(const[k,v]of msgEls){if(v===e&&k!==id){shared=true;break}}
-    if(!shared){
-      e.querySelectorAll('[data-pid]').forEach(pe=>{const pid=pe.dataset.pid;partEls.delete(pid);dropTimer(pid);if(pe._tt){clearTimeout(pe._tt);pe._tt=null}});
-      e.remove();
-    }
-    msgEls.delete(id)});
-  bus.on('part-removed',(sid,m,pid)=>{if(sid!==S.sid)return;dropTimer(pid);const e=partEls.get(pid);if(e){if(e._tt){clearTimeout(e._tt);e._tt=null}e.remove();partEls.delete(pid)}});
-  bus.on('status',sid=>{const st=S.status[sid];if(O._fallback&&O._fallback.sid===sid&&(!st||st.type==='idle'))O._fallback=null;if(sid===S.sid){renderStatus();updateSend();syncAgentPulse();
-    // status flips can change placeholders / auto-fold state without any part change
-    const last=O.lastAssistantMsg&&O.lastAssistantMsg(sid);
-    if(last){const el=msgEls.get(last.info.id);if(el){el._sig='';ensureMsg(last)}}
-  }if(O.mm.run)renderMmProgress()});
+  bus.on('status',sid=>{if(sid===S.sid)syncGame()});
+  bus.on('open',()=>{game?.remove();game=null;syncGame()});
   bus.on('perm',renderDock);bus.on('todo',sid=>{if(sid===S.sid)renderTodos()});
-  bus.on('queue',sid=>{if(sid===S.sid)renderQueueBar()});
   bus.on('session',()=>{const k=revisionKey();if(k!==revKey)renderAll();else renderRevert()});
   bus.on('sessions',()=>{renderRevert()});
-  bus.on('mm:progress',renderMmProgress);
-  bus.on('idle',sid=>{
-    if(sid!==S.sid)return;
-    if(bus._idleAt&&bus._idleAt[sid]&&Date.now()-bus._idleAt[sid]<800)return;
-    (bus._idleAt=bus._idleAt||{})[sid]=Date.now();
-    if(O.clearInflight)O.clearInflight();
-    if(O._turnStart&&O.recordTurnTime){O.recordTurnTime(S.sid,Date.now()-O._turnStart);O._turnStart=0}
-    if(O.peekPrompt){
-      // FIX (audit #9): peek + commit AFTER a successful send; if the agent became busy again
-      // during the delay, the item stays queued instead of vanishing.
-      const queueSid=S.sid;
-      const next=O.peekPrompt(queueSid);
-      if(next&&(next.text||(next.atts&&next.atts.length)))setTimeout(async()=>{
-        // Wait for the status to really be idle (a retry/continuation may still be running).
-        for(let i=0;i<10&&busy();i++)await new Promise(r=>setTimeout(r,300));
-        if(busy()||S.sid!==queueSid)return;      // keep it queued, try again on the next idle
-        if(ta.value.trim()||atts.length||mentions.length)return; // user is typing: never clobber it
-        const ok=await O.chatSendText(next.text,{atts:next.atts,mentions:next.mentions,fromQueue:true});
-        if(ok!==false)O.commitPrompt(queueSid);
-      },400);
-    }
-    if(O.autoCompact&&O.autoCompact()){
-      const u=O.contextUsage(S.sid);
-      const done=O.store.get('autoCompactAt.'+S.sid,0);
-      if(u&&u.pct!=null&&u.pct>=(O.compactThreshold?O.compactThreshold():85)&&Date.now()-done>120000&&S.model){
-        O.store.set('autoCompactAt.'+S.sid,Date.now());
-        O.toast(O.tr('Context '+u.pct+'% — compacting automatically','Контекст '+u.pct+'% — сжимаю автоматически'),3000);
-        doCompact();
-      }
-    }
-    flushPartTimers();
-    for(const el of partEls.values()){
-      const p=el._p;
-      if(!p)continue;
-      if(p.type==='text'&&el.classList.contains('p-text')&&!el._final){dropTimer(p.id);render(el,true)}
-      if(p.type==='reasoning'&&el._d&&!el._d.lastChild._final){
-        dropTimer(p.id);renderR(el,el._d.lastChild,true);
-      }
-    }
-  });
-
+  let lastAct=Date.now(),stuckEl=null;
+  const clearStuck=()=>{if(stuckEl){stuckEl.remove();stuckEl=null}};
+  ['msg','part','status','perm','todo','session','sessions','meta'].forEach(n=>bus.on(n,()=>{lastAct=Date.now();clearStuck()}));
+  // After 500 s without any event the run is interrupted and the agent is told to check its last command.
+  const nudgeAgent=async sid=>{
+    try{await api('POST','/session/'+sid+'/abort',{})}catch(e){}
+    await new Promise(r=>setTimeout(r,1500));
+    const text='[watchdog] No output for more than 8 minutes. The last command most likely hung or failed. Check it: if a process is still running, find it with ps and kill it, read its exit code or log, report in one line what happened, then continue with a non-interactive command that has an explicit timeout.';
+    const mid=O.mid();
+    const m=O.upsertMsg({id:mid,sessionID:sid,role:'user',time:{created:Date.now()},agent:S.agent,model:S.model});m.local=true;
+    m.parts=[{id:'prt_local0',sessionID:sid,messageID:mid,type:'text',text}];bus.emit('msg',sid,m);scrollEnd(true);
+    await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:S.agent,model:S.model,variant:S.variant||undefined,parts:[{type:'text',text}]},{timeout:30000});
+  };
+  setInterval(()=>{
+    if(!busy()){lastAct=Date.now();clearStuck();return}
+    if(stuckEl||Date.now()-lastAct<500000)return;
+    const sid=S.sid;
+    if(wdNudges>=2){
+      stuckEl=h('div',{class:'stuck-banner'},h('div',{class:'stuck-ic'},O.icon('alert')),
+        h('div',{class:'grow'},h('b',null,O.tr('The agent is still silent','Агент по-прежнему молчит')),h('span',{class:'mut s'},O.tr('It was already nudged twice.','Его уже дважды дёргали.'))),
+        h('button',{class:'btn sm dng',onclick:async()=>{try{await api('POST','/session/'+sid+'/abort',{})}catch(e){O.toast(e.message)}lastAct=Date.now();clearStuck()}},O.tr('Interrupt','Прервать')));
+      comp.insertBefore(stuckEl,comp.firstChild);return}
+    wdNudges++;
+    stuckEl=h('div',{class:'stuck-banner'},h('div',{class:'stuck-ic'},O.icon('alert')),
+      h('div',{class:'grow'},h('b',null,O.tr('Silent for 8+ minutes','Тишина больше 8 минут')),h('span',{class:'mut s'},O.tr('The run was interrupted and the agent is checking its command.','Запуск прерван, агент проверяет свою команду.'))));
+    comp.insertBefore(stuckEl,comp.firstChild);
+    nudgeAgent(sid).catch(e=>O.toast(e.message,4000));
+    setTimeout(()=>{lastAct=Date.now();clearStuck()},6000);
+  },5000);
   bus.on('meta',updateChips);bus.on('conn',updateChips);
-  O.on('warp_rotated',async d=>{
-    if(!d)return;
-    if(warpWaiter){const fn=warpWaiter;warpWaiter=null;fn(d);return}
-    const loc=[d.city,d.country].filter(Boolean).join(', ');
-    if(d.ok){
-      O.toast(O.tr('New IP: ','Новый IP: ')+(d.ip||'WARP')+(loc?(' ('+loc+')'):''),3000);
-      const targetSid=pendingResumeSid||d.sessionID||'';
-      pendingResumeSid='';
-      if(targetSid&&targetSid===S.sid&&S.model&&!busy()){
-        try{
-          await api('POST','/session/'+targetSid+'/prompt_async',{
-            messageID:O.mid(),agent:S.agent,model:S.model,variant:S.variant||undefined,
-            parts:[{type:'text',synthetic:true,text:'The previous IP/quota limit has cleared after switching exit IP via WARP. Continue cleanly from where you left off without repeating completed work.'}]
-          },{timeout:30000});
-        }catch(e){O.toast((e&&e.message)||O.tr('Could not resume after IP switch','Не удалось продолжить после смены IP'),3500)}
-      }
-    }else if(pendingResumeSid||d.sessionID){
-      pendingResumeSid='';
-      O.toast(d.message||O.tr('WARP IP rotation failed','Не удалось сменить IP через WARP'),3500);
-    }
-  });
-  // Manual rotation goes through the same native path as auto-rotation. The waiter both
-  // returns the real exit IP to the caller and keeps the generic toast above from firing twice.
-  O.rotateIpNow=()=>new Promise(resolve=>{
-    if(!O.native||!O.native.warpRotate){resolve({ok:false,message:O.tr('WARP is unavailable','WARP недоступен')});return}
-    if(warpWaiter){resolve({ok:false,message:O.tr('IP rotation already in progress','Смена IP уже выполняется')});return}
-    let waiter;
-    const tm=setTimeout(()=>{if(warpWaiter===waiter)warpWaiter=null;resolve({ok:false,message:O.tr('IP rotation timed out','Истекло время смены IP')})},30000);
-    waiter=d=>{
-      clearTimeout(tm);
-      if(warpWaiter===waiter)warpWaiter=null;
-      if(d&&d.ok)resolve(d);
-      else resolve({ok:false,message:(d&&d.message)||O.tr('WARP IP rotation failed','Не удалось сменить IP через WARP')});
-    };
-    warpWaiter=waiter;
-    O.native.warpRotate('');
-  });
+  O.on('picked_path',d=>{if(!d)return;if(!d.ok){O.toast(d.error||O.tr('Could not attach file','Не удалось прикрепить файл'),3500);return}O.attachPath(d.path,d.name);O.toast(O.tr('Attached: ','Прикреплено: ')+(d.name||O.basename(d.path)),1800)});
   bus.on('serror',p=>{if(p&&(!p.sessionID||p.sessionID===S.sid)){const e=p.error;const t=e&&(e.data&&e.data.message||e.name);if(t&&e.name!=='MessageAbortedError'){
-    const kind=O.errorKind(e,t);
-    // ContextOverflow mid-run is a signal for the core's auto-compaction, not a user-facing error.
-    if(kind==='context'&&(S.status[p.sessionID]||{}).type!=='idle')return;
-    // The core retries transient failures itself (status=retry). Interrupting with a quota modal
-    // here produced "limit reached" popups while the model kept working and then answered fine.
-    if((S.status[p.sessionID]||{}).type==='retry'){
-      if(kind==='quota'&&O._fallback&&p.sessionID===O._fallback.sid&&O._fallback.tries.length){/* fall through to fallback */}
-      else return;
-    }
-    // Zen-quota models: rotate the WARP exit IP first. Fork's key/model fallback stays as backup.
-    if(kind==='quota'&&maybeWarpRotate(p,t))return;
-    if(O._fallback&&p.sessionID===O._fallback.sid&&O._fallback.tries.length){
-      const fb=O._fallback;O._fallback=null;const next=fb.tries.shift();
-      (async()=>{
-        try{await api('POST','/session/'+fb.sid+'/revert',{messageID:fb.mid})}catch(_){}
-        try{
-          const mid=O.mid();
-          await api('POST','/session/'+fb.sid+'/prompt_async',{messageID:mid,agent:S.agent,model:next,variant:S.variant||undefined,parts:fb.parts},{timeout:30000});
-          O.toast(O.tr('Fallback model: ','Резервная модель: ')+next.modelID,3000);
-          if(fb.tries.length)O._fallback={sid:fb.sid,mid,parts:fb.parts,tries:fb.tries};
-        }catch(er){O.toast(er.message,4000)}
-      })();
-      return;
-    }
-    if(kind==='quota'){
+    if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|balance|funds|\b429\b/i.test(String(t))){
       O.notifyLimit(O.tr('Limit Reached','Лимит исчерпан'),O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'));
       O.showQuotaAccountModal(t);
     }
-    else if(kind==='output-length'){
-      O.toast(O.tr('Answer hit the output token limit — press Continue to resume','Ответ упёрся в лимит длины — нажмите «Продолжить», чтобы досказать'),4000);
-    }
     else O.toast(t,4000)}}});
-  O.on('voice',d=>{if(d&&d.text){ta.value=(ta.value?ta.value+' ':'')+d.text;onInput();ta.focus()}});
-  // Keyboard-aware overlay offset: visualViewport shrinks while the soft keyboard is open. Keep the
-  const syncKeyboard=()=>{
-    try{
-      const vv=window.visualViewport;
-      const gap=vv?Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop)):0;
-      document.documentElement.style.setProperty('--kb',(gap>80?gap:0)+'px');
-    }catch(_){}
-  };
-  if(window.visualViewport){
-    visualViewport.addEventListener('resize',syncKeyboard,{passive:true});
-    visualViewport.addEventListener('scroll',syncKeyboard,{passive:true});
-  }
-  window.addEventListener('resize',syncKeyboard,{passive:true});
-  ta.addEventListener('focus',()=>setTimeout(syncKeyboard,250));
-  ta.addEventListener('blur',()=>setTimeout(syncKeyboard,250));
-  syncKeyboard();
-  fsTip=h('div',{id:'fs-tip'});document.body.append(fsTip);
-  initPinch();initSelectionThreads();initVoiceWave(micBtn);
-  bus.on('perm',syncAgentPulse);
+  O.on('voice',d=>{if(voiceOv||O.voiceChatActive)return;if(d&&d.text){ta.value=(ta.value?ta.value+' ':'')+d.text;onInput();ta.focus()}});
   updateChips();renderAll();
 };
-const quotaModelOf=p=>{
-  const sid=(p&&p.sessionID)||S.sid;
-  const s=sid?O.msgs(sid):null;
-  const last=s&&[...s.list].reverse().find(x=>x.info&&x.info.providerID&&x.info.modelID);
-  return (p&&(p.model||p.info))||(last&&last.info)||S.model;
-};
-// Only preinstalled OpenCode/Zen models may be rotated. 60s cooldown keeps a 429 storm
-// from spinning the proxy; when rotation is unavailable the caller keeps the fork fallback.
-function maybeWarpRotate(p,text){
-  const st=S.status[(p&&p.sessionID)||S.sid];
-  if(st&&st.type==='retry')return false;
-  if(!O.isZenQuotaModel||!O.isZenQuotaModel(quotaModelOf(p)))return false;
-  const wst=(O.native&&O.native.warpStatus?O.native.warpStatus():null)||{};
-  if(!wst.autoRotate||!(wst.enabled||wst.autoFallback)||wst.rotating)return false;
-  const now=Date.now();
-  if(now-lastAutoRotateAt<60000)return false;
-  lastAutoRotateAt=now;
-  pendingResumeSid=(p&&p.sessionID)||S.sid||'';
-  O.notifyLimit(O.tr('Rotating IP via WARP','Смена IP через WARP'),O.tr('Quota reached, switching IP and resuming...','Лимит квоты — меняем IP через WARP и продолжаем...'));
-  O.toast(O.tr('Quota limit reached — rotating WARP IP...','Лимит квоты — меняем IP через WARP...'),3200);
-  O.native.warpRotate(pendingResumeSid);
-  return true;
-}
 O.notifyLimit=(title,text)=>{
+  if(O.voiceChatActive)return;   // no quota sound/notification over the voice screen (the error stays in chat)
   try{if(window.OC&&OC.testSound)OC.testSound('quota')}catch(_){}
   try{if(O.native&&O.native.notify)O.native.notify('quota',title||O.tr('Limit Reached','Лимит исчерпан'),text||O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'))}catch(_){}
 };
-O.checkTokenWarning=sid=>{
-  if(!sid)return;
-  const u=O.contextUsage(sid);if(!u||u.pct==null)return;
-  const lvl=u.pct>=95?95:(u.pct>=80?80:0);
-  const key='tokWarn.'+sid,prev=O.store.get(key,0)||0;
-  if(lvl>prev){
-    O.store.set(key,lvl);
-    const txt=lvl>=95
-      ?O.tr('Context is almost full ('+u.pct+'%). Compact the session or start a new one.','Контекст почти заполнен ('+u.pct+'%). Сожмите сессию или начните новую.')
-      :O.tr('Context is '+u.pct+'% full. Consider /compact soon.','Контекст заполнен на '+u.pct+'%. Скоро стоит выполнить /compact.');
-    O.toast(txt,5000);
-    if(lvl>=95)O.notifyLimit(O.tr('Context almost full','Контекст почти заполнен'),txt);
-  }else if(lvl===0&&prev){
-    O.store.set(key,0);
-  }
-};
-const nearBottom=()=>msgsEl.scrollHeight-msgsEl.scrollTop-msgsEl.clientHeight<140;
-// Preserves the reading position across a re-render that happens above the viewport.
-const keepAnchor=(fn)=>{
-  const sh=msgsEl.scrollHeight,st=msgsEl.scrollTop;
-  const near=sh-st-msgsEl.clientHeight<140;
-  fn();
-  if(near)return;
-  const after=msgsEl.scrollHeight;
-  if(after!==sh){
-    suppressScroll=true;
-    msgsEl.scrollTop=st+(after-sh);
-    requestAnimationFrame(()=>{suppressScroll=false});
-  }
-};
-let followFrame=0,forceFollow=false,followTimer;
-const scrollEnd=force=>{
-  forceFollow=forceFollow||!!force;
-  if(followFrame)return;
-  followFrame=requestAnimationFrame(()=>{
-  const f=forceFollow;followFrame=0;forceFollow=false;
-  // Without the force flag, follow only while still glued to the bottom: a queued rAF must not
-  // yank the reader down after they already scrolled away.
-  if(!f&&!stick)return;
-  const target=Math.max(0,msgsEl.scrollHeight-msgsEl.clientHeight);
-  const cur=msgsEl.scrollTop;
-  if(f){stick=true;jumpEl.classList.add('hide')}
-  if(Math.abs(target-cur)<1)return;
-  clearTimeout(followTimer);suppressScroll=true;
-  // Cinematic follow: short smooth glide when close, instant jump for big gaps (session open).
-  if(f||target-cur>msgsEl.clientHeight*1.5||!O.chatAnim||!O.chatAnim()){msgsEl.scrollTop=target;requestAnimationFrame(()=>{suppressScroll=false})}
-  else{
-    // FIX (audit #10): the glide animates for hundreds of ms and fires scroll events; releasing
-    // suppressScroll after ONE frame let those events kill stick mid-stream. Hold it ~450ms.
-    try{msgsEl.scrollTo({top:target,behavior:'smooth'})}catch(_){msgsEl.scrollTop=target}
-    followTimer=setTimeout(()=>{suppressScroll=false},450);
-  }
-})};
-const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
-O.chatAnim=()=>!reduceMotion.matches&&O.store.get('chatAnim',true);
-// Keep the chat pinned to the bottom for a short while after an open/render:
-// images, code blocks and markdown inflate the height asynchronously, which
-// otherwise leaves the view stranded in the middle of the conversation.
-let pinT=null;
-const pinBottom=ms=>{
-  if(pinT)clearInterval(pinT);
-  // Images/code/highlight inflate asynchronously for several seconds on big sessions; a 1.5 s
-  // window ended too early and the session stayed opened in the middle.
-  const until=Date.now()+(ms||4000);
-  pinT=setInterval(()=>{
-    if(!msgsEl.isConnected){clearInterval(pinT);pinT=null;return}
-    if(Date.now()>until){clearInterval(pinT);pinT=null;return}
-    if(!stick){clearInterval(pinT);pinT=null;return}
-    if(!document.hidden&&msgsEl.offsetParent)scrollEnd();
-  },100);
-};
+// Автопрокрутка не спорит с пальцем: любое движение вверх сразу отключает её,
+// включается снова только когда человек сам вернулся вниз (или нажал стрелку).
+let lastTop=0,touching=false,touchY=0;
+const gapBottom=()=>msgsEl.scrollHeight-msgsEl.scrollTop-msgsEl.clientHeight;
+function onMsgsScroll(){
+  const top=msgsEl.scrollTop,gap=gapBottom();
+  if(gap<4)stick=true;else if(top<lastTop-1)stick=false;else if(top>lastTop+1&&gap<80)stick=true;
+  lastTop=top;jumpEl.classList.toggle('hide',stick||gap<80||!msgsEl.querySelector('.msg'));if(O.syncMsgFade)O.syncMsgFade()}
+function watchFinger(el){
+  el.addEventListener('touchstart',e=>{touching=true;touchY=e.touches[0].clientY},{passive:true});
+  el.addEventListener('touchmove',e=>{const y=e.touches[0].clientY;if(y>touchY+2)stick=false;touchY=y},{passive:true});
+  const end=()=>{touching=false};
+  el.addEventListener('touchend',end,{passive:true});el.addEventListener('touchcancel',end,{passive:true});
+  el.addEventListener('wheel',e=>{if(e.deltaY<0)stick=false},{passive:true})}
+const scrollEnd=f=>{requestAnimationFrame(()=>{if(!f&&(!stick||touching))return;msgsEl.scrollTop=msgsEl.scrollHeight;if(f){stick=true;jumpEl.classList.add('hide')}if(O.syncMsgFade)O.syncMsgFade()})};
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
 
-// ---- sticky date headers (39) ----
-let stickyRaf=0;
-function scheduleSticky(){if(stickyRaf)return;stickyRaf=requestAnimationFrame(()=>{stickyRaf=0;paintSticky()})}
-function dayLabel(ts){
-  const d=new Date(ts),now=new Date();
-  const day=x=>x.getFullYear()+'-'+x.getMonth()+'-'+x.getDate();
-  if(day(d)===day(now))return O.tr('Today','Сегодня');
-  const y=new Date(now);y.setDate(now.getDate()-1);
-  if(day(d)===day(y))return O.tr('Yesterday','Вчера');
-  return d.toLocaleDateString(O.store.get('lang','ru')==='en'?'en':'ru',{day:'numeric',month:'long'})+(d.getFullYear()!==now.getFullYear()?' '+d.getFullYear():'');
-}
-function paintSticky(){
-  if(!stickyEl||!msgsEl)return;
-  if(!S.sid||!msgEls.size){stickyEl.classList.add('hide');return}
-  const top=msgsEl.scrollTop+8;
-  let label='',found=null;
-  for(const c of msgsEl.children){
-    if(!c.dataset||!c.dataset.id)continue;
-    if(c.offsetTop<=top)found=c;else break;
-  }
-  if(found){
-    const m=O.msgs(S.sid).idx.get(found.dataset.id);
-    const ts=m&&m.info.time&&m.info.time.created;
-    if(ts)label=dayLabel(ts);
-  }
-  if(!label){stickyEl.classList.add('hide');return}
-  if(stickyEl._t!==label){stickyEl._t=label;stickyEl.textContent=label}
-  stickyEl.classList.remove('hide');
-}
-// ---- reading position memory (26) ----
-let readPosT=null;
-function saveReadPos(){
-  if(!S.sid||readPosT)return;
-  readPosT=setTimeout(()=>{readPosT=null;
-    if(!S.sid)return;
-    if(stick){O.store.set('readPos.'+S.sid,0);return}
-    // anchor: id of the first visible message + offset inside it
-    const top=msgsEl.scrollTop;
-    for(const c of msgsEl.children){
-      if(!c.dataset||!c.dataset.id)continue;
-      if(c.offsetTop+c.offsetHeight>top){O.store.set('readPos.'+S.sid,{id:c.dataset.id,off:top-c.offsetTop});return}
-    }
-  },400);
-}
-function restoreReadPos(){
-  const rp=S.sid&&O.store.get('readPos.'+S.sid,null);
-  if(!rp||!rp.id)return false;
-  const el=msgEls.get(rp.id);
-  if(!el)return false;
-  stick=false;jumpEl.classList.remove('hide');
-  suppressScroll=true;
-  msgsEl.scrollTop=el.offsetTop+(rp.off||0);
-  requestAnimationFrame(()=>{suppressScroll=false});
-  el.classList.add('msg-flash');setTimeout(()=>el.classList.remove('msg-flash'),1200);
-  return true;
-}
-// ---- agent pulse + avatar card (06, 43): pulse lives on the MODE chip (avatar left the row) ----
-function syncAgentPulse(){
-  const st=S.status[S.sid];
-  const busyNow=!!st&&st.type!=='idle';
-  const waiting=S.perms.some(p=>p.sessionID===S.sid)||S.questions.some(q=>q.sessionID===S.sid);
-  if(agentChip){agentChip.classList.toggle('pulsing',busyNow);agentChip.classList.toggle('waiting',waiting)}
-  if(agentAvatar){agentAvatar.classList.toggle('pulsing',busyNow);agentAvatar.classList.toggle('waiting',waiting)}
-}
-function agentCard(){
-  const ag=S.agents.find(a=>a.name===S.agent);
-  const mmA=O.mmActive&&O.mmActive();
-  const mi=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
-  const caps=S.model&&O.modelCapsOf?O.modelCapsOf(S.model.providerID,S.model.modelID):null;
-  const st=S.status[S.sid];
-  const rows=[];
-  const row=(icon,label,val)=>h('div',{class:'settings-row'},h('div',{class:'settings-row-icon'},O.icon(icon)),h('div',{class:'settings-row-text'},h('b',null,label),h('span',{style:{whiteSpace:'normal'}},val)));
-  rows.push(row('bot',O.tr('Mode','Режим'),mmA?(O.tr('Team: ','Команда: ')+mmA.name):(ag?ag.name:S.agent)));
-  rows.push(row('cpu',O.tr('Model','Модель'),mi?(mi.name||mi.modelID):(S.model?S.model.modelID:O.tr('not selected','не выбрана'))));
-  if(caps)rows.push(row('image',O.tr('Capabilities','Возможности'),[caps.images?O.tr('images','картинки'):null,caps.tools?O.tr('tools','инструменты'):null,caps.reasoning?O.tr('reasoning','рассуждения'):null].filter(Boolean).join(' · ')||'—'));
-  rows.push(row('zap',O.tr('State','Состояние'),st&&st.type!=='idle'?O.tr('working','работает'):O.tr('idle','простой')));
-  const u=S.sid&&O.contextUsage(S.sid);
-  if(u&&u.pct!=null)rows.push(row('memory',O.tr('Context','Контекст'),u.pct+'% '+O.tr('used','занято')));
-  const body=h('div',null,h('div',{class:'settings-card'},rows),
-    h('div',{style:{display:'flex',gap:'8px',marginTop:'10px'}},
-      h('button',{class:'btn sm grow',onclick:()=>{O.back();O.openAgents()}},O.icon('bot'),O.tr('Change mode','Сменить режим')),
-      h('button',{class:'btn sm grow',onclick:()=>{O.back();O.openModels()}},O.icon('cpu'),O.tr('Model','Модель'))));
-  O.sheet(O.tr('Who is answering','Кто отвечает'),body,{hud:true});
-}
-// ---- pinch-to-zoom font size (44) ----
-function initPinch(){
-  let d0=0,fs0=0,pinching=false;
-  // Pinch prevention is only needed while two fingers are down: attach the blocking listener
-  // for that window only, so the ordinary (passive) touchmove path stays scroll-friendly.
-  const blockPinch=e=>{if(e.cancelable)e.preventDefault()};
-  msgsEl.addEventListener('touchstart',e=>{
-    if(e.touches.length===2){
-      pinching=true;
-      msgsEl.addEventListener('touchmove',blockPinch,{passive:false});
-      const dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;
-      d0=Math.hypot(dx,dy);fs0=S.opts.fs||14;
-    }
-  },{passive:true});
-  msgsEl.addEventListener('touchmove',e=>{
-    if(!pinching||e.touches.length!==2)return;
-    const dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;
-    const d=Math.hypot(dx,dy);
-    if(!d0)return;
-    const fs=Math.max(11,Math.min(24,Math.round(fs0*d/d0)));
-    if(fs!==S.opts.fs){S.opts.fs=fs;document.documentElement.style.setProperty('--fs',fs+'px');
-      if(fsTip)fsTip.textContent=fs+'px';}
-  },{passive:true});
-  const end=()=>{if(!pinching)return;pinching=false;msgsEl.removeEventListener('touchmove',blockPinch);O.saveOpts();
-    if(fsTip){fsTip.classList.add('show');clearTimeout(fsTip._t);fsTip._t=setTimeout(()=>fsTip.classList.remove('show'),900)}};
-  msgsEl.addEventListener('touchend',end);
-  msgsEl.addEventListener('touchcancel',end);
-}
-let fsTip=null;
-// ---- night lamp (45) ----
-O.nightLamp=()=>O.store.get('nightLamp',false);
-O.setNightLamp=on=>{
-  O.store.set('nightLamp',!!on);
-  document.documentElement.classList.toggle('night-lamp',!!on);
-  O.toast(on?O.tr('Night lamp on','Ночная лампа включена'):O.tr('Night lamp off','Ночная лампа выключена'),1400);
-};
-if(O.nightLamp())document.documentElement.classList.add('night-lamp');
-// ---- selection threads (34): select a fragment of an answer → ask about exactly it ----
-function initSelectionThreads(){
-  let selBtn=null;
-  const hide=()=>{if(selBtn){if(selBtn._twin)selBtn._twin.remove();selBtn.remove();selBtn=null}};
-  document.addEventListener('selectionchange',O.debounce(()=>{
-    const sel=document.getSelection();
-    if(!sel||sel.isCollapsed||!sel.rangeCount){hide();return}
-    const txt=String(sel.toString()).trim();
-    if(txt.length<8||txt.length>4000){hide();return}
-    const node=sel.anchorNode&&(sel.anchorNode.nodeType===1?sel.anchorNode:sel.anchorNode.parentElement);
-    if(!node||!node.closest||!node.closest('#msgs .p-text')){hide();return}
-    const r=sel.getRangeAt(0).getBoundingClientRect();
-    if(!r.width&&!r.height){hide();return}
-    hide();
-    selBtn=h('div',{class:'sel-ask',style:{left:Math.max(8,Math.min(innerWidth-190,r.left+r.width/2-90))+'px',top:Math.max(8,r.top-44)+'px'}},
-      h('button',{onclick:()=>{
-        const quote=txt;hide();sel.removeAllRanges();
-        O.insertPrompt('> '+quote.split('\n').join('\n> ')+'\n\n');
-        O.toast(O.tr('Fragment quoted — add your question','Фрагмент процитирован — добавьте вопрос'),2000);
-      }},O.icon('at'),O.tr('Ask','Спросить')),
-      // copying just a fragment of an answer (requested explicitly)
-      h('button',{title:O.tr('Copy fragment','Копировать фрагмент'),onclick:e=>{
-        e.stopPropagation();
-        try{O.native.copy(txt);O.toast(O.tr('Fragment copied','Фрагмент скопирован'),1400)}catch(_){}
-        hide();sel.removeAllRanges();
-      }},O.icon('copy'),O.tr('Copy','Копировать')));
-    document.body.append(selBtn);
-    // copy exactly the highlighted fragment — the second most useful thing to do with a selection
-    const copyBtn=h('button',{class:'sel-ask sel-copy',style:{left:Math.max(8,Math.min(innerWidth-90,r.left+r.width/2+85))+'px',top:Math.max(8,r.top-44)+'px'},
-      title:O.tr('Copy selection','Копировать выделение'),
-      onclick:()=>{
-        try{O.native.copy(txt)}catch(_){}
-        try{navigator.clipboard&&navigator.clipboard.writeText(txt)}catch(_){}
-        O.toast(O.tr('Selection copied','Выделение скопировано'),1400);
-        hide();sel.removeAllRanges();
-      }},O.icon('copy'));
-    document.body.append(copyBtn);
-    selBtn._twin=copyBtn;
-  },250));
-  msgsEl.addEventListener('scroll',hide,{passive:true});
-  msgsEl.addEventListener('touchstart',e=>{if(selBtn&&!selBtn.contains(e.target))hide()},{passive:true});
-}
-// ---- live voice wave in the mic button (17, 41) ----
-function initVoiceWave(micBtn){
-  const wave=h('span',{class:'mic-wave'},[0,1,2,3,4].map(()=>h('i')));
-  micBtn.append(wave);
-  let level=0,active=false,raf=0;
-  const paint=()=>{
-    raf=0;
-    if(!active)return;
-    const bars=wave.children;
-    for(let i=0;i<bars.length;i++){
-      const v=Math.max(0.12,Math.min(1,(level/12)*(0.5+0.5*Math.sin(Date.now()/90+i*1.7))));
-      bars[i].style.transform='scaleY('+v.toFixed(2)+')';
-    }
-    raf=requestAnimationFrame(paint);
-  };
-  const on=()=>{if(active)return;active=true;micBtn.classList.add('listening');if(!raf)raf=requestAnimationFrame(paint)};
-  const off=()=>{active=false;micBtn.classList.remove('listening');if(raf){cancelAnimationFrame(raf);raf=0}};
-  O.on('stt',d=>{
-    if(!d)return;
-    if(d.t==='level'){level=d.v||0;on();return}
-    if(d.t==='begin'||d.t==='partial'){on();return}
-    if(d.t==='final'||d.t==='empty'||d.t==='error')off();
-  });
-  O.on('voiceWave',d=>{if(d&&d.on){level=d.level||4;on()}else off()});
-}
-
+let shownSid=null;
 function renderAll(){
-  // drop pending per-part render jobs: their DOM nodes are about to be replaced anyway
-  for(const t of timers.values())clearTimeout(t);
-  timers.clear();
-  if(O.chatSkeletonOff)O.chatSkeletonOff();
+  // перерисовка того же чата (переподключение, синхронизация) не должна уносить читающего вниз
+  const keep=shownSid===S.sid&&!stick&&msgsEl.childElementCount?msgsEl.scrollTop:null;shownSid=S.sid;
   msgsEl.innerHTML='';msgEls.clear();partEls.clear();revKey=revisionKey();
-  // FIX (audit #3): these Sets grew forever (one key per message/part of every session ever
-  // opened). Prune to the CURRENT session's keys instead of wiping: a same-session rebuild must
-  // preserve the user's manual open/close choices (keys are prefixed with the message id).
-  const curIds=new Set((S.sid?O.msgs(S.sid).list:[]).map(m=>m.info.id));
-  const keepKey=k=>{const mid=k.split('#')[0];return curIds.has(mid)};
-  for(const k of [...open])if(!keepKey(k))open.delete(k);
-  for(const k of [...manualParts])if(!keepKey(k))manualParts.delete(k);
-  for(const k of [...openGroups])if(!keepKey(k))openGroups.delete(k);
-  for(const k of [...manualGroups])if(!keepKey(k))manualGroups.delete(k);
-  const list=S.sid?O.visibleMsgs(S.sid):[];
-  histIdx=-1;
-  if(draftSid!==S.sid){
-    draftSid=S.sid;clearTimeout(draftTimer);
-    ta.value=S.sid?(O.getDraft(S.sid)||''):'';
-    atts=[];mentions=[];
-    const sid0=S.sid;
-    if(sid0&&O.getDraftEx){
-      draftRestoring=true;
-      O.getDraftEx(sid0).then(ex=>{
-        draftRestoring=false;
-        if(!ex||draftSid!==sid0||S.sid!==sid0)return;
-        const hasAtts=Array.isArray(ex.atts)&&ex.atts.length;
-        const hasMentions=Array.isArray(ex.mentions)&&ex.mentions.length;
-        if((hasAtts||hasMentions)&&!atts.length){
-          atts=hasAtts?ex.atts:[];mentions=hasMentions?ex.mentions:[];renderAtts();
-        }
-      }).catch(()=>{draftRestoring=false});
-    }
-    renderAtts();autosize();updateSend();
-  }
-  else if(S.sid&&!ta.value){const draft=O.getDraft(S.sid);if(draft){ta.value=draft;autosize();updateSend()}}
-  if(!list.length){pendingHead=[];showEmpty()}
-  else{
-    if(chatRoot)chatRoot.classList.remove('is-empty');
-    const start=Math.max(0,list.length-RENDER_TAIL);
-    pendingHead=list.slice(0,start);
-    const fr=document.createDocumentFragment();
-    const built=new Set();
-    for(let i=start;i<list.length;i++){
-      const m=list[i];
-      // hidden transport messages (Continue's synthetic prompt) must never create a card
-      if(!m.parts.some(p=>showPart(m,p))&&!m.info.error)continue;
-      // turn merge: only the host assistant message of a turn builds a card
-      if(m.info.role==='assistant'&&toolView()!=='cards'){
-        const host=turnHost(m);
-        if(built.has(host.info.id)){msgEls.set(m.info.id,msgEls.get(host.info.id));continue}
-        const vm=mergedTurnMsg(host);
-        const el=buildMsg(vm);built.add(host.info.id);
-        (vm._ids||[host.info.id]).forEach(id=>msgEls.set(id,el));
-        fr.append(el);
-      }else{
-        if(m.info.role==='user'&&!m.parts.some(p=>showPart(m,p)))continue;
-        const el=buildMsg(m);built.add(m.info.id);fr.append(el);
-      }
-    }
-    msgsEl.append(fr);
-  }
-  // FIX (active-session open lands mid-chat): a BUSY session always opens at the live tail —
-  // reading-position memory applies only to settled sessions. The pin window is longer while
-  // the agent works: streamed markdown/code keeps inflating the height for many seconds.
-  const st=S.status[S.sid];
-  const active=!!st&&st.type!=='idle';
-  const restored=!active&&restoreReadPos();
-  if(!restored){stick=true;scrollEnd(true);pinBottom(active?15000:(list.length>60?6000:4000))}
-  scheduleSticky();syncAgentPulse();
-  renderDock();renderStatus();renderRecovery();renderRevert();renderTodos();renderQueueBar();updateChips()}
-
-function maybeLoadOlder(){
-  if(loadingOlder||!pendingHead.length)return;
-  if(msgsEl.scrollTop>220)return;
-  loadingOlder=true;
-  const prevH=msgsEl.scrollHeight,prevTop=msgsEl.scrollTop;
-  const start=Math.max(0,pendingHead.length-RENDER_CHUNK);
-  const chunk=pendingHead.splice(start);
-  const fr=document.createDocumentFragment();
-  const built=new Set();
-  chunk.forEach(m=>{
-    if(!m.parts.some(p=>showPart(m,p))&&!m.info.error)return;
-    if(m.info.role==='assistant'&&toolView()!=='cards'){
-      const host=turnHost(m);
-      // FIX (audit #2): the turn's card may already exist in a LATER chunk (built is per-chunk).
-      // Reuse the live card instead of building a duplicate that orphans the old one.
-      const exist=msgEls.get(host.info.id);
-      if(built.has(host.info.id)||exist){const he=exist||msgEls.get(host.info.id);if(he){msgEls.set(m.info.id,he);(he._tids||[]).forEach(id=>msgEls.set(id,he))}return}
-      const vm=mergedTurnMsg(host);
-      const el=buildMsg(vm);built.add(host.info.id);
-      el._tids=vm._ids||[host.info.id];
-      el._tids.forEach(id=>msgEls.set(id,el));
-      fr.append(el);
-    }else{const el=buildMsg(m);built.add(m.info.id);fr.append(el)}
-  });
-  const first=msgsEl.firstChild;
-  if(first)msgsEl.insertBefore(fr,first);else msgsEl.append(fr);
-  requestAnimationFrame(()=>{suppressScroll=true;msgsEl.scrollTop=prevTop+(msgsEl.scrollHeight-prevH);requestAnimationFrame(()=>{suppressScroll=false});loadingOlder=false});
-  if(pendingHead.length===0)loadingOlder=false;
-}
+  let list=S.sid?O.visibleMsgs(S.sid):[];
+  if(!list.length&&pending)list=[pending];          // чат ещё создаётся — сообщение уже на экране
+  if(!list.length)showEmpty();else{if(chatRoot)chatRoot.classList.remove('is-empty','chat-launching');const fr=document.createDocumentFragment();list.forEach(m=>{const e=buildMsg(m);fr.append(e)});msgsEl.append(fr)}
+  if(keep!=null){msgsEl.scrollTop=keep;lastTop=keep}else scrollEnd(true);
+  renderDock();renderStatus();renderRevert();renderTodos();updateSend();updateChips()}
 function showEmpty(){
   if(chatRoot)chatRoot.classList.add('is-empty');
-  const wm=h('div',{class:'watermark-box'},O.wordmark('100%','auto'));
-  const empty=h('div',{class:'empty'},wm);
-  // (63) customizable home tiles on the empty chat screen
-  if(O.buildHomeTiles)O.buildHomeTiles(empty);
-  msgsEl.append(empty)}
-// Skeleton placeholder while a session's messages are being fetched.
-O.chatSkeleton=()=>{
-  if(!msgsEl)return;
-  const old=msgsEl.querySelector('.chat-skeleton');if(old)old.remove();
-  const sk=h('div',{class:'chat-skeleton',style:{padding:'8px 4px'}},
-    h('div',{class:'skeleton',style:{height:'54px',width:'70%',marginLeft:'auto',marginBottom:'14px'}}),
-    h('div',{class:'skeleton',style:{height:'18px',width:'88%',marginBottom:'8px'}}),
-    h('div',{class:'skeleton',style:{height:'18px',width:'64%',marginBottom:'8px'}}),
-    h('div',{class:'skeleton',style:{height:'90px',width:'100%',marginBottom:'14px'}}),
-    h('div',{class:'skeleton',style:{height:'18px',width:'76%'}}));
-  msgsEl.append(sk);
-};
-O.chatSkeletonOff=()=>{const sk=msgsEl&&msgsEl.querySelector('.chat-skeleton');if(sk)sk.remove()};
-function flushPartTimers(){
-  for(const el of partEls.values()){if(el._tt){clearTimeout(el._tt);el._tt=null;if(el._p)fillTool(el,el._p)}}
+  const hr=new Date().getHours();
+  const hello=hr<5?O.tr('Good night','Доброй ночи'):hr<12?O.tr('Good morning','Доброе утро'):hr<18?O.tr('Good afternoon','Добрый день'):O.tr('Good evening','Добрый вечер');
+  const pr=O.profile&&O.profile(),name=pr&&pr.name&&!/^(dev|liry)$/i.test(pr.name)?', '+pr.name:'';
+  const put=t=>{ta.value=t;onInput();ta.focus();ta.setSelectionRange(t.length,t.length)};
+  const cards=IDEAS.slice(0,4).map((idea,i)=>{
+    const card=h('button',{class:'hub-card',style:{animationDelay:(80+i*60)+'ms'},onclick:()=>put(card._idea[3]+'')});
+    paintIdea(card,idea);return card});
+  msgsEl.append(h('div',{class:'empty hub'},
+    h('div',{class:'hub-hello'},h('div',{class:'hub-title'},hello+name),h('div',{class:'hub-sub'},O.tr('What shall we build?','Что сделаем?'))),
+    h('div',{class:'hub-grid'},cards)));
+  rotateIdeas(cards)}
+// идеи проектов на главном: раз в 15 секунд карточки мигают и предлагают другое
+const IDEAS=[
+  ['plus','Новый проект','С идеи','Создай новый проект: '],
+  ['bug','Найти ошибки','Проверить и починить','Проверь проект, найди ошибки и исправь их'],
+  ['globe','Сделать сайт','С предпросмотром','Сделай сайт: '],
+  ['bulb','Объяснить','Как всё устроено','Объясни, как устроен этот проект'],
+  ['cube','Игра «Змейка»','Играть на телефоне','Сделай игру «Змейка» с управлением свайпами и покажи предпросмотр'],
+  ['chat','Telegram-бот','Отвечает сам','Сделай Telegram-бота: '],
+  ['code','Калькулятор','Красивый и быстрый','Сделай красивый калькулятор как веб-приложение и покажи предпросмотр'],
+  ['cloud','Погода','Прогноз на неделю','Сделай приложение погоды с прогнозом на неделю и покажи предпросмотр'],
+  ['check','Трекер привычек','Каждый день','Сделай трекер привычек с отметками по дням и покажи предпросмотр'],
+  ['palette','Портфолио','Сайт о себе','Сделай сайт-портфолио обо мне. Сначала спроси, что в нём показать'],
+  ['list','Заметки','С поиском','Сделай приложение заметок с поиском и покажи предпросмотр'],
+  ['zap','Платформер','Маленькая игра','Сделай 2D-платформер на canvas с сенсорным управлением и покажи предпросмотр'],
+  ['flask','Викторина','Проверить себя','Сделай викторину на тему: '],
+  ['image','Галерея','Фото красиво','Сделай галерею для моих фото с плавным просмотром'],
+  ['terminal','Скрипт-помощник','Убрать рутину','Напиши скрипт, который делает за меня: '],
+  ['shield','Генератор паролей','Надёжные пароли','Сделай генератор паролей и покажи предпросмотр']
+];
+function paintIdea(card,idea){card._idea=idea;card.textContent='';card.append(h('span',{class:'hub-ic'},O.icon(idea[0])),h('b',null,idea[1]),h('span',null,idea[2]))}
+let ideaTimer=null,ideaAt=4;
+function rotateIdeas(cards){
+  clearInterval(ideaTimer);
+  ideaTimer=setInterval(()=>{
+    if(!cards[0].isConnected){clearInterval(ideaTimer);return}
+    if(document.hidden)return;
+    cards.forEach((card,i)=>{const next=IDEAS[ideaAt++%IDEAS.length];setTimeout(()=>{
+      card.classList.remove('idea-blink');void card.offsetWidth;card.classList.add('idea-blink');
+      setTimeout(()=>paintIdea(card,next),420)},i*160)});
+  },15000);
 }
 function ensureMsg(m){
+  if(!m||!m.info)return;
   const rv=revisionKey();if(rv&&m.info.id>=rv)return;
-  // Invisible transport messages (Continue / Regenerate prompts) get no card at all.
-  if(!m.parts.some(p=>showPart(m,p))&&!m.info.error)return;
-  // TURN MERGE: consecutive assistant messages of one turn render as ONE card with ONE pack.
-  // The server emits a new assistant message per tool round; the user must not see 5 cards.
-  const host=m.info.role==='assistant'&&toolView()!=='cards'?turnHost(m):null;
-  if(host&&host.info.id!==m.info.id){
-      let hel=msgEls.get(host.info.id);
-      if(!hel){ensureMsg(host);hel=msgEls.get(host.info.id)}
-      if(hel){
-        const vm=mergedTurnMsg(host);
-        const sig=msgSig(vm);
-        if(hel._sig!==sig){
-          hel._sig=sig;
-          const run=()=>{syncGrouped(hel,vm);metaUpdate(hel,vm);msgPlaceholder(hel,vm)};
-          if(stick)run();else keepAnchor(run);
-        }
-        msgEls.set(m.info.id,hel); // alias: events about this message update the shared card
-        return;
-      }
-  }
   let el=msgEls.get(m.info.id);
-  if(!el){const e=msgsEl.querySelector('.empty');if(e)e.remove();if(chatRoot)chatRoot.classList.remove('is-empty');
-    const bm=host?mergedTurnMsg(host):m;
-    el=buildMsg(bm);
-    if(bm._ids)bm._ids.forEach(id=>msgEls.set(id,el));
+  if(!el){const e=msgsEl.querySelector('.empty');if(e)e.remove();if(chatRoot)chatRoot.classList.remove('is-empty');el=buildMsg(m);el.classList.add('msg-new');
     let before=null;for(const c of msgsEl.children){if(c.dataset.id&&c.dataset.id>m.info.id){before=c;break}}
-    if(stick)msgsEl.insertBefore(el,before);
-    else keepAnchor(()=>msgsEl.insertBefore(el,before));
-    return}
-  // PERF: an event about a message whose content did not change must not touch the DOM at all.
-  // msgSig covers every visible field; unchanged → zero work (this was the >1s tap lag: every SSE
-  // status tick re-rendered every visible message, rebuilt metas and re-ran markdown).
-  // FIX (audit #1): the HOST of a merged turn must sync as the WHOLE turn — syncing the raw host
-  // message wiped every later round from the shared card (idle handler hit this path).
-  const vm=host?mergedTurnMsg(host):m;
-  const sig=msgSig(vm);
-  if(el._sig===sig)return;
-  el._sig=sig;
-  // Updating a message above the viewport must not move what the user is reading.
-  if(stick){syncParts(el,vm);metaUpdate(el,vm);msgPlaceholder(el,vm)}
-  else keepAnchor(()=>{syncParts(el,vm);metaUpdate(el,vm);msgPlaceholder(el,vm)})}
-// Validate positions after a store reorder. New messages usually arrive at the tail.
-const msgPositions=new WeakMap();
-function msgPosition(list,m){
-  const pos=msgPositions.get(m);
-  if(pos!==undefined&&list[pos]===m)return pos;
-  for(let i=list.length-1;i>=0;i--){
-    const item=list[i];
-    if(item.info.id===m.info.id){msgPositions.set(item,i);return i}
-    if(!msgPositions.has(item))msgPositions.set(item,i);
-  }
-  return -1;
-}
-// First assistant message of the turn this message belongs to (scans back to the user prompt).
-function turnHost(m){
-  const list=O.msgs(m.info.sessionID).list;
-  const idx=msgPosition(list,m);
-  if(idx<0)return m;
-  let host=m;
-  for(let i=idx-1;i>=0;i--){
-    const x=list[i];
-    if(x.info.role==='user')break;
-    if(x.info.role==='assistant')host=x;
-  }
-  return host;
-}
-// Virtual message: host info + parts of ALL assistant messages of the turn, in order.
-function mergedTurnMsg(host){
-  const list=O.msgs(host.info.sessionID).list;
-  const idx=msgPosition(list,host);
-  if(idx<0)return host;
-  if(!list[idx+1]||list[idx+1].info.role!=='assistant')return host;
-  const parts=[],ids=[];let last=host;
-  let tokIn=0,tokOut=0,cost=0;
-  for(let i=idx;i<list.length;i++){
-    const x=list[i];
-    if(x.info.role!=='assistant')break;
-    ids.push(x.info.id);parts.push(...x.parts);last=x;
-    if(x.info.tokens){tokIn+=x.info.tokens.input||0;tokOut+=x.info.tokens.output||0}
-    if(typeof x.info.cost==='number')cost+=x.info.cost;
-  }
-  if(parts.length===host.parts.length)return host;
-  const info=Object.assign({},host.info,{
-    time:{created:host.info.time&&host.info.time.created,completed:last.info.time&&last.info.time.completed},
-    tokens:{input:tokIn,output:tokOut},cost,error:last.info.error||host.info.error,
-    modelID:last.info.modelID||host.info.modelID
-  });
-  return{info,parts,_merged:true,_ids:ids};
-}
-// Serialized length of a tool input, memoized per object (inputs are replaced, never mutated).
-// A WeakMap keeps the marker out of the object itself, so JSON dumps of the input stay clean.
-const inputLens=new WeakMap();
-const inputLen=o=>{
-  if(!o||typeof o!=='object')return JSON.stringify(o).length;
-  let v=inputLens.get(o);
-  if(v==null){v=JSON.stringify(o).length;inputLens.set(o,v)}
-  return v;
-};
-function msgSig(m){
-  const i=m.info;
-  let s=i.role+'|'+(i.time&&i.time.completed||0)+'|'+(i.time&&i.time.end||0)+'|'+(i.error?i.error.name||'err':'')+'|'+(i.modelID||'')+'|'+(i.tokens&&(i.tokens.input||0)+(i.tokens.output||0)||0)+'|'+(i.cost||0);
-  // FIX (audit #6): same-length text edits and tool input/error changes were invisible to the
-  // signature — a cheap tail hash catches them without hashing the whole answer.
-  const tail=t=>{t=String(t||'');let x=t.length;for(let k=Math.max(0,t.length-48);k<t.length;k++)x=(x*31+t.charCodeAt(k))|0;return x};
-  for(const p of m.parts){
-    if(p.type==='text'||p.type==='reasoning'){const t=String(p.text||p.reasoning||'');s+='|'+p.id+':'+t.length+':'+tail(t)+':'+(p.time&&p.time.end?1:0)}
-    else if(p.type==='tool'){const st=p.state||{};s+='|'+p.id+':'+(st.status||'')+':'+String(st.output!=null?st.output:'').length+':'+((st.metadata&&st.metadata.diff)||'').length+':'+(st.input?inputLen(st.input):0)+':'+(st.error?String(st.error).length:0)}
-    else s+='|'+p.id+':'+p.type;
-  }
-  return s;
-}
+    msgsEl.insertBefore(el,before);
+    const prev=el.previousElementSibling; // новый вопрос: строка прошлого ответа больше не «живая»
+    if(m.info.role==='user'&&prev&&prev.classList.contains('assistant')){const pm=O.visibleMsgs(S.sid).find(x=>x.info.id===prev.dataset.id);if(pm)updateStatusLine(prev,pm)}}
+  else{syncParts(el,m);metaUpdate(el,m)}}
 function buildMsg(m){
   const el=h('div',{class:'msg '+m.info.role,'data-id':m.info.id},h('div',{class:'m-body'}),h('div',{class:'m-meta'}));
-  el._sig=msgSig(m);
-  O.longPress(el,()=>{if(O.native.haptic)O.native.haptic('tick');msgMenu(m)},520);
-  msgEls.set(m.info.id,el);syncParts(el,m);metaUpdate(el,m);msgPlaceholder(el,m);return el}
-// An assistant message whose parts are all hidden (synthetic prompt, no answer yet) rendered as a
-// blank card. Show an explicit state instead: working spinner, or "no visible content".
-function msgPlaceholder(el,m){
-  const old=el.firstChild.querySelector('.msg-placeholder');
-  if(m.info.role!=='assistant'){if(old)old.remove();return}
-  if(m.parts.some(p=>showPart(m,p))||m.info.error){if(old)old.remove();return}
-  const st=S.status[m.info.sessionID];
-  const working=(st&&st.type!=='idle')||m.parts.some(p=>p.type==='tool'&&p.state&&(p.state.status==='running'||p.state.status==='pending'));
-  if(old&&old._w===working)return;
-  if(old)old.remove();
-  const ph=h('div',{class:'msg-placeholder mut s'},
-    working?h('span',{class:'spin'}):O.icon('info'),
-    working?O.tr('Working — no visible output yet','Работает — видимого ответа пока нет'):O.tr('No visible content in this message','В этом сообщении нет видимого содержимого'));
-  ph._w=working;
-  el.firstChild.append(ph);
-}
+  // нажатие или долгое нажатие на сообщение открывает меню с реакциями
+  const skip='a,button,summary,input,textarea,pre,img,video,.codeblock,.st-line,.ocm-media-card,.m-meta,.lc-viz,.lc-choices,.att-grid,.ig-card,.ig-prompt';
+  const tap=e=>{if(e.target.closest(skip)||(getSelection&&String(getSelection()).length))return;e.preventDefault();msgActions(m)};
+  el.addEventListener('click',tap);el.addEventListener('contextmenu',tap);
+  msgEls.set(m.info.id,el);syncParts(el,m);metaUpdate(el,m);return el}
 function showPart(m,p){
   if(m.info.role==='user')return(p.type==='text'&&!p.synthetic&&!p.ignored)||p.type==='file'||p.type==='agent';
-  switch(p.type){case'text':return typeof p.text==='string'&&(p.text.trim()!==''||!(p.time&&p.time.end));case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'tool':case'patch':case'retry':case'compaction':return true}return false}
-// A text part that only carries the mandatory "+N -M" footer is not prose: it must not split a
-// run of commands into two arrows.
-const isStatsText=p=>p.type==='text'&&typeof p.text==='string'&&/^\s*[+]\d+\s+[-]\d+\s*$/.test(p.text);
-// ---- turn grouping: one user prompt + ALL assistant messages until the next prompt = one turn.
-// opencode splits a single answer into several assistant messages (one per tool round); the user
-// sees them as separate cards. In pack modes the whole turn's tool activity lives under ONE arrow.
-function turnOf(list){
-  const turns=[];let t=null;
-  for(const m of list){
-    if(m.info.role==='user'){t={user:m,asst:[]};turns.push(t);continue}
-    if(m.info.role==='assistant'){if(!t){t={user:null,asst:[]};turns.push(t)}t.asst.push(m)}
-  }
-  return turns;
-}
-const hasTools=m=>m.parts.some(p=>GROUPABLE(p));
-const hasProse=m=>m.parts.some(p=>showPart(m,p)&&isProse(p));
+  switch(p.type){case'text':case'imagegen':return true;case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'tool':case'file':case'patch':case'retry':case'compaction':return true}return false}
 function syncParts(el,m){
-  if(m.info.role==='assistant'&&toolView()!=='cards'){syncGrouped(el,m);return}
   const body=el.firstChild;const keep=new Set();let prev=null;
-  const olds=[...body.querySelectorAll('.cmd-group')];
-  olds.forEach(g=>{(g._kids||[]).forEach(pe=>{if(pe.parentNode===g)body.insertBefore(pe,g)});g.remove()});
   for(const p of m.parts){if(!showPart(m,p))continue;keep.add(p.id);
     let pe=partEls.get(p.id);const fresh=!pe;
     if(fresh){pe=h('div',{class:'part','data-pid':p.id});partEls.set(p.id,pe)}
     const want=prev?prev.nextSibling:body.firstChild;
     if(pe.parentNode!==body||want!==pe)body.insertBefore(pe,want);
     fillPart(pe,p,m,fresh);prev=pe}
-  for(const c of [...body.children]){if(!keep.has(c.dataset.pid)){partEls.delete(c.dataset.pid);c.remove()}}
-  collapseErrors(body)}
-// ---- inline command groups: Claude-style one-button packs woven into the answer text ----
-// text → [↓ pack of tools] → text → [↓ next pack] → conclusion. Every pack gets an auto outline
-// (what it was for), live progress while running, and per-tool cards inside.
-const openGroups=new Set(),manualGroups=new Set();
-function toolView(){
-  const v=S.opts.toolView||(S.opts.details===false?'cards':'fold');
-  return v==='cards'?'cards':v==='auto'?'auto':'fold';
-}
-O.toolView=toolView;
-const GROUPABLE=p=>p.type==='tool'||p.type==='patch'||p.type==='retry';
-// ONLY plain visible prose splits command packs. Reasoning, hidden parts, empty streaming text,
-// stats footers and system markers all live INSIDE the pack: consecutive commands = one arrow.
-const isProse=p=>p.type==='text'&&typeof p.text==='string'&&p.text.trim()!==''&&!isStatsText(p);
-function grpKey(m,parts){return m.info.id+'#'+parts[0].id}
-function groupOutline(parts){
-  const counts={},files=new Set();let edits=0,run=0,err=0,desc='',cmd='';
-  for(const p of parts){
-    if(p.type==='patch'){edits++;(p.files||[]).forEach(f=>files.add(O.basename(f.file||f.path||f.filename||'')));continue}
-    if(p.type==='retry')continue;
-    const st=p.state||{},i=st.input||{};
-    counts[p.tool]=(counts[p.tool]||0)+1;
-    if(st.status==='running'||st.status==='pending')run++;
-    if(st.status==='error')err++;
-    if(p.tool==='edit'||p.tool==='write'||p.tool==='patch'||p.tool==='apply_patch'){edits++;if(i.filePath)files.add(O.basename(i.filePath))}
-    if(p.tool==='bash'){if(!desc&&i.description)desc=String(i.description);if(!cmd)cmd=String(i.command||'').split('\n')[0]}
-    if(p.tool==='task'&&!desc&&i.description)desc=String(i.description);
-  }
-  let title=desc;
-  if(!title){
-    const seg=[];
-    const push=(n,one,many)=>{if(n)seg.push(n+' '+(n===1?one:many))};
-    push(counts.bash,'команда','команд');
-    push((counts.read||0)+(counts.list||0)+(counts.glob||0)+(counts.grep||0),'чтение','чтений');
-    push(edits,'правка','правок');
-    push((counts.webfetch||0)+(counts.websearch||0)+(counts.codesearch||0),'запрос в сеть','запросов в сеть');
-    push(counts.task,'субагент','субагентов');
-    const known=['bash','read','list','glob','grep','edit','write','patch','apply_patch','webfetch','websearch','codesearch','task'];
-    const other=Object.keys(counts).filter(k=>!known.includes(k)).reduce((a,k)=>a+counts[k],0);
-    push(other,'инструмент','инструментов');
-    title=seg.slice(0,3).join(' · ')||'Действия';
-  }
-  const sub=[...files].slice(0,2).join(', ')+([...files].length>2?' +'+([...files].length-2):'')||cmd.slice(0,80);
-  return{title:title.slice(0,90),sub,run,err,edits};
-}
-function groupDiff(parts){
-  let added=0,deleted=0;
-  const eat=d=>String(d).split('\n').forEach(l=>{
-    if(l.startsWith('+')&&!l.startsWith('+++'))added++;
-    else if(l.startsWith('-')&&!l.startsWith('---'))deleted++});
-  for(const p of parts){
-    if(p.type==='patch'){
-      (p.files||[]).forEach(f=>{if(typeof f.additions==='number')added+=f.additions;if(typeof f.deletions==='number')deleted+=f.deletions});
-      if(p.diff)eat(p.diff);
-    }
-    if(p.type==='tool'&&p.state&&p.state.metadata&&p.state.metadata.diff)eat(p.state.metadata.diff);
-  }
-  return{added,deleted};
-}
-function groupDuration(parts){
-  let s=Infinity,e=0;
-  for(const p of parts){const t=p.state&&p.state.time;if(!t)continue;
-    if(t.start)s=Math.min(s,t.start);if(t.end)e=Math.max(e,t.end)}
-  if(!isFinite(s)||!e||e<=s)return'';
-  const sec=(e-s)/1000;return sec<1?'':(sec<60?sec.toFixed(sec<10?1:0)+'s':Math.floor(sec/60)+'m '+Math.round(sec%60)+'s');
-}
-function syncGrouped(el,m){
-  const body=el.firstChild;
-  const olds=[...body.querySelectorAll('.cmd-group')];
-  const oldMap=new Map(olds.map(g=>[g.dataset.gkey,g]));
-  const used=new Set();
-  const seq=[];let run=[];
-  const flush=()=>{if(run.length){seq.push({t:'g',parts:run});run=[]}};
-  for(const p of m.parts){
-    if(GROUPABLE(p)){run.push(p);continue}
-    if(isStatsText(p))continue; // "+N -M" footer lives in the badge, never breaks a pack
-    if(p.type==='reasoning'){
-      // reasoning is NOT prose: it never splits consecutive commands. Visible thinking renders
-      // inside the pack (or above it when no pack is open yet).
-      if(!showPart(m,p))continue;
-      if(run.length)run.push(p);else seq.push({t:'p',p});continue}
-    if(!showPart(m,p))continue;
-    if(!isProse(p)){
-      // system markers / files / chips: glue inside a pack, standalone otherwise
-      if(run.length)run.push(p);else seq.push({t:'p',p});continue}
-    flush();
-    seq.push({t:'p',p});
-  }
-  flush();
-  let anchor=body.firstChild;
-  const put=node=>{
-    while(anchor&&(anchor.classList&&(anchor.classList.contains('errbox')||anchor.classList.contains('msg-diff-line')||anchor.classList.contains('msg-diff-badge')||anchor.classList.contains('msg-placeholder'))))anchor=anchor.nextSibling;
-    if(anchor===node){anchor=node.nextSibling;return}
-    body.insertBefore(node,anchor);
-  };
-  for(const it of seq){
-    if(it.t==='p'){
-      const p=it.p;let pe=partEls.get(p.id);const fresh=!pe;
-      if(fresh){pe=h('div',{class:'part','data-pid':p.id});partEls.set(p.id,pe)}
-      put(pe);fillPart(pe,p,m,fresh);
-    }else{
-      const parts=it.parts,key=grpKey(m,parts);
-      let g=oldMap.get(key);
-      if(!g||used.has(key)){
-        g=h('div',{class:'part cmd-group','data-gkey':key});
-        g._head=h('button',{class:'cg-head',onclick:()=>toggleGroup(g)});
-        g._list=h('div',{class:'cg-list'});
-        g.append(g._head,g._list);
-      }
-      used.add(key);g._parts=parts;g._mid=m.info.id;g._info=m.info;g._kids=[];
-      const st0=S.status[m.info.sessionID];
-      const busy0=!!st0&&st0.type!=='idle';
-      const sig=parts.map(p=>{const st=p.state||{};
-        return p.id+':'+(st.status||'')+':'+String(st.output!=null?st.output:'').length+':'+((st.metadata&&st.metadata.diff)||'').length}).join('|');
-      if(sig!==g._sig){g._sig=sig;fillGroupHead(g,m)}
-      const isOpen=openGroups.has(key);
-      if(isOpen!==g._open){
-        g._open=isOpen;
-        g.classList.toggle('open',isOpen);
-        if(isOpen)fillGroupList(g,m);
-        else if(g._list.childNodes.length)g._list.textContent='';
-      }else if(isOpen&&(sig!==g._listSig)){fillGroupList(g,m)}
-      if(isOpen)g._listSig=sig;
-      // auto mode: the pack being worked on right now stays open; when it settles, it folds away
-      if(toolView()==='auto'&&!manualGroups.has(key)){
-        const gs=[...body.querySelectorAll('.cmd-group')];
-        const isLast=gs[gs.length-1]===g||!gs.includes(g);
-        const running=parts.some(p=>p.state&&(p.state.status==='running'||p.state.status==='pending'));
-        const want=running||(busy0&&isLast&&!(m.info.time&&m.info.time.completed));
-        if(want!==isOpen){
-          want?openGroups.add(key):openGroups.delete(key);
-          g._open=want;g.classList.toggle('open',want);
-          if(want){fillGroupList(g,m);g._listSig=sig}
-          else g._list.textContent='';
-        }
-      }
-      put(g);
-    }
-  }
-  // FIX (audit #5): dropping a pack must purge partEls/timers of its dead children. A pack is
-  // "dead" only when its key is not reused AND its host message no longer has a live card
-  // (renderAll detaches everything but keeps msgEls aliases — those packs come right back).
-  const liveIds=new Set(msgEls.keys());
-  for(const g of olds){
-    if(used.has(g.dataset.gkey))continue;
-    if(g._mid&&liveIds.has(g._mid))continue; // rebuild in progress: state must survive
-    g.querySelectorAll('[data-pid]').forEach(pe=>{const pid=pe.dataset.pid;
-      partEls.delete(pid);dropTimer(pid);if(pe._tt){clearTimeout(pe._tt);pe._tt=null}});
-    openGroups.delete(g.dataset.gkey);manualGroups.delete(g.dataset.gkey);
-    g.remove()}
-  const keepIds=new Set(seq.filter(x=>x.t==='p').map(x=>x.p.id));
-  for(const c of [...body.children]){
-    if(c.classList&&c.classList.contains('cmd-group'))continue;
-    if(c.dataset.pid){if(!keepIds.has(c.dataset.pid)){partEls.delete(c.dataset.pid);c.remove()}continue}
-    if(c.classList&&(c.classList.contains('errbox')||c.classList.contains('msg-diff-line')||c.classList.contains('msg-diff-badge')||c.classList.contains('msg-placeholder')))continue;
-    c.remove();
-  }
-}
-function toggleGroup(g){
-  const key=g.dataset.gkey;
-  manualGroups.add(key);
-  const on=!openGroups.has(key);
-  on?openGroups.add(key):openGroups.delete(key);
-  g._open=on;g.classList.toggle('open',on);
-  if(O.native.haptic)O.native.haptic('tick');
-  const m=(g._info&&O.msgs(g._info.sessionID).idx.get(g._mid))||{parts:g._parts,info:g._info||{sessionID:S.sid}};
-  if(on)fillGroupList(g,m);
-  else g._list.textContent='';
-}
-function fillGroupHead(g,m){
-  const parts=g._parts,o=groupOutline(parts),d=groupDiff(parts),dur=groupDuration(parts);
-  const running=o.run>0;
-  g.classList.toggle('running',running);
-  g.classList.toggle('has-err',o.err>0&&!running);
-  g._head.textContent='';
-  const ic=running?h('span',{class:'spin'}):o.err?O.icon('alert','err'):O.icon('terminal','cg-ic');
-  const meta=[];
-  if(parts.length>1)meta.push(parts.length+' шт.');
-  if(dur)meta.push(dur);
-  // AI stage title (15): a human phrase instead of "3 commands · 2 reads" when available
-  const ai=!running&&O.stageTitleFor?O.stageTitleFor(g.dataset.gkey,parts):null;
-  g._head.append(ic,
-    h('span',{class:'cg-titles'},h('b',{class:'cg-title'},ai||o.title),ai?h('span',{class:'cg-sub'},o.title+(o.sub?' · '+o.sub:'')):(o.sub?h('span',{class:'cg-sub'},o.sub):null)),
-    o.err?h('span',{class:'cg-err'},o.err+' ош.'):null,
-    (d.added||d.deleted)?h('span',{class:'cg-diff'},h('i',{class:'add'},'+'+d.added),h('i',{class:'del'},'-'+d.deleted)):null,
-    meta.length?h('span',{class:'cg-meta'},meta.join(' · ')):null,
-    O.icon('chevD','cg-chev'));
-}
-function fillGroupList(g,m){
-  const list=g._list;
-  const want=new Set(g._parts.map(p=>p.id));
-  for(const c of [...list.children]){if(c.dataset.pid&&!want.has(c.dataset.pid)){partEls.delete(c.dataset.pid);dropTimer(c.dataset.pid);if(c._tt){clearTimeout(c._tt);c._tt=null}c.remove()}}
-  let outline=list.querySelector('.cg-outline');
-  if(!outline){outline=h('div',{class:'cg-outline'});list.prepend(outline)}
-  outline.textContent='';
-  const files=new Map();
-  let bashCnt=0,readCnt=0,taskCnt=0;
-  for(const p of g._parts){
-    const i=(p.state&&p.state.input)||{};
-    if(p.type==='patch'){(p.files||[]).forEach(f=>{const fp=f.file||f.path||f.filename;if(fp)files.set(fp,'patch')});continue}
-    if(p.tool==='bash')bashCnt++;
-    if(p.tool==='read'||p.tool==='list'||p.tool==='glob'||p.tool==='grep')readCnt++;
-    if(p.tool==='task')taskCnt++;
-    if((p.tool==='edit'||p.tool==='write')&&i.filePath)files.set(i.filePath,p.tool);
-  }
-  const chips=[];
-  if(bashCnt)chips.push(h('span',{class:'cg-chip'},O.icon('terminal'),bashCnt+' '+O.tr('commands','команд')));
-  if(readCnt)chips.push(h('span',{class:'cg-chip'},O.icon('search'),readCnt+' '+O.tr('reads','чтений')));
-  if(taskCnt)chips.push(h('span',{class:'cg-chip'},O.icon('bot'),taskCnt+' '+O.tr('subagents','субагентов')));
-  [...files.entries()].slice(0,6).forEach(([fp,kind])=>chips.push(h('span',{class:'cg-chip file',title:fp},O.fileIcon(O.basename(fp)),O.basename(fp))));
-  if(files.size>6)chips.push(h('span',{class:'cg-chip'},'+'+(files.size-6)));
-  outline.append(h('span',{class:'cg-outline-t'},O.icon('list'),O.tr('Pack contents','Состав пачки')),chips.length?h('span',{class:'cg-chips'},chips):h('span',{class:'mut s'},O.tr('actions','действия')));
-  let prev=outline;
-  for(const p of g._parts){
-    let pe=partEls.get(p.id);
-    if(!pe){pe=h('div',{class:'part','data-pid':p.id});partEls.set(p.id,pe)}
-    const wantPos=prev?prev.nextSibling:list.firstChild;
-    if(pe.parentNode!==list||wantPos!==pe)list.insertBefore(pe,wantPos);
-    fillPart(pe,p,m,false);
-    if(pe.parentNode===list)g._kids.push(pe);
-    prev=pe;
-  }
-  collapseErrors(list);
-}
-// Consecutive failed tool calls are noise; show them as one row with the count.
-function collapseErrors(body){
-  const olds=body.querySelectorAll('.tool-errors');
-  olds.forEach(e=>e.remove());
-  let run=[];
-  const flush=()=>{
-    if(run.length<3){run=[];return}
-    const first=run[0];
-    const row=h('button',{class:'part tool error tool-errors',onclick:()=>{
-      const s2=O.sheet(O.tr('Failed tool calls','Неудачные вызовы'),h('div',null,run.map(p=>h('div',{style:{marginBottom:'10px'}},
-        h('b',null,p.tool||''),h('pre',{class:'term-pre',style:{maxHeight:'180px'}},(p.state&&p.state.output)||(p.state&&p.state.error)||'')))),{full:true});
-    }},O.icon('alert'),h('span',{class:'t'},run.length+' '+O.tr('failed calls','неудачных вызовов')),h('span',{class:'sub grow'},(first._p&&first._p.tool)||''));
-    first.parentNode.insertBefore(row,first);
-    run.forEach(el=>{el.style.display='none'});
-    run=[];
-  };
-  for(const c of [...body.children]){
-    const failed=c.classList&&c.classList.contains('tool')&&c.classList.contains('error');
-    if(failed)run.push(c);else flush();
-  }
-  flush();
-}
+  for(const c of [...body.children]){if(!c.dataset.pid)continue;if(!keep.has(c.dataset.pid)){partEls.delete(c.dataset.pid);c.remove()}}
+  updateStatusLine(el,m);O.reactPaint&&O.reactPaint(el,m)}
 function fillPart(el,p,m,fresh){
   el._p=p;
   switch(p.type){
+  case'imagegen':O.imggen.fill(el,p);break;
   case'text':
-    if(m.info.role==='user'){el.className='part p-user';if(el._t!==p.text){el._t=p.text;el.textContent=p.text}}
-    else{el.className='part p-text';if(fresh)render(el);else sched(p.id,()=>render(el))}break;
+    if(m.info.role==='user'){el.className='part p-user';if(el._t!==p.text){el._t=p.text;O.renderUserText(el,p.text)}}
+    else{el.className='part p-text';const lm=O.visibleMsgs(S.sid).slice(-1)[0];el._anim=busy()&&lm&&lm.info.id===m.info.id;if(fresh)render(el);else sched(p.id,()=>render(el))}break;
   case'reasoning':{el.className='part think';
-    if(!el._d){
-      el._d=h('details',null,h('summary',null,'Размышления'),h('div',{class:'p-text'}));
-      // remember the user's manual open/close so re-renders never fight it
-      el._d.addEventListener('toggle',()=>{if(el._d.open)manualParts.add(p.id);else manualParts.delete(p.id)});
-      if(manualParts.has(p.id))el._d.open=true;
-      el.append(el._d);
-    }
+    if(!el._d){el._d=h('details',null,h('summary',null,'Размышления'),h('div',{class:'p-text'}));el.append(el._d)}
     const b=el._d.lastChild;if(fresh)renderR(el,b);else sched(p.id,()=>renderR(el,b));break}
-  case'tool':{const st=p.state||{};
-    // A tool the USER opened stays open no matter what: status transitions and re-renders must
-    // never collapse it (the old auto-collapse closed manually opened command output).
-    if(manualParts.has(p.id)){/* user chose the open-state; never touch it */}
-    else if(st.status==='running'&&p.tool==='bash'&&!el._auto){el._auto=1;open.add(p.id)}
-    else if(st.status!=='running'&&el._auto===1){el._auto=2;open.delete(p.id)}
-    // A finished tool collapses itself: long chats used to stay full of expanded command output.
-    // Errors and diffs stay open because they are what the user actually wants to read.
-    else if((st.status==='completed')&&el._auto!==3){
-      el._auto=3;
-      if(open.has(p.id)&&!getMsgDiff(m).found)open.delete(p.id);
-    }
-    // output streams too: throttle it so a chatty bash command cannot monopolise the main thread
-    const running=st.status==='running'||st.status==='pending';
-    if(fresh)fillTool(el,p);
-    else if(running){if(!el._tt)el._tt=setTimeout(()=>{
-      el._tt=null;
-      if(stick){fillTool(el,el._p);scrollEnd()}
-      else keepAnchor(()=>fillTool(el,el._p));
-    },O.fastMode&&O.fastMode()?70:140)}
-    else fillTool(el,p);
-    break}
-  case'file':{
-    const mime=String(p.mime||''),url=p.url||'';
-    const isImg=mime.startsWith('image/'),isVid=mime.startsWith('video/'),isAud=mime.startsWith('audio/');
-    el.className='part fchips'+(isVid?' vid':isAud?' aud':'');
-    el.textContent='';
-    if(isImg&&url){
-      // data: URLs of attachments can be megabytes each; they live in state and IndexedDB.
-      // Old messages keep only a light marker after the first render to bound memory use.
-      if(url.startsWith('data:')&&!fresh&&el._img)return;
-      el._img=true;
-      el.append(h('img',{class:'thumb',src:url,loading:'lazy'}));
-    }else if(isVid&&url){
-      if(!fresh&&el._media)return;
-      el._media=true;
-      el.append(h('video',{class:'thumb-video',src:url,controls:true,preload:'metadata'}));
-    }else if(isAud&&url){
-      if(!fresh&&el._media)return;
-      el._media=true;
-      el.append(h('audio',{class:'thumb-audio',src:url,controls:true,preload:'metadata'}));
-    }else if(url&&/^https:\/\//.test(url)&&/\.(png|jpe?g|webp|gif|mp4|webm|mp3|wav|m4a|ogg)$/i.test(url)){
-      // Attachments whose mime is missing but the URL looks like media (older sessions).
-      if(!fresh&&el._media)return;
-      el._media=true;
-      el.append(/mp4|webm/i.test(url)
-        ?h('video',{class:'thumb-video',src:url,controls:true,preload:'metadata'})
-        :h('img',{class:'thumb',src:url,loading:'lazy'}));
+  case'tool':{const st=p.state||{};if(st.status==='running'&&p.tool==='bash'&&!el._auto){el._auto=1;open.add(p.id)}else if(st.status!=='running'&&el._auto===1){el._auto=2;open.delete(p.id)}
+    if(fresh)fillTool(el,p);else sched(p.id,()=>fillTool(el,el._p));break}
+  case'file':{el.className='part fchips';
+    const mediaSrc=p.url||p.uri||'';
+    const fname=p.filename||p.name||O.basename(String(mediaSrc).split('?')[0])||'file';
+    const isImg=(p.mime||'').startsWith('image/')||/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(mediaSrc||fname);
+    if(isImg&&mediaSrc&&el._src===mediaSrc)break;
+    el.textContent='';el._src=mediaSrc;
+    if(isImg&&mediaSrc&&O.renderMediaCard){
+      el.append(O.renderMediaCard({rawSrc:mediaSrc,caption:p.description||p.caption||'',filename:fname,userPhoto:m.info.role==='user'}));
+    }else if(isImg&&mediaSrc){
+      el.append(h('img',{class:'thumb',src:mediaSrc}));
+    }else if(mediaSrc&&O.renderFileCard&&!/^data:/i.test(mediaSrc)&&!/directory/i.test(p.mime||'')&&!mediaSrc.replace(/[?#].*$/,'').endsWith('/')){
+      el.append(O.renderFileCard({path:mediaSrc,filename:p.filename||p.name,compact:m.info.role==='user'}));
     }else{
-      el.append(h('span',{class:'chip'},O.fileIcon(p.filename||'file'),h('span',null,p.filename||'file')));
+      el.append(h('span',{class:'chip'},O.fileIcon(fname),h('span',null,fname)));
     }
     break}
   case'agent':el.className='part fchips';el.textContent='';el.append(h('span',{class:'chip'},O.icon('bot'),h('span',null,'@'+p.name)));break;
   case'patch':el.className='part';el.textContent='';el.append(h('span',{class:'chip'},O.icon('edit'),h('span',null,'Изменено файлов: '+((p.files||[]).length))));break;
   case'retry':el.className='part warn s';el.textContent='Повтор: '+((p.error&&p.error.data&&p.error.data.message)||'запрос не удался');break;
-  case'compaction':el.className='part compaction-note';el.textContent='';el.append(O.icon('refresh'),h('span',null,O.tr('Context compacted — older turns were summarised','Контекст сжат — старые сообщения свёрнуты в краткое содержание')));break}}
+  case'compaction':el.className='part sep';el.textContent='Контекст сжат';break}}
+function countDiffLines(txt){
+  let a=0,d=0;
+  String(txt||'').split('\n').forEach(l=>{
+    if(l.startsWith('+')&&!l.startsWith('+++'))a++;
+    else if(l.startsWith('-')&&!l.startsWith('---'))d++;
+  });
+  return{a,d};
+}
+function countOps(ops){
+  let a=0,d=0;
+  for(const o of ops||[]){
+    if(o[0]==='+')a++;
+    else if(o[0]==='-')d++;
+  }
+  return{a,d};
+}
 function getMsgDiff(m){
-  let added=0,deleted=0,found=false;
+  let patchA=0,patchD=0,patchFound=false;
+  let toolA=0,toolD=0,toolFound=false;
   for(const p of m.parts){
     if(p.type==='patch'){
-      found=true;
+      patchFound=true;
+      let fileA=0,fileD=0,hasFiles=false;
       if(Array.isArray(p.files)){
         p.files.forEach(f=>{
-          if(typeof f.additions==='number')added+=f.additions;
-          if(typeof f.deletions==='number')deleted+=f.deletions;
+          if(typeof f.additions==='number'){fileA+=f.additions;hasFiles=true}
+          if(typeof f.deletions==='number'){fileD+=f.deletions;hasFiles=true}
         });
       }
-      if(p.diff){
-        String(p.diff).split('\n').forEach(l=>{
-          if(l.startsWith('+')&&!l.startsWith('+++'))added++;
-          else if(l.startsWith('-')&&!l.startsWith('---'))deleted++;
-        });
+      if(hasFiles){patchA+=fileA;patchD+=fileD}
+      else if(p.diff){
+        const c=countDiffLines(p.diff);patchA+=c.a;patchD+=c.d;
       }
     }
-    const tmd=p.type==='tool'&&p.state&&p.state.metadata;
-    if(tmd&&tmd.diff){
-      found=true;
-      String(tmd.diff).split('\n').forEach(l=>{
-        if(l.startsWith('+')&&!l.startsWith('+++'))added++;
-        else if(l.startsWith('-')&&!l.startsWith('---'))deleted++;
-      });
-    }
-    if(p.type==='text'&&p.text){
-      const mMatch=p.text.match(/(?:^|\n)\s*([+]\d+)\s+([-]\d+)\s*(?:$|\n)/);
-      if(mMatch){
-        if(added===0&&deleted===0){
-          added=parseInt(mMatch[1].replace('+',''),10)||0;
-          deleted=parseInt(mMatch[2].replace('-',''),10)||0;
-          if(added>0||deleted>0)found=true;
-        }
-      }
+    if(p.type==='tool'){
+      const st=p.state||{},md=st.metadata||p.metadata||{},i=st.input||{};
+      let counted=false;
+      const diff=md.diff||p.diff;
+      if(typeof diff==='string'&&diff){const c=countDiffLines(diff);toolA+=c.a;toolD+=c.d;counted=true}
+      else if(p.tool==='edit'&&i.oldString!=null){const c=countOps(O.diffOps(String(i.oldString),String(i.newString||'')));toolA+=c.a;toolD+=c.d;counted=true}
+      else if(p.tool==='write'&&typeof i.content==='string'){toolA+=i.content.replace(/\n$/,'').split('\n').length;counted=true}
+      else if((p.tool==='patch'||p.tool==='apply_patch')&&typeof i.patch==='string'){const c=countDiffLines(i.patch);toolA+=c.a;toolD+=c.d;counted=true}
+      if(counted)toolFound=true;
     }
   }
-  return{added,deleted,found};
+  if(patchFound&&(patchA>0||patchD>0||!toolFound))return{added:patchA,deleted:patchD,found:patchFound};
+  if(toolFound)return{added:toolA,deleted:toolD,found:true};
+  return{added:0,deleted:0,found:false};
 }
 
-function render(el,settled=false){
-  const p=el._p;
-  const done=settled||!!(p.time&&p.time.end);
-  if(el._t===p.text&&(el._final||!done))return;
-  el._t=p.text;el._final=done;
+O.showMessageDiff=async m=>{
+  const collect=parts=>{
+    const items=[];
+    for(const p of parts||[]){
+      if(p.type==='patch'){
+        if(typeof p.diff==='string'&&p.diff.trim())items.push({name:(p.files&&p.files[0]&&(p.files[0].file||p.files[0].filename))||'patch',diff:p.diff});
+        else if(Array.isArray(p.files))p.files.forEach(f=>{
+          if(typeof f.before==='string'||typeof f.after==='string')items.push({name:f.file||f.filename||'file',ops:O.diffOps(f.before||'',f.after||'')});
+          else if(typeof f.additions==='number'||typeof f.deletions==='number')items.push({name:f.file||f.filename||'file',note:(f.additions?'+'+f.additions+' ':'')+(f.deletions?'-'+f.deletions:'')});
+        });
+      }else if(p.type==='tool'){
+        const st=p.state||{},md=st.metadata||p.metadata||{},i=st.input||{};
+        const diff=md.diff||p.diff;
+        if(typeof diff==='string'&&diff.trim())items.push({name:i.filePath||i.path||i.filename||p.tool||'diff',diff});
+        else if(p.tool==='edit'&&i.oldString!=null)items.push({name:i.filePath||i.path||'edit',ops:O.diffOps(String(i.oldString),String(i.newString||''))});
+        else if(p.tool==='write'&&typeof i.content==='string')items.push({name:i.filePath||i.path||'write',ops:O.diffOps('',String(i.content))});
+        else if((p.tool==='patch'||p.tool==='apply_patch')&&typeof i.patch==='string')items.push({name:i.filePath||'patch',diff:i.patch});
+      }
+    }
+    return items;
+  };
+  let items=collect(m&&m.parts);
+  if(!items.length&&m&&m.id){
+    try{const r=await api('GET','/session/'+(m.sessionID||S.sid)+'/message/'+m.id);items=collect(r&&r.parts)}catch(e){}
+  }
+  if(!items.length&&m){
+    try{
+      const sid=m.sessionID||S.sid;
+      const r=await api('GET','/session/'+sid+'/diff'+(m.id?'?messageID='+encodeURIComponent(m.id):''));
+      (Array.isArray(r)?r:[]).forEach(f=>{
+        if(!f||(typeof f.before!=='string'&&typeof f.after!=='string'))return;
+        items.push({name:f.file||'file',ops:O.diffOps(f.before||'',f.after||'')});
+      });
+    }catch(e){}
+  }
+  if(!items.length){O.toast(O.tr('Server did not return the diff for this message','Сервер не вернул изменения для этого сообщения'),3000);return}
+  const body=h('div');
+  items.forEach(it=>{
+    body.append(h('div',{class:'diff-file-head'},O.fileIcon(O.basename(it.name)),h('b',null,O.basename(it.name)),h('span',{class:'mut s'},O.dirname(it.name)==='.'?'':O.dirname(it.name))));
+    if(it.note)body.append(h('div',{class:'mut s',style:{padding:'2px 2px 8px'}},it.note));
+    else body.append(it.diff!=null?O.unifiedEl(it.diff):O.diffEl(it.ops,3));
+  });
+  O.sheet(O.tr('Changes in this message','Изменения в этом сообщении'),body,{full:true});
+};
+
+// Слова в хвосте ответа проявляются по очереди. Старше ~0,3 с слова остаются обычным текстом, DOM не раздувается.
+O.revealTail=(root,prev)=>{
+  const tw=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>(n.parentElement&&n.parentElement.closest('pre,code,.codeblock,button,svg,.ocm-media-card'))||!n.nodeValue.trim()?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
+  const nodes=[];let total=0;
+  for(let n;(n=tw.nextNode());){nodes.push(n);total+=(n.nodeValue.match(/\S+/g)||[]).length}
+  let fresh=total-prev;if(fresh<=0)return total;
+  for(let i=nodes.length-1;i>=0&&fresh>0;i--){
+    const n=nodes[i],parts=n.nodeValue.split(/(\s+)/);
+    const words=parts.filter(x=>x&&!/^\s+$/.test(x)).length,take=Math.min(words,fresh);
+    let wrapped=0;const out=[];
+    for(let j=parts.length-1;j>=0;j--){const t=parts[j];if(!t)continue;
+      if(!/^\s+$/.test(t)&&wrapped<take){const sp=document.createElement('span');sp.className='w';sp.style.setProperty('--i',Math.min(fresh-wrapped-1,14));sp.textContent=t;out.push(sp);wrapped++}
+      else out.push(document.createTextNode(t))}
+    out.reverse();const fr=document.createDocumentFragment();out.forEach(x=>fr.append(x));n.replaceWith(fr);
+    fresh-=take}
+  return total};
+function revealAfter(el){
+  const hist=el._wh||(el._wh=[]),now=Date.now();
+  if(!el._anim||S.opts.reveal===false||document.documentElement.dataset.anim==='off'){
+    hist.length=0;return}
+  let prev=0;for(let i=hist.length-1;i>=0;i--){if(now-hist[i].t>=300){prev=hist[i].n;break}}
+  const total=O.revealTail(el,prev);hist.push({t:now,n:total});if(hist.length>12)hist.shift()}
+function splitStickers(el){
+  const has=!!el.querySelector('img.lc-sticker');
+  el.dataset.stk=has?'1':'';
+  if(!has)return;
+  let bub=null;
+  [...el.childNodes].forEach(n=>{
+    const stk=n.nodeType===1&&(n.matches('img.lc-sticker')||(n.matches('p')&&n.querySelector('img.lc-sticker')&&!n.textContent.trim()));
+    if(stk){bub=null;return}
+    if(n.nodeType!==1&&!n.textContent.trim())return;
+    if(!bub){bub=document.createElement('div');bub.className='bub';el.insertBefore(bub,n)}
+    bub.append(n);
+  });
+}
+function render(el){
+  const p=el._p;if(el._t===p.text)return;el._t=p.text;
   let cleanText=p.text||'';
   // Strip trailing "+N -M" line from text so it is not duplicated above the badge!
   cleanText=cleanText.replace(/(?:\r?\n)+\s*[+]\d+\s+[-]\d+\s*$/g,'');
-  // Streaming parts render on a short cadence; the completed message is rendered once, exactly.
-  O.mdInto(el,cleanText,{final:done});
-  // Live typing cursor (01): a glowing caret at the end of the streaming answer.
-  if(!done&&O.chatAnim&&O.chatAnim()){
-    const last=el.lastElementChild;
-    if(last&&!last.querySelector('.type-caret'))last.append(h('span',{class:'type-caret'}));
-  }
-  if(O.initCustomWidgets&&!el.classList.contains('streaming'))O.initCustomWidgets(el);
+  if(O.renderAssistantText&&O.renderAssistantText(el,cleanText,el._p&&el._p.id))return;
+  O.mdInto(el,cleanText);
+  splitStickers(el);
+  if(O.initCustomWidgets)O.initCustomWidgets(el);
+  revealAfter(el);
 }
-function renderR(el,b,settled=false){const p=el._p;const t=p.text||p.reasoning||p.thinking||'';
-  const run=!settled&&!(p.time&&p.time.end);
-  if(b._t===t&&(b._final||run))return;
-  b._t=t;b._final=!run;
-  // Live reasoning (38): while thinking, the block opens itself and streams; folds when done.
-  O.mdInto(b,t,{final:!run});
-  el._d.firstChild.textContent=run?'Думает…':'Размышления';
-  el.classList.toggle('thinking-live',run);
-  if(run&&!manualParts.has(p.id)){el._d.open=true;el._autoOpen=true}
-  else if(!run&&el._autoOpen&&!manualParts.has(p.id)){el._d.open=false;el._autoOpen=false}}
-function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{
-  timers.delete(id);
-  if(stick){fn();scrollEnd()}
-  else keepAnchor(fn);   // reading above: re-render without moving the viewport
-},O.fastMode&&O.fastMode()?45:100))}
-function dropTimer(id){const t=timers.get(id);if(t){clearTimeout(t);timers.delete(id)}}
+function renderR(el,b){const p=el._p;const t=p.text||p.reasoning||p.thinking||'';const run=!(p.time&&p.time.end);
+  el.classList.toggle('thinking',run);
+  if(el._d&&el._d.firstChild)el._d.firstChild.textContent=run?O.tr('Thinking…','Думает…'):O.tr('Reasoning','Размышления');
+  if(b._t===t)return;b._t=t;O.mdInto(b,t)}
+function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{timers.delete(id);fn();if(stick)scrollEnd()},100))}
 
-function msgActions(m){
-  const bar=h('span',{class:'msg-actions'});
-  const txt=()=>msgText(m);
-  const ib=(icon,title,fn)=>h('button',{class:'ibtn s',title,onclick:e=>{e.stopPropagation();fn()}},O.icon(icon));
-  if(m.info.role==='assistant'){
-    bar.append(ib('copy',O.tr('Copy answer','Копировать ответ'),()=>O.native.copy(txt())));
-    bar.append(ib('refresh',O.tr('Regenerate','Перегенерировать'),()=>O.regenerateFrom&&O.regenerateFrom(m)));
-    bar.append(ib('branch',O.tr('Second opinion (another model)','Второе мнение (другая модель)'),()=>O.secondOpinion&&O.secondOpinion(m)));
-    bar.append(ib('zap',O.tr('Duel: compare two models side by side','Дуэль: сравнить две модели бок о бок'),()=>{
-      const list=O.visibleMsgs(m.info.sessionID||S.sid);
-      const idx=list.findIndex(x=>x.info.id===m.info.id);
-      let user=null;for(let i=idx-1;i>=0;i--)if(list[i].info.role==='user'){user=list[i];break}
-      O.openDuel&&O.openDuel(user?msgText(user):'');
-    }));
-    bar.append(ib('share',O.tr('Share','Поделиться'),()=>O.native.share(txt())));
-  }else{
-    bar.append(ib('copy',O.tr('Copy','Копировать'),()=>O.native.copy(txt())));
-    bar.append(ib('edit',O.tr('Edit & resend','Изменить и отправить'),()=>{O.insertText(txt())}));
-    bar.append(ib('at',O.tr('Quote in prompt','Цитировать в запросе'),()=>{O.insertText('> '+txt().split('\n').join('\n> ')+'\n\n')}));
-  }
-  return bar;
-}
-// Regenerate: revert to this assistant message and resend the preceding user prompt.
-O.regenerateFrom=async m=>{
-  const sid=m.info.sessionID||S.sid;
-  const list=O.visibleMsgs(sid);
-  const idx=list.findIndex(x=>x.info.id===m.info.id);
-  let user=null;
-  for(let i=idx-1;i>=0;i--)if(list[i].info.role==='user'){user=list[i];break}
-  if(!user)return O.toast(O.tr('No prompt to repeat','Нет запроса для повтора'),2500);
-  const text=msgText(user);
-  try{await api('POST','/session/'+sid+'/revert',{messageID:m.info.id})}catch(_){}
-  // Regenerate: no visible repeat of the user's own prompt — resend it as a synthetic part.
-  if(O.resendSynthetic)return O.resendSynthetic(sid,text);
-  O.chatSendText(text);
-};
-// Re-sends a prompt as a HIDDEN transport message (no user bubble in the transcript).
-O.resendSynthetic=async(sid,text)=>{
-  sid=sid||S.sid;
-  if(!sid||!S.model)return O.toast(O.tr('Select a model first','Сначала выберите модель'),2500);
-  const mid=O.mid();
-  const m=O.upsertMsg({id:mid,sessionID:sid,role:'user',time:{created:Date.now()},agent:S.agent,model:S.model});
-  m.local=true;m.synthetic=true;
-  m.parts=[{id:'prt_local_res'+mid,sessionID:sid,messageID:mid,type:'text',text:String(text||''),synthetic:true}];
-  try{
-    await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:S.agent,model:S.model,variant:S.variant||undefined,parts:m.parts},{timeout:60000});
-    bus.emit('msg',sid,m);
-    O.toast(O.tr('Regenerating…','Перегенерирую…'),1600);
-  }catch(e){O.toast(e.message||String(e),4000)}
-};
-// Second opinion: same question to a different model in a throwaway session, shown side-by-side.
-O.secondOpinion=async m=>{
-  const sid=m.info.sessionID||S.sid;
-  const list=O.visibleMsgs(sid);
-  const idx=list.findIndex(x=>x.info.id===m.info.id);
-  let user=null;
-  for(let i=idx-1;i>=0;i--)if(list[i].info.role==='user'){user=list[i];break}
-  if(!user)return O.toast(O.tr('No question found','Вопрос не найден'),2500);
-  const cur=S.model?S.model.providerID+'/'+S.model.modelID:'';
-  const others=O.allModels().filter(x=>!O.isModelHidden(x.pid+'/'+x.mid)&&(x.pid+'/'+x.mid)!==cur);
-  if(!others.length)return O.toast(O.tr('No other models','Других моделей нет'),2500);
-  const runOpinion=async x=>{
-    const body=h('div');
-    const s2=O.sheet(O.tr('Second opinion: ','Второе мнение: ')+(x.name||x.mid),body,{full:true});
-    body.append(h('div',{class:'note'},O.tr('Original answer','Исходный ответ')),h('div',{class:'card',style:{padding:'10px',whiteSpace:'pre-wrap',fontSize:'13px',maxHeight:'30vh',overflow:'auto'}},msgText(m)));
-    const out=h('div',{class:'card',style:{padding:'10px',whiteSpace:'pre-wrap',fontSize:'13px',marginTop:'8px'}},O.tr('Asking…','Спрашиваю…'));
-    body.append(h('div',{class:'note',style:{marginTop:'8px'}},O.tr('New answer','Новый ответ')),out);
-    try{
-      const ses=await api('POST','/session',{title:'Opinion · '+x.mid});
-      try{if(window.OC&&OC.silentSession)OC.silentSession(ses.id)}catch(_){}
-      await api('POST','/session/'+ses.id+'/prompt_async',{messageID:O.mid(),agent:S.agent,model:{providerID:x.pid,modelID:x.mid},parts:[{type:'text',text:msgText(user)}]},{timeout:30000});
-      const deadline=Date.now()+180000;
-      while(Date.now()<deadline){
-        await new Promise(r=>setTimeout(r,1500));
-        const st=await api('GET','/session/status',null,{timeout:5000}).catch(()=>null);
-        const t0=st&&st[ses.id],t=typeof t0==='string'?t0:(t0&&t0.type);
-        if(!t||t==='idle'||t==='error')break;
-      }
-      const arr=await api('GET','/session/'+ses.id+'/message',null,{timeout:20000});
-      let txt='';for(const mm of arr||[])if(mm.info&&mm.info.role==='assistant'){const t2=(mm.parts||[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');if(t2.trim())txt=t2}
-      out.textContent=txt||O.tr('(no answer)','(нет ответа)');
-      try{await api('DELETE','/session/'+ses.id)}catch(_){}
-    }catch(e){out.textContent=e.message||String(e)}
-  };
-  // Full picker: ALL models grouped into collapsible provider folders (shared remembered state).
-  let q2='';
-  const list2=h('div');
-  const qInp=h('input',{placeholder:O.tr('Search models...','Поиск моделей...'),style:{marginBottom:'8px'},oninput:e=>{q2=e.target.value.toLowerCase();draw2()}});
-  const pick=O.sheet(O.tr('Second opinion — pick a model','Второе мнение — выберите модель'),h('div',null,qInp,list2),{full:true});
-  function draw2(){
-    list2.textContent='';
-    let items=others;
-    if(q2)items=items.filter(x=>(x.name+' '+x.mid+' '+(x.pname||x.pid)).toLowerCase().includes(q2));
-    if(!items.length){list2.append(h('div',{class:'mut',style:{padding:'16px'}},O.tr('No models match','Модели не найдены')));return}
-    const byPid=new Map();
-    items.forEach(x=>{let g=byPid.get(x.pid);if(!g){g={pid:x.pid,pname:x.pname||(x.pid==='opencode'?'OpenCode Zen':x.pid),items:[]};byPid.set(x.pid,g)}g.items.push(x)});
-    byPid.forEach(g=>{
-      const expanded=!!q2||O.isProviderExpanded(g.pid);
-      list2.append(O.providerGroupHead(g.pname,g.items.length,expanded,()=>{O.toggleProviderExpanded(g.pid);draw2()}));
-      if(!expanded)return;
-      const card=h('div',{class:'group-card'});
-      g.items.forEach(x=>{
-        const free=O.isModelFree(x);
-        card.append(h('button',{class:'model-row',onclick:()=>{pick.close();runOpinion(x)}},
-          h('div',{class:'model-row-left'},
-            h('div',{style:{display:'flex',alignItems:'center',gap:'6px',flexWrap:'wrap'}},
-              h('span',{class:'model-row-title'},x.name||x.mid),
-              h('span',{class:'badge-model '+(free?'badge-free':'badge-paid')},free?O.tr('Free','Бесплатно'):O.tr('Paid','Платная'))),
-            h('span',{class:'model-row-sub'},x.pname||x.pid))));
-      });
-      list2.append(card);
-    });
-  }
-  draw2();
-};
 function metaUpdate(el,m){
-  const meta=el.lastChild;const i=m.info;
-  // PERF: rebuilding meta (tokens, actions, diff badge) on every delta burned main-thread time.
-  const msig=i.role+'|'+(i.time&&i.time.completed||0)+'|'+(i.tokens&&(i.tokens.input||0)+(i.tokens.output||0)||0)+'|'+(i.cost||0)+'|'+(i.error?i.error.name||'e':'')+'|'+(i.modelID||'');
-  const partsSig=m.parts.map(p=>p.type==='patch'?'P'+((p.files||[]).length):p.type==='tool'&&p.state&&p.state.metadata&&p.state.metadata.diff?'D'+p.state.metadata.diff.length:'').join('');
-  if(el._msig===msig+'|'+partsSig)return;
-  el._msig=msig+'|'+partsSig;
-  meta.textContent='';
-  if(i.role==='user'){meta.append(h('span',null,i.time&&i.time.created?(O.mmFmtClock?O.mmFmtClock(i.time.created):new Date(i.time.created).toTimeString().slice(0,8)):''));meta.append(msgActions(m));return}
-  if(i.role==='assistant'){
+  const meta=el.lastChild;const i=m.info;meta.textContent='';
+  const at=i.time&&(i.role==='user'?i.time.created:i.time.completed);
+  if(at&&i.role!=='user')el.firstChild.dataset.time=new Date(at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});   // на своих сообщениях — только текст
+  if(i.role==='assistant'&&!i.img){
     const t=[];if(i.modelID)t.push(i.modelID);
     if(i.time&&i.time.completed&&i.time.created)t.push(((i.time.completed-i.time.created)/1000).toFixed(1)+'s');
     if(i.tokens&&(i.tokens.output||i.tokens.input))t.push(O.fmtK((i.tokens.input||0)+(i.tokens.output||0))+' tok');
-    if(i.tokens&&(i.tokens.output||i.tokens.input)&&O.checkTokenWarning)O.checkTokenWarning(i.sessionID);
     if(i.cost)t.push('$'+i.cost.toFixed(4));
-    // wall clock (hh:mm:ss, device time) right after tokens
-    const done=i.time&&i.time.completed?i.time.completed:(i.time&&i.time.end?i.time.end:0);
-    if(done)t.push(O.mmFmtClock?O.mmFmtClock(done):new Date(done).toTimeString().slice(0,8));
     meta.append(h('span',null,t.join('  ')));
-    meta.append(msgActions(m));
 
-    // Render diff stats line ONLY under messages that actually modified files (+N -M)
-    const diffStat=getMsgDiff(m);
-    const oldDiffLine=el.firstChild.querySelector('.msg-diff-line')||el.firstChild.querySelector('.msg-diff-badge');
-    const hasDiff = (diffStat.added > 0 || diffStat.deleted > 0);
-    if(hasDiff){
-      const badge=h('div',{
-        class:'msg-diff-line',
-        title:O.tr('View code changes in project','Посмотреть изменения кода в проекте'),
-        onclick:()=>{
-          // show only the files touched by this message, with their diffs
-          const files=[];
-          for(const p of m.parts){
-            if(p.type==='patch'&&Array.isArray(p.files))p.files.forEach(f=>files.push(f));
-            if(p.type==='tool'&&p.state&&p.state.metadata&&p.state.metadata.diff)files.push({file:(p.state.input&&(p.state.input.filePath||p.state.input.path))||'',diff:p.state.metadata.diff});
-          }
-          if(!files.length){O.setTab('changes');return}
-          const body=h('div');
-          const s2=O.sheet(O.tr('Changes in this message','Изменения в этом сообщении'),body,{full:true});
-          files.forEach(f=>{
-            const path=f.file||f.path||f.filename||'';
-            body.append(h('div',{class:'grp'},O.basename(path)||path));
-            if(f.diff||f.patch)body.append(O.unifiedEl(f.diff||f.patch));
-            else if(typeof f.before==='string'||typeof f.after==='string')body.append(O.diffEl(O.diffOps(f.before||'',f.after||''),3));
-            else body.append(h('div',{class:'mut s',style:{padding:'6px 2px'}},'+'+(f.additions||0)+' / -'+(f.deletions||0)));
-          });
-        }
-      },
-      h('span',{class:'diff-stat-val add'},'+'+diffStat.added),
-      h('span',{style:{color:'#52525b'}},' '),
-      h('span',{class:'diff-stat-val del'},'-'+diffStat.deleted));
-      if(oldDiffLine)oldDiffLine.replaceWith(badge);
-      else el.firstChild.append(badge);
-    }else if(oldDiffLine){
-      oldDiffLine.remove();
-    }
+    updateStatusLine(el,m);
 
     if(i.error&&i.error.name!=='MessageAbortedError'){const old=el.firstChild.querySelector('.errbox');if(old)old.remove();
       let em=(i.error.data&&i.error.data.message)||i.error.name||'Ошибка';
-      const kind=O.errorKind(i.error,em);
-      if(kind==='quota'){
+      if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|\b429\b/i.test(String(em))){
         em+='\n\n'+quotaHint();
         O.notifyLimit(O.tr('Limit Reached','Лимит исчерпан'),O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'));
         O.showQuotaAccountModal(em);
       }
-      // Classified error: the message says what to do, not just what failed.
-      const fix={
-        quota:{label:O.tr('Switch model or key','Сменить модель или ключ'),fn:()=>O.openModels()},
-        auth:{label:O.tr('Fix API key','Исправить API-ключ'),fn:()=>O.openConnect()},
-        model:{label:O.tr('Choose another model','Выбрать другую модель'),fn:()=>O.openModels()},
-        network:{label:O.tr('Check connection','Проверить подключение'),fn:()=>O.runDiagnostics&&O.runDiagnostics()},
-        context:{label:O.tr('Compact the session','Сжать сессию'),fn:()=>doCompact()},
-      }[kind];
-      if(O.logError)O.logError(kind,em);
-      el.firstChild.append(h('div',{class:'errbox'},em,
-        h('div',{style:{display:'flex',gap:'6px',marginTop:'8px',flexWrap:'wrap'}},
-          fix?h('button',{class:'btn sm pri',onclick:fix.fn},O.icon('zap'),fix.label):null,
-          h('button',{class:'btn sm',onclick:()=>O.diagnoseError&&O.diagnoseError(em)},O.icon('bug'),O.tr('Why did it break?','Почему сломалось?'))))) }
+      el.firstChild.append(h('div',{class:'errbox'},em));el.classList.remove('msg-empty')}
     else if(i.error)meta.append(h('span',{class:'warn'},'прервано'))}
-  meta.append(h('span',{class:'grow'}),h('button',{class:'ibtn s',title:O.tr('More actions','Все действия'),onclick:()=>msgMenu(m)},O.icon('dots')))}
-function msgText(m){return m.parts.filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.text).join('\n')}
-O.msgPlainText=msgText;
-function msgMenu(m){O.actions(m.info.role==='user'?'Сообщение':'Ответ',[
-  {label:'Копировать текст',icon:'copy',fn:()=>O.native.copy(msgText(m))},
-  {label:'Экспорт сессии в Markdown',icon:'doc',fn:()=>exportSessionMd()},
-  {label:O.tr('Export session (JSON)','Экспорт сессии (JSON)'),icon:'down',fn:()=>{if(!S.sid)return;const json=O.exportSessionJson(S.sid);O.actions(O.tr('Export session (JSON)','Экспорт сессии (JSON)'),[
-    {label:O.tr('Copy JSON','Скопировать JSON'),icon:'copy',fn:()=>O.native.copy(json)},
-    {label:O.tr('Share','Поделиться'),icon:'share',fn:()=>{if(O.native&&O.native.share)O.native.share(json);else O.native.copy(json)}}])}},
-  m.info.role==='user'?{label:'Отменить отсюда',sub:'Откатить это сообщение и всё после него',icon:'undo',fn:()=>revertTo(m)}:null,
-  m.info.role==='assistant'?{label:O.tr('Edit prompt and retry','Изменить запрос и повторить'),sub:O.tr('Fixes a wrong instruction instead of regenerating blind','Правит неверную инструкцию вместо слепой перегенерации'),icon:'edit',fn:()=>editAndRetry(m)}:null,
-  m.info.role==='assistant'?{label:O.tr('Regenerate (more focused)','Перегенерировать (суше)'),sub:O.tr('Same prompt, lower temperature','Тот же запрос, ниже температура'),icon:'refresh',fn:()=>regenerate(m,'focused')}:null,
-  m.info.role==='assistant'?{label:O.tr('Regenerate (more creative)','Перегенерировать (смелее)'),sub:O.tr('Same prompt, higher temperature','Тот же запрос, выше температура'),icon:'bulb',fn:()=>regenerate(m,'creative')}:null,
-  {label:'Форк сессии отсюда',sub:'Новая сессия со всей историей до этого места',icon:'branch',fn:()=>forkAt(m)},
-  {label:O.tr('Branch from here','Ветка отсюда'),sub:O.tr('New branch keeps this history; the original stays untouched','Новая ветка сохраняет историю; исходная сессия не меняется'),icon:'branch',fn:()=>forkAt(m)},
-  {label:O.tr('Restore files to this point','Откатить файлы к этому месту'),sub:O.tr('Project snapshots (checkpoints)','Точки восстановления проекта'),icon:'undo',fn:()=>O.openCheckpoints&&O.openCheckpoints()},
-  {label:O.tr('New chat from this message','Новый чат с этого сообщения'),sub:O.tr('Fresh session, only this message as context','Новая сессия, только это сообщение как контекст'),icon:'plus',fn:()=>newChatFrom(m)}])}
-async function newChatFrom(m){
-  try{
-    const text=msgText(m);
-    const ses=await O.newSession();
-    if(!ses)return;
-    if(text){
-      // seed the new session with the same model and a quoted copy of the message so the user can
-      // keep typing below it without carrying the whole history over
-      ta.value=text.slice(0,8000);
-      onInput();
-      O.toast(O.tr('Message copied into a new chat','Сообщение перенесено в новый чат'),2000);
-    }
-    O.setTab('chat');
-  }catch(e){O.toast(e.message)}
+  meta.append(h('span',{class:'grow'}),h('button',{class:'ibtn s',onclick:()=>msgActions(m)},O.icon('dots')))}
+// ---- серая строка статуса под ответом: что делает агент сейчас и что сделал ----
+const VIEW_TOOLS=/^(read|view|view_image|look_at|open)$/i;
+const DONE_LABEL={search:'Поиск завершён',terminal:'Команда выполнена',code:'Правки внесены',files:'Файлы просмотрены',helpers:'Помощники закончили',connector:'Сервис ответил',plan:'План обновлён',skill:'Навык загружен',question:'Вопрос задан',working:'Готово'};
+const TEST_RE=/\b(pytest|jest|vitest|mocha|phpunit|unittest|(npm|yarn|pnpm|bun)\s+(run\s+)?test|go\s+test|cargo\s+test|gradlew?\s+\S*test|mvn\s+\S*test|rspec|tox)\b/i;
+// Один ответ агента приходит несколькими сообщениями (шаг за шагом) — это один «ход».
+// Строка статуса у хода одна, под последним сообщением.
+function turnOf(m){
+  const list=O.visibleMsgs(S.sid),i=list.findIndex(x=>x.info.id===m.info.id);
+  if(i<0)return{msgs:[m],last:true,newest:false};
+  let a=i,b=i;
+  while(a>0&&list[a-1].info.role==='assistant')a--;
+  while(b<list.length-1&&list[b+1].info.role==='assistant')b++;
+  return{msgs:list.slice(a,b+1),last:i===b,newest:b===list.length-1};
 }
+const IMG_RE=/\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i;
+const toolPath=p=>{const i=(p.state&&p.state.input)||{};return String(i.filePath||i.path||i.file||'')};
+const isPhotoView=p=>VIEW_TOOLS.test(p.tool||'')&&IMG_RE.test(toolPath(p));
+function statusInfo(turn){
+  const msgs=turn.msgs,lastM=msgs[msgs.length-1],all=msgs.flatMap(x=>x.parts);
+  const tools=all.filter(p=>p.type==='tool');
+  const sess=S.status[S.sid];
+  const live=turn.newest&&!lastM.info.error&&(sess?sess.type!=='idle':!(lastM.info.time&&lastM.info.time.completed));
+  const ls=O.liryState||{};
+  const classify=p=>ls.classifyTool?ls.classifyTool(p.tool):null;
+  if(live){
+    const running=[...tools].reverse().find(p=>p.state&&(p.state.status==='running'||p.state.status==='pending'));
+    if(running){
+      if(isPhotoView(running))return{live:true,label:'Смотрю фото',detail:O.basename(toolPath(running)),kind:'run'};
+      const a=classify(running),t=toolMeta(running);
+      return{live:true,label:(a&&a.label)||'Работаю',detail:String(t.s||'').slice(0,60),kind:'run'}}
+    const lp=lastM.parts[lastM.parts.length-1];
+    if(lp&&lp.type==='text')return{live:true,label:'Пишу ответ',detail:'',kind:'run'};
+    return{live:true,label:'Думаю',detail:'',kind:'run',think:true}}
+  if(!tools.length)return null;
+  const last=tools[tools.length-1];
+  const ts=[...tools].reverse().find(p=>p.tool==='bash'&&TEST_RE.test(String((p.state&&p.state.input&&p.state.input.command)||'')));
+  const diff={found:false,added:0,deleted:0};
+  msgs.forEach(x=>{const d=getMsgDiff(x);if(d.found){diff.found=true;diff.added+=d.added;diff.deleted+=d.deleted}});
+  const changed=diff.found&&(diff.added||diff.deleted),photos=tools.filter(isPhotoView).length;
+  const a=classify(last);
+  let label=(a&&DONE_LABEL[a.activity])||'Готово',kind='ok',detail='';
+  if(ts){const md=(ts.state&&ts.state.metadata)||{};const bad=(md.exit!=null&&md.exit!==0)||(ts.state&&ts.state.status==='error');label=bad?'Тесты не прошли':'Тесты прошли';kind=bad?'err':'ok'}
+  else if(last.state&&last.state.status==='error'){label='Ошибка';kind='err'}
+  else if(changed)label=DONE_LABEL.code;
+  else if(photos)label='Просмотрела фото';
+  if(changed){
+    const f=tools.find(p=>/^(edit|multiedit|write|apply_patch|patch)$/.test(p.tool)&&toolPath(p));
+    detail=f?O.basename(toolPath(f)):''}
+  else if(label==='Просмотрела фото')detail=photos>1?String(photos):'';
+  else detail=tools.length>1?(tools.length+' '+O.tr('actions','действий')):'';
+  if(photos&&label!=='Просмотрела фото')detail=(detail?detail+' · ':'')+'просмотрела фото';
+  return{live:false,label,detail,kind,diff:changed?diff:null}}
+// Текст строки меняется только в «тёмной» точке мигания: фаза общая для всех строк.
+const BLINK=1500;
+function paintStatus(st){
+  const info=st._info;if(!info)return;
+  st.classList.toggle('live',info.live);st.dataset.kind=info.kind;
+  st.querySelector('.st-t').textContent=info.label;
+  st.querySelector('.st-d').textContent=info.detail?'· '+info.detail:'';
+  const c=st.querySelector('.st-c');c.textContent='';
+  if(info.diff){c.append(h('span',{class:'diff-stat-val add'},'+'+info.diff.added),h('span',{class:'diff-stat-val del'},'\u2212'+info.diff.deleted))}
+  st._shown=info.label+'|'+info.detail}
+function updateStatusLine(el,m){
+  if(!m||m.info.role!=='assistant')return;
+  if(m.info.img){markEmpty(msgEls.get(m.info.id)||el);return}   // у картинки свой прогресс, строки статуса нет
+  const turn=turnOf(m),lastM=turn.msgs[turn.msgs.length-1];
+  if(!turn.last){const lastEl=msgEls.get(lastM.info.id);if(lastEl&&lastEl!==el)updateStatusLine(lastEl,lastM);else markEmpty(el);return}
+  const body=el.firstChild;let st=body.querySelector(':scope>.st-line');
+  // забираем строку у прошлых шагов этого же ответа
+  for(const x of turn.msgs){if(x===lastM)continue;const e=msgEls.get(x.info.id),old=e&&e.firstChild.querySelector(':scope>.st-line');
+    if(old){if(st)old.remove();else{st=old;body.append(st)}}}
+  let info=statusInfo(turn);
+  // пока текста ещё нет, «думаю» показывают прыгающие точки — вторая строка не нужна
+  if(info&&info.think&&!lastM.parts.some(p=>p.type==='text'&&String(p.text||'').trim()))info=null;
+  if(!info){if(st){clearTimeout(st._tm);st.remove()}}
+  else{
+    if(!st){st=h('div',{class:'st-line',role:'button',tabindex:0},h('i',{class:'st-dot'}),h('b',{class:'st-t'}),h('span',{class:'st-d'}),h('span',{class:'st-c'}));
+      st.onclick=e=>{e.stopPropagation();const cur=st._m;if(cur&&st._info&&st._info.diff)O.showMessageDiff(cur);else if(O.liryOpenDetails)O.liryOpenDetails()}}
+    st._m={info:lastM.info,parts:turn.msgs.flatMap(x=>x.parts),sessionID:lastM.info.sessionID,id:lastM.info.id};
+    st._info=info;st._think=!!info.think;
+    const blink=info.live&&st.classList.contains('live')&&S.opts.anim!==false&&st._shown!=null;
+    if(!blink){clearTimeout(st._tm);st._tm=null;paintStatus(st)}
+    else if(st._shown!==info.label+'|'+info.detail&&!st._tm)st._tm=setTimeout(()=>{st._tm=null;paintStatus(st)},BLINK-(performance.now()%BLINK));
+    // st-line всегда последний в теле сообщения
+    if(body.lastChild!==st){body.append(st)}
+    st.style.setProperty('--blink-at',-(performance.now()%BLINK)+'ms')}
+  turn.msgs.forEach(x=>{const e=msgEls.get(x.info.id);if(e)markEmpty(e)})}
+// Шаг без видимого содержимого не должен занимать место в ленте.
+function markEmpty(el){
+  const vis=[...el.firstChild.children].some(c=>!c.classList.contains('tool-hidden')&&!c.classList.contains('think'));
+  el.classList.toggle('msg-empty',!vis)}
+function refreshStatusLine(){
+  const list=S.sid?O.visibleMsgs(S.sid):[],m=list[list.length-1];
+  if(m&&m.info.role==='assistant'){const el=msgEls.get(m.info.id);if(el)updateStatusLine(el,m)}}
+function msgText(m){return m.parts.filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.text).join('\n')}
+// Put a sent user message back into the composer; attached paths return as chips, not as text.
+function reuseUserText(m){
+  const raw=msgText(m),mm=PATH_RE.exec(raw);
+  const body=mm?raw.slice(0,mm.index).trim():raw;
+  if(mm)mm[1].split('\n').map(x=>x.replace(/^- /,'').trim()).filter(Boolean).forEach(pth=>O.attachPath(pth,O.basename(pth)));
+  ta.value=body;onInput();ta.focus();
+}
+function prevUserMsg(m){
+  const list=O.visibleMsgs(S.sid),i=list.findIndex(x=>x.info.id===m.info.id);
+  for(let k=i-1;k>=0;k--)if(list[k].info.role==='user')return list[k];
+  return null;
+}
+function msgActions(m){
+  const el=msgEls.get(m.info.id);if(!el)return;
+  const isUser=m.info.role==='user',src=isUser?m:prevUserMsg(m);
+  const info=[];const i=m.info;
+  if(i.modelID)info.push(i.modelID);
+  if(i.time&&i.time.completed&&i.time.created)info.push(((i.time.completed-i.time.created)/1000).toFixed(1)+' с');
+  if(i.tokens&&(i.tokens.output||i.tokens.input))info.push(O.fmtK((i.tokens.input||0)+(i.tokens.output||0))+' ток.');
+  if(i.cost)info.push('$'+i.cost.toFixed(4));
+  O.msgMenu(el,m,{text:msgText(m),info:info.join(' · '),
+    retry:src?()=>reuseUserText(src):null,
+    exportMd:()=>exportSessionMd(),
+    revert:isUser&&!i.img?()=>revertTo(m):null,
+    fork:i.img?null:()=>forkAt(m)})}
 function exportSessionMd(){
   if(!S.sid)return;
   const list=O.visibleMsgs(S.sid);
   if(!list.length)return O.toast('Сессия пуста');
-  let out='# OpenCode Mobile — '+(S.sessions.find(x=>x.id===S.sid)?.title||'Сессия')+'\n\n';
+  let out='# Liry Code — '+(S.sessions.find(x=>x.id===S.sid)?.title||'Сессия')+'\n\n';
   list.forEach(m=>{
     out+=(m.info.role==='user'?'### Пользователь':'### Ассистент')+'\n\n';
     m.parts.forEach(p=>{
@@ -1537,55 +584,7 @@ function exportSessionMd(){
     {label:'Поделиться файлом/текстом',icon:'share',fn:()=>{if(O.native&&O.native.share)O.native.share(out);else O.native.copy(out)}}]);
 }
 async function revertTo(m){try{await api('POST','/session/'+S.sid+'/revert',{messageID:m.info.id});if(m.info.role==='user'){ta.value=msgText(m);onInput()}}catch(e){O.toast(e.message)}}
-// Re-runs the prompt that produced `m` with a nudged sampling temperature.
-// The server has no per-request temperature override, so we steer it with an explicit instruction
-// and always revert the turn first (the old answer is replaced, not duplicated).
-async function regenerate(m,mode){
-  try{
-    // find the user message that triggered this answer
-    const list=O.msgs(S.sid).list;
-    const idx=list.findIndex(x=>x.info.id===m.info.id);
-    let userMsg=null;
-    for(let i=idx;i>=0;i--){if(list[i]&&list[i].info.role==='user'){userMsg=list[i];break}}
-    const prompt=userMsg?msgText(userMsg):'';
-    if(!prompt)return O.toast(O.tr('Prompt not found','Запрос не найден'),2500);
-    await api('POST','/session/'+S.sid+'/revert',{messageID:m.info.id}).catch(()=>{});
-    const steer=mode==='focused'
-      ?'[Стиль: предельно кратко и по делу, без вступлений, только факты и код.]'
-      :'[Стиль: смелее в решениях, предложи неочевидные варианты, но без воды.]';
-    const mid=O.mid();
-    // Regenerate must NOT post a visible user bubble: the whole payload is synthetic, so the
-    // turn renders only as the new assistant answer (revert removed the old one).
-    const parts=[
-      {type:'text',text:steer,synthetic:true},
-      {type:'text',text:prompt,synthetic:true}
-    ];
-    const lm=O.upsertMsg({id:mid,sessionID:S.sid,role:'user',time:{created:Date.now()},agent:S.agent,model:S.model});
-    lm.local=true;lm.synthetic=true;
-    lm.parts=parts.map((p,i)=>Object.assign({id:'prt_local_regen'+i,sessionID:S.sid,messageID:mid,synthetic:true},p));
-    try{
-      await api('POST','/session/'+S.sid+'/prompt_async',{messageID:mid,agent:S.agent,model:S.model,variant:S.variant||undefined,parts},{timeout:60000});
-      bus.emit('msg',S.sid,lm);
-    }catch(e2){O.toast(e2.message||String(e2),4000);return}
-    O.toast(O.tr('Regenerating…','Перегенерирую…'),1800);
-  }catch(e){O.toast(e.message||String(e),4000)}
-}
-// Opens the original user prompt for editing, reverts the turn, and sends the corrected version.
-async function editAndRetry(m){
-  const list=O.msgs(S.sid).list;
-  const idx=list.findIndex(x=>x.info.id===m.info.id);
-  let userMsg=null;
-  for(let i=idx;i>=0;i--){if(list[i]&&list[i].info.role==='user'){userMsg=list[i];break}}
-  const orig=userMsg?msgText(userMsg):'';
-  if(!orig)return O.toast(O.tr('Prompt not found','Запрос не найден'),2500);
-  const edited=await O.ask(O.tr('Edit prompt','Изменить запрос'),O.tr('Correct the instruction and send it again','Исправьте инструкцию и отправьте снова'),orig,true);
-  if(edited==null||!edited.trim())return;
-  try{await api('POST','/session/'+S.sid+'/revert',{messageID:userMsg.info.id})}catch(_){}
-  setTimeout(()=>{if(O.chat&&O.chat.sendText)O.chat.sendText(edited.trim())},250);
-}
-
-async function forkAt(m){try{if(O.forkSession){await O.forkSession(S.sid,{messageID:m.info.id});return}
-  const s=await api('POST','/session/'+S.sid+'/fork',{messageID:m.info.id});if(O.noteFork)O.noteFork(s.id,S.sid);await O.loadSessions();await O.openSession(s.id)}catch(e){O.toast(e.message)}}
+async function forkAt(m){try{const s=await api('POST','/session/'+S.sid+'/fork',{messageID:m.info.id});await O.loadSessions();await O.openSession(s.id)}catch(e){O.toast(e.message)}}
 
 // ---- tools ----
 function toolMeta(p){const st=p.state||{},i=st.input||{},r=O.rel;
@@ -1612,60 +611,22 @@ function toolBody(p){const st=p.state||{},i=st.input||{},md=st.metadata||{};
   const out=O.stripAnsi(st.output!=null?st.output:(md.output||''));const b=h('div');
   const pre=(t,c)=>h('pre',{class:c||'term-pre'},t);
   switch(p.tool){
-  case'bash':b.append(pre('$ '+(i.command||'')+(out?'\n'+out:'')));if(md.exit!=null&&md.exit!==0)b.append(h('div',{class:'mut s'},'код '+md.exit));break;
+  case'bash':{
+    const bad=md.exit!=null&&md.exit!==0,run=st.status==='running'||st.status==='pending';
+    const box=h('div',{class:'term-box'},
+      h('div',{class:'term-cmd'},h('span',{class:'term-prompt'},'$'),h('code',{class:'term-cmdtxt'},i.command||''),
+        h('button',{class:'term-copy',title:O.tr('Copy','Копировать'),onclick:e=>{e.stopPropagation();try{O.native.copy(i.command||'');O.toast(O.tr('Copied','Скопировано'),1200)}catch(_){}}},O.icon('copy'))));
+    if(out)box.append(h('pre',{class:'term-out'},out.replace(/\s+$/,'')));
+    if(!run)box.append(h('div',{class:'term-foot'+(bad?' bad':'')},h('span',{class:'term-dot'}),bad?O.tr('Exit code ','Код выхода ')+md.exit:O.tr('Done','Готово')));
+    b.append(box);break}
   case'edit':if(typeof md.diff==='string'&&md.diff)b.append(O.unifiedEl(md.diff));else if(i.oldString!=null)b.append(O.diffEl(O.diffOps(String(i.oldString),String(i.newString||'')),2));break;
   case'write':b.append(pre(String(i.content||'').split('\n').slice(0,80).join('\n'),'code-pre'));break;
   case'read':b.append(pre(out.split('\n').slice(0,60).join('\n'),'code-pre'));break;
   case'todowrite':(i.todos||[]).forEach(t=>b.append(h('div',{class:'todo-i'+(t.status==='completed'?' done':'')},O.icon(t.status==='completed'?'check':'chevR'),t.content)));break;
-  case'task':{const sid=md.sessionId||md.sessionID;const sub=i.subagent_type||i.subagent||'';
-    if(sub)b.append(h('span',{class:'mm-role-tag',style:O.mmRoleColor?O.mmRoleColor(sub):''},O.icon('bot'),sub));
-    if(i.prompt)b.append(h('div',{class:'mut s'},String(i.prompt).slice(0,500)));
+  case'task':{const sid=md.sessionId||md.sessionID;if(i.prompt)b.append(h('div',{class:'mut s'},String(i.prompt).slice(0,500)));
     if(sid)b.append(h('button',{class:'btn sm',style:{marginTop:'8px'},onclick:()=>openChild(sid)},'Открыть сессию субагента'));if(out)b.append(pre(out.slice(0,3000),'code-pre'));break}
   default:if(Object.keys(i).length)b.append(pre(JSON.stringify(i,null,2).slice(0,3000),'code-pre'));if(out)b.append(pre(out.slice(0,6000),'code-pre'))}
   if(st.status==='error'&&st.error)b.append(h('div',{class:'errbox'},String(st.error)));return b}
-// Colour families so the log reads at a glance: shell = red-ish, edits = accent,
-// reads = muted, searches = blue, delegation = green.
-const TOOL_KIND={bash:'tk-shell',edit:'tk-edit',write:'tk-edit',patch:'tk-edit',apply_patch:'tk-edit',
-  read:'tk-read',list:'tk-read',glob:'tk-search',grep:'tk-search',codesearch:'tk-search',
-  webfetch:'tk-web',websearch:'tk-web',task:'tk-agent',todowrite:'tk-task',todoread:'tk-task',skill:'tk-skill'};
-const toolKind=p=>TOOL_KIND[p.tool]||'tk-other';
-// The same tool called N times in a row folds into one row: "Read × 4".
-const toolRepeat=(p)=>{
-  try{
-    const msgs=O.msgs(S.sid).list;
-    let n=1;
-    for(let i=msgs.length-1;i>=0&&n<99;i--){
-      for(const q of msgs[i].parts||[]){
-        if(q.type!=='tool'||q.id===p.id)continue;
-        if(q.tool!==p.tool)continue;
-        const a=q.state&&q.state.input&&(q.state.input.filePath||q.state.input.path||q.state.input.pattern);
-        const b=p.state&&p.state.input&&(p.state.input.filePath||p.state.input.path||p.state.input.pattern);
-        if(a!==b)continue;
-        n++;
-      }
-    }
-    return n;
-  }catch(_){return 1}
-};
-function fillTool(el,p){const st=p.state||{},m=toolMeta(p),isOpen=open.has(p.id);
-  el.className='part tool '+toolKind(p)+' '+(st.status||'pending')+(isOpen?' open':'');el.textContent='';el._p=p;
-  // 33: the icon carries the tool colour, 31: everything fits on one line, 32: repeats fold
-  m.ic=O.icon(m.ic);m.ic.classList.add('tool-kind');
-  const rep=toolRepeat(p);
-  const stat=st.status==='running'||st.status==='pending'?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok');
-  // Tool headers always toggle: gating on the "details" setting made taps dead when it was off,
-  // which looked like an empty, unresponsive card.
-  el.append(h('button',{class:'tool-h',onclick:()=>{manualParts.add(p.id);el._auto=0;open.has(p.id)?open.delete(p.id):open.add(p.id);fillTool(el,el._p)}},
-    m.ic,h('span',{class:'t'},m.t||p.tool||O.tr('Tool','Инструмент')),
-    rep>1?h('span',{class:'tool-rep'},'×'+rep):null,
-    h('span',{class:'sub grow'},m.s||''),stat,O.icon('chevR','chev')));
-  const media=extractToolMedia(p);
-  if(media.length&&O.renderMediaCard){
-    const box=h('div',{style:{marginTop:'8px',display:'flex',flexDirection:'column',gap:'8px'}});
-    media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));
-    el.append(box);
-  }
-  if(isOpen)el.append(h('div',{class:'tool-b'},toolBody(p)))}
 function extractToolMedia(p){
   const st=p.state||{},md=st.metadata||{},out=String(st.output||md.output||'');
   const seen=new Set(),res=[];
@@ -1675,6 +636,9 @@ function extractToolMedia(p){
     if(!isImg)return;
     seen.add(u);res.push({rawSrc:u,filename:fname||O.basename(u.split('?')[0])||'image.png',caption:cap||''});
   };
+  let m;const re=/^MEDIA_SAVED:([^\r\n]+)/gm;
+  while((m=re.exec(out))!==null)add(m[1].trim());
+  if(VIEW_TOOLS.test(p.tool||'')||/^(glob|grep|list|ls)$/i.test(p.tool||''))return res;
   if(Array.isArray(st.attachments))st.attachments.forEach(a=>{if(a&&(a.url||a.uri||a.path))add(a.url||a.uri||a.path,a.filename||a.name,a.description||a.caption)});
   if(Array.isArray(st.content))st.content.forEach(c=>{if(c&&(c.type==='file'||c.type==='image')&&(c.url||c.uri||c.data)){
     const mime=c.mime||c.mimeType||'image/png';
@@ -1682,316 +646,102 @@ function extractToolMedia(p){
     if(mime.startsWith('image/')||src.startsWith('data:image/'))add(src,c.filename||c.name);
   }});
   [md.outputPaths,md.files,md.attachments].forEach(arr=>{if(Array.isArray(arr))arr.forEach(x=>add(typeof x==='string'?x:(x&&(x.url||x.path))))});
-  let m;const re=/^MEDIA_SAVED:([^\r\n]+)/gm;
-  while((m=re.exec(out))!==null)add(m[1].trim());
   return res;
 }
+function fillTool(el,p){
+  el._p=p;el.textContent='';
+  const media=extractToolMedia(p);
+  if(!media.length){el.className='part tool-hidden';return}
+  el.className='part tool-media';
+  const box=h('div',{class:'tool-media-box'});
+  media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));
+  el.append(box)}
+function fillToolLegacy(el,p){const st=p.state||{},m=toolMeta(p),isOpen=S.opts.details&&open.has(p.id);
+  el.className='part tool '+(st.status||'pending')+(isOpen?' open':'');el.textContent='';el._p=p;
+  const stat=st.status==='running'||st.status==='pending'?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok');
+  el.append(h('button',{class:'tool-h',onclick:()=>{if(!S.opts.details)return;el._auto=2;open.has(p.id)?open.delete(p.id):open.add(p.id);fillTool(el,el._p)}},
+    O.icon(m.ic),h('span',{class:'t'},m.t),h('span',{class:'sub grow'},m.s||''),stat,S.opts.details?O.icon('chevR','chev'):null));
+  const media=extractToolMedia(p);
+  if(media.length&&O.renderMediaCard){
+    const box=h('div',{style:{marginTop:'8px',display:'flex',flexDirection:'column',gap:'8px'}});
+    media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));
+    el.append(box);
+  }
+  if(isOpen)el.append(h('div',{class:'tool-b'},toolBody(p)))}
 async function openChild(sid){try{if(!O.child(sid)){const s=await api('GET','/session/'+sid);(S.childSessions=S.childSessions||{})[sid]=s}}catch{}trail.push(S.sid);await O.openSession(sid);bus.emit('session')}
-O.openChild=openChild;
 
 // ---- banners / dock ----
 function renderRevert(){const s=cur();revEl.textContent='';
   if(trail.length&&S.sid&&O.child(S.sid)){revEl.classList.remove('hide');revEl.append(h('div',{class:'card revert-banner',style:{display:'flex',alignItems:'center',gap:'10px'}},h('span',{class:'grow'},'Сессия субагента'),h('button',{class:'btn sm',onclick:()=>{const p=trail.pop();O.openSession(p)}},'Назад')));return}
-  if(s&&s.revert){revEl.classList.remove('hide');revEl.append(h('div',{class:'card revert-banner',style:{display:'flex',alignItems:'center',gap:'10px'}},h('span',{class:'revert-icon'},O.icon('undo')),h('span',{class:'grow',style:{color:'#ffffff'}},'Изменения отменены'),h('button',{class:'btn sm',onclick:doRedo},O.icon('redo'),'Вернуть')))}
+  if(s&&s.revert){revEl.classList.remove('hide');revEl.append(h('div',{class:'card revert-banner',style:{display:'flex',alignItems:'center',gap:'10px'}},h('span',{class:'revert-icon'},O.icon('undo')),h('span',{class:'grow',style:{color:'var(--fg)'}},'Изменения отменены'),h('button',{class:'btn sm',onclick:doRedo},O.icon('redo'),'Вернуть')))}
   else revEl.classList.add('hide')}
-function renderTodos(){const t=(S.todos[S.sid]||[]);todoEl.textContent='';
+let todoOpen=false;
+function renderTodos(){const t=(S.todos[S.sid]||[]).filter(x=>x.status!=='cancelled');todoEl.textContent='';
   if(!t.length||t.every(x=>x.status==='completed')){todoEl.classList.add('hide');return}
-  todoEl.classList.remove('hide');const done=t.filter(x=>x.status==='completed').length;
-  const list=h('div',{class:'hide',style:{marginTop:'6px'}},t.map(x=>h('div',{class:'todo-i'+(x.status==='completed'?' done':'')},O.icon(x.status==='completed'?'check':'chevR'),x.content)));
-  todoEl.append(h('div',{class:'card',style:{padding:'8px 12px'}},h('button',{style:{display:'flex',alignItems:'center',gap:'8px',width:'100%'},onclick:()=>list.classList.toggle('hide')},O.icon('list'),h('b',{class:'grow',style:{textAlign:'left'}},'Задачи '+done+'/'+t.length),O.icon('chevD')),list))}
-let mmTimer=null;
-let mmCollapsed=false;
-function renderMmProgress(){const r=O.mm.run;mmProgressEl.textContent='';
-  if(mmTimer){clearInterval(mmTimer);mmTimer=null}
-  if(!r){mmProgressEl.classList.add('hide');mmCollapsed=false;if(mmFloatBtn)mmFloatBtn.classList.add('hide');return}
-  const active=r.currentRole||r.phase;
-  if(!active){mmProgressEl.classList.add('hide');return}
-  const phase=r.phase||'role';
-  const phaseLabel={plan:'Планирование',role:'Работает роль',synth:'Синтез',idle:'Ожидание'}[phase]||phase;
-  const started=r.phaseStart||r.started||Date.now();
-  const elapsed=((Date.now()-started)/1000).toFixed(0);
-  // compact pill: always visible, tap toggles the detailed panel
-  const pill=h('button',{class:'mm-pill'+(mmCollapsed?'':' expanded'),id:'mm-pill',
-    title:mmCollapsed?O.tr('Show details','Показать подробности'):O.tr('Hide details','Свернуть'),
-    onclick:()=>{mmCollapsed=!mmCollapsed;renderMmProgress()}},
-    h('span',{class:'mm-pill-dot'+(r.paused?' paused':'')}),
-    h('span',{class:'mm-pill-role'},active),
-    h('span',{class:'mm-pill-time'},elapsed+'s'),
-    O.icon(mmCollapsed?'chevD':'chevR'));
-  mmFloatBtn.textContent='';
-  mmFloatBtn.append(pill);
-  mmFloatBtn.classList.remove('hide');
-  mmProgressEl.classList.toggle('hide',!!mmCollapsed);
-  mmProgressEl.classList.toggle('collapsed',!!mmCollapsed);
-  if(mmCollapsed){if(mmTimer){clearInterval(mmTimer);mmTimer=null}return}
-  mmProgressEl.append(h('div',{class:'mm-progress-bar'},
-    h('div',{class:'mm-progress-head'},
-      h('span',{class:'mm-progress-role'},active),
-      h('span',{class:'mm-progress-phase'},phaseLabel),
-      h('span',{class:'mm-progress-time'},elapsed+'s'),
-      h('button',{class:'ibtn s mm-graph-btn',title:O.tr('Agent graph','Граф агента'),onclick:e=>{e.stopPropagation();O.openMmGraph&&O.openMmGraph()}},O.icon('branch')),
-      h('button',{class:'ibtn s mm-graph-btn',title:O.tr('Export report','Экспорт отчёта'),onclick:e=>{e.stopPropagation();O.mmExportReport&&O.mmExportReport()}},O.icon('doc'))),
-    h('div',{class:'mm-progress-track'},
-      h('div',{class:'mm-progress-fill',style:{width:phase==='role'||phase==='synth'?'100%':'0%'}}))));
-  const ctrl=h('div',{style:{display:'flex',gap:'6px',flexWrap:'wrap',marginTop:'6px'}},
-    h('button',{class:'chip',onclick:()=>O.mmPause&&O.mmPause()},O.icon(r.paused?'play':'pause'),r.paused?O.tr('Resume','Продолжить'):O.tr('Pause','Пауза')),
-    h('button',{class:'chip',onclick:()=>O.mmStop&&O.mmStop()},O.icon('stop'),O.tr('Stop all','Стоп')));
-  (r.jobs||[]).forEach(j=>{
-    if(!j.role)return;
-    const st=j.state||'';
-    const done=st==='done'||(j.sid&&(!S.status[j.sid]||S.status[j.sid].type==='idle'));
-    const cur=r.currentRole&&(j.role.name===r.currentRole||j.role.name+' (retry)'===r.currentRole);
-    const col=j.role.color;
-    const ic=st==='stopped'?'stop':(j.role.icon||(done?'check':cur?'refresh':'dot'));
-    ctrl.append(h('button',{class:'chip',title:O.tr('Role actions','Действия с ролью'),
-      style:(cur?'border-color:var(--acc);color:var(--acc)':'')+(col?(';--role-color:'+col):''),
-      onclick:()=>O.mmRoleActions&&O.mmRoleActions(j)},
-      O.icon(ic),(j.role.name||'')));
-  });
-  mmProgressEl.append(ctrl);
-  if(!r.paused){
-    const timeEl=mmProgressEl.querySelector('.mm-progress-time');
-    const pillTime=mmFloatBtn.querySelector('.mm-pill-time');
-    mmTimer=setInterval(()=>{
-      if(!O.mm.run){clearInterval(mmTimer);mmTimer=null;return}
-      const sec=((Date.now()-started)/1000).toFixed(0)+'s';
-      if(timeEl&&timeEl.isConnected)timeEl.textContent=sec;
-      if(pillTime&&pillTime.isConnected)pillTime.textContent=sec;
-      else{clearInterval(mmTimer);mmTimer=null}
-    },1000);
-  }
-}
-
-// ---- conversation outline: jump to any of your prompts in a long chat ----
-O.openOutline=()=>{
-  if(!S.sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const list=O.visibleMsgs(S.sid).filter(m=>m.info.role==='user');
-  const body=h('div');
-  if(!list.length)body.append(h('div',{class:'note'},O.tr('No prompts yet','Запросов пока нет')));
-  list.forEach((m,i)=>{
-    const txt=msgText(m).replace(/\s+/g,' ').trim();
-    const t=m.info.time&&m.info.time.created?new Date(m.info.time.created).toLocaleTimeString().slice(0,5):'';
-    body.append(h('button',{class:'settings-row',onclick:()=>{s.close();O.jumpToMsg(m.info.id)}},
-      h('div',{class:'settings-row-icon'},h('b',{style:{fontSize:'12px'}},String(i+1))),
-      h('div',{class:'settings-row-text'},h('b',{style:{whiteSpace:'normal'}},txt.slice(0,90)||O.tr('(attachment)','(вложение)')),h('span',null,t))));
-  });
-  const s=O.sheet(O.tr('Conversation outline','Оглавление диалога'),body,{full:true});
-};
-// Scrolls to a message, inflating older chunks first when it is above the rendered window.
-O.jumpToMsg=mid=>{
-  let el=msgEls.get(mid),guard=0;
-  while(!el&&pendingHead.length&&guard++<200){
-    const start=Math.max(0,pendingHead.length-RENDER_CHUNK);
-    const chunk=pendingHead.splice(start);
-    const fr=document.createDocumentFragment();
-    const built=new Set();
-    chunk.forEach(m=>{
-      if(!m.parts.some(p=>showPart(m,p))&&!m.info.error)return;
-      if(m.info.role==='assistant'&&toolView()!=='cards'){
-        const host=turnHost(m);
-        // FIX (audit #2): reuse an existing turn card from another chunk — no duplicates
-        const exist=msgEls.get(host.info.id);
-        if(built.has(host.info.id)||exist){const he=exist||msgEls.get(host.info.id);if(he){msgEls.set(m.info.id,he);(he._tids||[]).forEach(id=>msgEls.set(id,he))}return}
-        const vm=mergedTurnMsg(host);
-        const el=buildMsg(vm);built.add(host.info.id);
-        el._tids=vm._ids||[host.info.id];
-        el._tids.forEach(id=>msgEls.set(id,el));
-        fr.append(el);
-      }else{const el=buildMsg(m);built.add(m.info.id);fr.append(el)}
-    });
-    const first=msgsEl.firstChild;
-    if(first)msgsEl.insertBefore(fr,first);else msgsEl.append(fr);
-    el=msgEls.get(mid);
-  }
-  if(!el){O.toast(O.tr('Message not found','Сообщение не найдено'),2000);return}
-  stick=false;jumpEl.classList.remove('hide');
-  suppressScroll=true;
-  el.scrollIntoView({block:'center'});
-  requestAnimationFrame(()=>{suppressScroll=false});
-  el.classList.add('msg-flash');setTimeout(()=>el.classList.remove('msg-flash'),1600);
-};
-// ---- context snapshot: what the model will actually receive on the next send ----
-O.openContextPreview=()=>{
-  const body=h('div');
-  const row=(icon,label,val)=>h('div',{class:'settings-row'},
-    h('div',{class:'settings-row-icon'},O.icon(icon)),
-    h('div',{class:'settings-row-text'},h('b',null,label),h('span',{style:{whiteSpace:'normal',wordBreak:'break-all'}},val)));
-  const ag=S.agents.find(a=>a.name===S.agent);
-  const mmA=O.mmActive&&O.mmActive();
-  body.append(h('div',{class:'settings-card'},
-    row('bot',O.tr('Mode / agent','Режим / агент'),mmA?(O.tr('Team: ','Команда: ')+mmA.name):(ag?ag.name:S.agent)),
-    row('cpu',O.tr('Model','Модель'),S.model?S.model.providerID+'/'+S.model.modelID:O.tr('not selected','не выбрана')),
-    row('folder',O.tr('Project','Проект'),O.projectOf&&O.projectOf(S.sid)?O.projectName(O.projectOf(S.sid)):O.tr('none','нет')),
-    row('folder',O.tr('Project folder','Папка проекта'),O.sessionDir?O.sessionDir(S.sid):(S.dir||'/root'))));
-  const caps=S.model&&O.modelCapsOf?O.modelCapsOf(S.model.providerID,S.model.modelID):null;
-  if(caps)body.append(h('div',{class:'settings-card'},
-    row('image',O.tr('Images','Изображения'),caps.images===true?O.tr('supported','поддерживаются'):caps.images===false?O.tr('not supported','не поддерживаются'):O.tr('unknown','неизвестно')),
-    row('terminal',O.tr('Tool calls','Вызовы инструментов'),caps.tools===true?O.tr('supported','поддерживаются'):caps.tools===false?O.tr('not supported','не поддерживаются'):O.tr('unknown','неизвестно'))));
-  const styleTxt=O.answerStyleText?O.answerStyleText():'';
-  const extras=[];
-  if(styleTxt)extras.push(O.tr('Answer style','Стиль ответа'));
-  if(O.dryRun&&O.dryRun())extras.push('Dry-run');
-  if(mmA&&mmA.memory!==false&&O.mmMemory(mmA))extras.push(O.tr('Team memory','Память команды'));
-  if(O.projectMemoryText&&O.projectMemoryText(S.sid))extras.push(O.tr('Project memory','Память проекта'));
-  if(extras.length)body.append(h('div',{class:'settings-card'},row('edit',O.tr('Extra instructions','Доп. инструкции'),extras.join(' · '))));
-  const used=mentions.filter(m=>ta.value.includes(m.tok));
-  if(used.length||atts.length){
-    const card=h('div',{class:'settings-card'});
-    used.forEach(m=>card.append(row('at',m.tok,(m.part&&m.part.source&&m.part.source.path)||O.tr('mention','упоминание'))));
-    atts.forEach(a=>card.append(row('paperclip',a.filename||'file',a.mime+' · ~'+Math.max(1,Math.round((a.url||'').length*0.75/1024))+' KB')));
-    body.append(h('div',{class:'grp'},O.tr('Attachments & mentions','Вложения и упоминания')),card);
-  }
-  const tok=S.sid&&O.calcSessionTokens?O.calcSessionTokens(S.sid):null;
-  if(tok&&tok.total)body.append(h('div',{class:'settings-card'},row('zap',O.tr('Session context','Контекст сессии'),O.fmtK(tok.total)+' tok'+(tok.pct!=null?' · '+tok.pct+'%':''))));
-  const rulesPath=(O.sessionDir?O.sessionDir(S.sid):S.dir||'/root')+'/AGENTS.md';
-  body.append(h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
-    const r=O.native.readText(rulesPath);
-    const ta2=h('textarea',{class:'mono',rows:16});ta2.value=r.ok?r.text:O.tr('(no rules file)','(файла правил нет)');ta2.readOnly=true;
-    O.sheet(O.tr('Rules the agent reads','Правила, которые читает агент'),ta2,{full:true});
-  }},O.icon('doc'),O.tr('Show AGENTS.md','Показать AGENTS.md')));
-  O.sheet(O.tr('Context snapshot','Снимок контекста'),body,{full:true});
-};
-// ---- crash recovery: an app kill mid-generation left the turn silent ----
-let recEl=null;
-const previousTurn=O.inflight?.();
-function renderRecovery(){
-  const host=statusEl.parentNode;
-  if(!recEl){recEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});host.insertBefore(recEl,statusEl)}
-  const fl=O.inflight&&O.inflight();
-  const st=fl&&S.status[fl.sid];
-  const busyNow=st&&st.type!=='idle';
-  const show=fl&&previousTurn&&fl.mid===previousTurn.mid&&fl.at===previousTurn.at&&fl.sid===S.sid&&!busyNow&&Date.now()-fl.at<86400000;
-  if(!show){recEl.classList.add('hide');recEl.textContent='';return}
-  recEl.classList.remove('hide');recEl.textContent='';
-  recEl.append(h('div',{class:'card',style:{display:'flex',alignItems:'center',gap:'8px',padding:'8px 12px'}},
-    O.icon('refresh'),
-    h('span',{class:'grow',style:{fontSize:'13px'}},O.tr('Request was interrupted by an app restart','Запрос прерван перезапуском приложения')),
-    fl.text?h('button',{class:'btn sm pri',onclick:()=>{const t=fl.text;O.clearInflight();renderRecovery();O.insertPrompt(t)}},O.tr('Edit and resend','Править и отправить')):null,
-    h('button',{class:'ibtn s',title:O.tr('Dismiss','Скрыть'),onclick:()=>{O.clearInflight();renderRecovery()}},O.icon('x'))));
-}
-// One status line that answers "what is happening right now": phase, current tool and elapsed time.
-let statusT=null,statusPhase='';
-function statusPhrase(){
-  const sid=S.sid;
-  const msgs=O.msgs(sid).list;
-  // last unfinished tool call wins: it is the most specific description of the current step
-  for(let i=msgs.length-1;i>=0&&i>msgs.length-12;i--){
-    const m=msgs[i];
-    for(let j=(m.parts||[]).length-1;j>=0;j--){
-      const p=m.parts[j];
-      if(p.type!=='tool'||!p.state||p.state.status!=='running')continue;
-      const inp=p.state.input||{};
-      const detail=p.tool==='bash'?String(inp.command||'').split('\n')[0]:String(inp.filePath||inp.path||inp.query||'');
-      return{tool:p.tool||'',detail:detail.slice(0,60)};
-    }
-  }
-  return null;
-}
-function renderStatus(){
-  const s=S.status[S.sid];
-  renderRecovery();
-  statusEl.textContent='';
-  if(!s||s.type==='idle'){statusEl.classList.add('hide');clearInterval(statusT);statusT=null;S._statusSince=0;return}
+  todoEl.classList.remove('hide');
+  const done=t.filter(x=>x.status==='completed').length;
+  const cur=t.find(x=>x.status==='in_progress')||t.find(x=>x.status!=='completed');
+  const list=h('ol',{class:'tk-list'},t.map(x=>h('li',{class:x.status==='completed'?'done':x===cur?'now':''},
+    h('i',null,x.status==='completed'?O.icon('check'):null),h('span',null,x.content))));
+  const card=h('div',{class:'tk'+(todoOpen?' open':'')});
+  const head=h('button',{class:'tk-head','aria-expanded':String(todoOpen),onclick:()=>{todoOpen=!todoOpen;card.classList.toggle('open',todoOpen);head.setAttribute('aria-expanded',String(todoOpen))}},
+    h('span',{class:'tk-ring',style:{'--p':Math.round(done/t.length*100)}},h('b',null,done+'/'+t.length)),
+    h('span',{class:'tk-t'},h('b',null,O.tr('Tasks','Задачи')),h('span',null,cur?cur.content:'')),
+    h('span',{class:'tk-chev'},O.icon('chevD')));
+  card.append(head,h('div',{class:'tk-wrap'},list));
+  todoEl.append(card)}
+function renderStatus(){const s=S.status[S.sid];
+  const lm=S.sid&&O.visibleMsgs(S.sid).slice(-1)[0];
+  const said=lm&&lm.info.role==='assistant'&&lm.parts.some(p=>p.type==='text'&&String(p.text||'').trim());
+  const retry=!!s&&s.type==='retry';
+  chatRoot&&chatRoot.classList.toggle('is-retry',retry);   // пока повторяем, строку «Думаю» не дублируем
+  statusEl.classList.toggle('is-card',retry);
+  if(!s||s.type==='idle'||(!retry&&said)){statusEl.classList.add('hide');statusEl.textContent='';statusEl._k='';return}
   statusEl.classList.remove('hide');
-  const ph=statusPhrase();
-  S._statusSince=(s.type==='retry'&&s.time&&s.time.start)||S._statusSince||Date.now();
-  const label=s.type==='retry'
-    ?O.tr('Retry #','Повтор №')+(s.attempt||1)+(s.message?': '+String(s.message).slice(0,60):'')
-    :(ph?(ph.tool+(ph.detail?': '+ph.detail:'')):O.tr('Thinking','Думает'));
-  const timeEl=h('span',{class:'status-time'},'0s');
-  const est=O.estimateTurn?O.estimateTurn():null;
-  statusEl.append(h('span',{class:'spin'}),h('span',{class:'status-label'},label),
-    est?h('span',{class:'mut s'},'~'+est+'s'):null,timeEl);
-  clearInterval(statusT);
-  statusT=setInterval(()=>{
-    if(!statusEl.isConnected||!statusEl.classList.contains('hide')){
-      if(!statusEl.isConnected){clearInterval(statusT);statusT=null;return}
-    }
-    const el=statusEl.querySelector('.status-time');
-    if(!el){clearInterval(statusT);statusT=null;return}
-    el.textContent=Math.floor((Date.now()-S._statusSince)/1000)+'s';
-    // the tool can change while we tick; refresh the label without rebuilding the row
-    const ph2=statusPhrase();
-    const lab=statusEl.querySelector('.status-label');
-    if(lab&&ph2)lab.textContent=ph2.tool+(ph2.detail?': '+ph2.detail:'');
-  },1000);
-}
-// Many parallel permission requests used to render as N full cards and cover the whole chat.
-// Above one request they collapse into a single scrollable stack; this Set keeps the expanded ids.
-const permOpen=new Set();
-let permStackTouched=false;
+  const key=retry?'r'+s.attempt+'|'+(s.message||''):'typing';
+  if(statusEl._k===key)return;statusEl._k=key;statusEl.textContent='';
+  if(!retry){statusEl.append(typingBubble());return}
+  const why=O.humanError(s.message),sid=S.sid;
+  statusEl.append(h('div',{class:'retry-card'},
+    h('div',{class:'rc-head'},h('span',{class:'rc-ic'},O.icon('alert')),h('div',{class:'rc-t'},h('b',null,why.title),h('span',null,why.detail))),
+    h('div',{class:'rc-foot'},h('span',{class:'rc-n'},h('span',{class:'spin'}),O.tr('Retry ','Повтор ')+s.attempt),
+      h('button',{class:'btn sm',onclick:async()=>{try{await api('POST','/session/'+sid+'/abort',{})}catch(e){O.toast(e.message)}}},O.tr('Stop','Остановить')),
+      h('button',{class:'btn sm pri',onclick:async()=>{try{await api('POST','/session/'+sid+'/abort',{})}catch(e){}O.openModels()}},O.tr('Another model','Другая модель')))))}
+const askCache=new Map();
 function renderDock(){dockEl.textContent='';
-  for(const id of [...permOpen])if(!S.perms.some(x=>x.id===id))permOpen.delete(id);
   const curPerms=S.perms.filter(p=>p.sessionID===S.sid);
   const curQuestions=S.questions.filter(q=>q.sessionID===S.sid);
-  const total=curPerms.length+curQuestions.length;
-  if(total>1){
-    if(curPerms.length&&!permOpen.size&&!permStackTouched)permOpen.add(curPerms[0].id);
-    const items=h('div',{class:'hud-dock-body dock-stack-body'});
-    curPerms.forEach(p=>items.append(permCard(p,true)));
-    curQuestions.forEach(q=>items.append(questionCard(q)));
-    const counts={};curPerms.forEach(p=>{const t=p.title||'?';counts[t]=(counts[t]||0)+1});
-    const summary=Object.keys(counts).slice(0,3).map(t=>counts[t]>1?counts[t]+'× '+t:t).join(' · ');
-    dockEl.append(h('div',{class:'hud-dock-card dock-stack'},
-      h('div',{class:'hud-dock-header'},
-        h('div',{class:'hud-dock-header-left'},
-          h('div',{class:'badge-icon',style:{background:'rgba(245,158,11,0.15)',color:'#fbbf24'}},O.icon('shield')),
-          h('b',null,O.tr('Permission requests','Запросы разрешений')),
-          h('span',{class:'dock-stack-count'},String(total))),
-        h('span',{class:'mut dock-stack-sum',title:summary},summary||'')),
-      items));
-  }else{
-    curPerms.forEach(p=>dockEl.append(permCard(p)));
-    curQuestions.forEach(q=>dockEl.append(questionCard(q)));
-  }
+  curPerms.forEach(p=>dockEl.append(permCard(p)));
+  // окно вопроса переиспользуется, чтобы выбранные ответы не слетали при обновлениях
+  for(const id of askCache.keys())if(!S.questions.some(q=>q.id===id))askCache.delete(id);
+  curQuestions.forEach(q=>{if(!askCache.has(q.id))askCache.set(q.id,questionCard(q));dockEl.append(askCache.get(q.id))});
   const other=S.perms.filter(p=>p.sessionID!==S.sid)[0]||S.questions.filter(q=>q.sessionID!==S.sid)[0];
   if(other)dockEl.append(h('button',{class:'hud-dock-card',style:{padding:'12px 16px',display:'flex',alignItems:'center',gap:'10px',textAlign:'left',cursor:'pointer'},onclick:()=>O.openSession(other.sessionID)},O.icon('alert','warn'),h('b',null,'Другая сессия ждёт вас')));
   if(chatRoot){chatRoot.classList.toggle('dock-active',curPerms.length>0||curQuestions.length>0)}
   O.updateBadges&&O.updateBadges()}
-function permCard(p,stacked){const btns=[];
+function permCard(p){const btns=[];
   const reply=async r=>{btns.forEach(b=>b.disabled=true);try{await O.replyPermission(p,r)}catch(e){btns.forEach(b=>b.disabled=false);O.toast(e.message)}};
-  btns.push(h('button',{class:'btn-dock-skip',style:{color:'#f87171'},onclick:()=>reply('reject')},O.tr('Reject','Отклонить')),
-            h('button',{class:'btn-dock-skip',onclick:()=>reply('once')},O.tr('Once','Разрешить раз')),
-            h('button',{class:'btn-dock-submit',onclick:()=>reply('always')},O.tr('Always','Всегда')));
+  const kind=String(p.permission||p.type||p.title||'').toLowerCase();
+  const K=/bash|shell|command/.test(kind)?['terminal',O.tr('Run a command?','Выполнить команду?')]
+    :/edit|write|patch/.test(kind)?['edit',O.tr('Change a file?','Изменить файл?')]
+    :/webfetch|web|fetch/.test(kind)?['globe',O.tr('Open a link?','Открыть ссылку?')]
+    :/external|directory|read/.test(kind)?['folder',O.tr('Open a folder?','Открыть папку?')]
+    :['shield',O.tr('Allow this action?','Разрешить действие?')];
+  const b=(cls,label,r,ic)=>{const x=h('button',{class:cls,onclick:()=>reply(r)},ic?O.icon(ic):null,h('span',null,label));btns.push(x);return x};
   const diff=p.metadata&&typeof p.metadata.diff==='string'?p.metadata.diff:'';
-  const pats=p.patterns||[];
-  const detail=h('div',{class:'hud-dock-body'},
-      h('div',{style:{fontSize:'14px',fontWeight:'600',color:'#ffffff',marginBottom:'4px'}},p.title),
-      pats.length?h('div',{class:'mono s mut',style:{background:'#141416',padding:'8px 10px',borderRadius:'10px',wordBreak:'break-all'}},pats.join('\n')):null,
-      diff?h('details',{style:{marginTop:'6px'}},h('summary',{class:'s'},'Показать изменения'),O.unifiedEl(diff)):null);
-  const footer=h('div',{class:'hud-dock-footer'},btns);
-  if(!stacked)return h('div',{class:'hud-dock-card'},
-    h('div',{class:'hud-dock-header'},
-      h('div',{class:'hud-dock-header-left'},
-        h('div',{class:'badge-icon',style:{background:'rgba(245,158,11,0.15)',color:'#fbbf24'}},O.icon('shield')),
-        h('b',null,O.tr('Permission Request','Запрос разрешения'))),
-      h('span',{class:'mut',style:{fontSize:'11.5px',background:'rgba(255,255,255,0.06)',padding:'3px 8px',borderRadius:'999px'}},p.title)),
-    detail,footer);
-  const isOpen=permOpen.has(p.id);
-  return h('div',{class:'dock-perm-item'+(isOpen?' open':'')},
-    h('button',{class:'dock-perm-head',onclick:()=>{
-      permStackTouched=true;
-      if(permOpen.has(p.id))permOpen.delete(p.id);else permOpen.add(p.id);
-      renderDock()}},
-      h('span',{class:'dock-perm-dot'}),
-      h('div',{class:'dock-perm-title'},h('b',null,p.title),pats.length?h('span',{class:'dock-perm-meta'},String(pats.length)):null),
-      O.icon('chevD')),
-    isOpen?detail:null,
-    footer);
+  const what=p.patterns.length?p.patterns.join('\n'):p.title;
+  return h('div',{class:'hud-dock-card perm'},
+    h('div',{class:'perm-head'},
+      h('span',{class:'perm-ic'},O.icon(K[0])),
+      h('div',{class:'perm-t'},h('b',null,K[1]),h('span',null,(O.nick&&O.nick()?O.nick()+', ':'')+O.tr('Liry is waiting for your answer','Лири ждёт твоего ответа')))),
+    what?h('div',{class:'perm-cmd'+(K[0]==='terminal'?' sh':'')},what):null,
+    diff?h('details',{class:'perm-diff'},h('summary',null,O.tr('Show changes','Показать изменения')),O.unifiedEl(diff)):null,
+    b('perm-ok',O.tr('Allow once','Разрешить раз'),'once','check'),
+    h('div',{class:'perm-row'},
+      b('perm-no',O.tr('Reject','Отклонить'),'reject'),
+      b('perm-all',O.tr('Always allow','Разрешать всегда'),'always')));
 }
-const openedGraphRequests=new Set();
-function questionCard(q){const qs=q.questions||[];
-  if(qs.length===1&&qs[0].header==='OCM Graph'){
-    const open=()=>O.openGraphs(q);
-    if(!openedGraphRequests.has(q.id)){
-      openedGraphRequests.add(q.id);
-      requestAnimationFrame(()=>{if(S.sid===q.sessionID&&S.questions.some(x=>x.id===q.id))open()});
-    }
-    return h('div',{class:'hud-dock-card'},h('b',null,qs[0].question),h('div',{class:'hud-dock-footer'},
-      h('button',{class:'btn-dock-skip',onclick:async()=>{try{await api('POST','/question/'+q.id+'/reject',{});S.questions=S.questions.filter(x=>x.id!==q.id);renderDock()}catch(e){O.toast(e.message)}}},'Пропустить'),
-      h('button',{class:'btn-dock-submit',onclick:open},'Открыть схему')));
-  }
-  const sel=qs.map(()=>new Set());const custom=qs.map(()=>'');
+function questionCard(q){const qs=q.questions||[];const sel=qs.map(()=>new Set());const custom=qs.map(()=>'');
   qs.forEach((x,i)=>{
     if(Array.isArray(x.default))x.default.forEach(d=>sel[i].add(d));
     else if(typeof x.default==='string'&&x.default)sel[i].add(x.default);
@@ -2010,246 +760,306 @@ function questionCard(q){const qs=q.questions||[];
     }catch(e){O.toast(e.message)}
   };
   const rej=async()=>{try{await api('POST','/question/'+q.id+'/reject',{});S.questions=S.questions.filter(x=>x.id!==q.id);renderDock()}catch(e){O.toast(e.message)}};
-  const body=qs.map((x,i)=>{
+  // по одному вопросу на экране: точки сверху, «Дальше», в конце «Ответить»
+  let at=0;
+  const answered=k=>sel[k].size>0||!!custom[k].trim();
+  const pages=qs.map((x,i)=>{
     const isMulti=!!x.multiple;
-    const qBadge=qs.length>1?h('div',{class:'dock-q-num'},O.tr('Question','Вопрос')+' '+(i+1)+' / '+qs.length):null;
-    const opts=h('div',{class:'dock-opts-list'},(x.options||[]).map(o=>{
-      const isInit=sel[i].has(o.label);
-      const indicator=h('div',{class:'dock-opt-indicator'+(isMulti?' check':'')});
-      const b=h('button',{
-        class:'dock-opt-row'+(isMulti?' multiple':'')+(isInit?' on':''),
+    const opts=h('div',{class:'ask-opts',role:isMulti?'group':'radiogroup'},(x.options||[]).map(o=>
+      h('button',{type:'button',class:'ask-opt'+(isMulti?' multi':'')+(sel[i].has(o.label)?' on':''),role:isMulti?'checkbox':'radio','aria-checked':String(sel[i].has(o.label)),
         onclick:()=>{
-          if(isMulti){
-            sel[i].has(o.label)?sel[i].delete(o.label):sel[i].add(o.label);
-          }else{
-            sel[i].clear();
-            sel[i].add(o.label);
-          }
-          opts.querySelectorAll('.dock-opt-row').forEach((bb,k)=>bb.classList.toggle('on',sel[i].has(x.options[k].label)));
-        }
-      },
-      indicator,
-      h('div',{class:'dock-opt-content'},
-        h('span',{class:'dock-opt-label'},o.label),
-        o.description?h('span',{class:'dock-opt-desc'},o.description):null));
-      return b;
-    }));
-    const inp=x.custom===false?null:h('input',{
-      class:'dock-custom-inp',
-      placeholder:O.tr('Type your own answer...','Свой вариант ответа...'),
-      oninput:e=>{custom[i]=e.target.value},
-      onkeydown:e=>{if(e.key==='Enter'){e.preventDefault();send()}},
-      onfocus:e=>{setTimeout(()=>e.target.scrollIntoView({behavior:'smooth',block:'center'}),250)}
-    });
-    return h('div',{class:'dock-q-section'},
-      qBadge,
-      x.header?h('div',{class:'dock-q-header'},x.header):null,
-      h('div',{class:'dock-q-title'},x.question),
-      opts,
-      inp);
+          if(isMulti){sel[i].has(o.label)?sel[i].delete(o.label):sel[i].add(o.label)}
+          else{sel[i].clear();sel[i].add(o.label);custom[i]='';const c=pages[i].querySelector('.ask-inp');if(c)c.value=''}
+          paint()}},
+        h('i',null,O.icon('check')),
+        h('span',null,h('b',null,o.label),o.description?h('small',null,o.description):null))));
+    const inp=x.custom===false?null:h('input',{class:'ask-inp',type:'text',
+      placeholder:O.tr('Your own answer…','Свой вариант…'),
+      oninput:e=>{custom[i]=e.target.value;if(!isMulti&&e.target.value.trim())sel[i].clear();paint()},
+      onkeydown:e=>{if(e.key==='Enter'){e.preventDefault();step()}},
+      onfocus:e=>{setTimeout(()=>e.target.scrollIntoView({block:'nearest'}),250)}});
+    return h('div',{class:'ask-page'},
+      x.header?h('div',{class:'ask-kicker'},x.header):null,
+      h('div',{class:'ask-q'},x.question),
+      isMulti?h('div',{class:'ask-hint'},O.tr('You can pick several','Можно выбрать несколько')):null,
+      opts,inp);
   });
-  return h('div',{class:'hud-dock-card'},
-    h('div',{class:'hud-dock-header'},
-      h('div',{class:'hud-dock-header-left'},
-        h('div',{class:'badge-icon'},O.icon('help')),
-        h('b',null,O.tr('OpenCode asks','OpenCode спрашивает'))),
-      h('span',{class:'mut',style:{fontSize:'11.5px',background:'rgba(255,255,255,0.06)',padding:'3px 8px',borderRadius:'999px'}},
-        qs.length>1?(qs.length+' '+O.tr('questions','вопроса')):(O.tr('Action needed','Требуется выбор')))),
-    h('div',{class:'hud-dock-body'},body),
-    h('div',{class:'hud-dock-footer'},
-      h('button',{class:'btn-dock-skip',onclick:rej},O.tr('Skip','Пропустить')),
-      h('button',{class:'btn-dock-submit',onclick:send},O.icon('send'),O.tr('Send reply','Отправить ответ'))));
+  const step=()=>{if(!answered(at)){O.toast(O.tr('Pick an option or type an answer','Выбери вариант или напиши ответ'));return}
+    if(at<qs.length-1){at++;paint()}else send()};
+  const dots=h('div',{class:'ask-dots'},qs.map((_,k)=>h('button',{type:'button','aria-label':O.tr('Question ','Вопрос ')+(k+1),onclick:()=>{at=k;paint()}})));
+  const next=h('button',{type:'button',class:'ask-btn pri',onclick:step});
+  function paint(){
+    pages.forEach((pg,k)=>{pg.hidden=k!==at;
+      pg.querySelectorAll('.ask-opt').forEach((b,n)=>{const on=sel[k].has(qs[k].options[n].label);b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on))})});
+    [...dots.children].forEach((d,k)=>{d.className=k===at?'on':answered(k)?'done':''});
+    next.textContent=at<qs.length-1?O.tr('Next','Дальше'):O.tr('Answer','Ответить');
+    next.classList.toggle('off',!answered(at));
+  }
+  paint();
+  return h('div',{class:'ask'},
+    h('div',{class:'ask-head'},
+      h('span',{class:'ask-ava'},O.icon('help')),
+      h('b',null,O.tr('Liry asks','Лири спрашивает')),
+      qs.length>1?dots:null),
+    h('div',{class:'ask-body'},pages),
+    h('div',{class:'ask-foot'},
+      h('button',{type:'button',class:'ask-btn',onclick:rej},O.tr('Skip','Пропустить')),
+      next));
 }
 
 // ---- composer ----
 let quotaModalOpen=false;
-// The quota popup was removed on purpose: it covered the chat right when the user needed to read
-// the error. Quota problems are still explained inline in the message error box (quotaHint) and
-// by the classified error actions, so nothing is silently lost.
-O.showQuotaAccountModal=msg=>{};
-O.showQuotaAccountSheet=msg=>{
+O.showQuotaAccountModal=msg=>{
   if(quotaModalOpen)return;
   quotaModalOpen=true;
-  const content=h('div',{style:{textAlign:'center',padding:'16px 8px 8px'}},
-    h('div',{style:{display:'flex',justifyContent:'center',marginBottom:'10px'}},O.icon('zap')),
-    h('b',{style:{fontSize:'17px',display:'block',marginBottom:'8px'}},O.tr('Free Quota Limit Reached','Лимит бесплатной квоты исчерпан')),
-    h('p',{class:'mut',style:{fontSize:'13.5px',lineHeight:'1.5',margin:'0 0 18px',textAlign:'center'}},
-      S.account?.email?O.tr('Check your provider limit or choose an available model.','Проверьте лимит у провайдера или выберите доступную модель.'):O.tr(
-        'You are currently using shared guest quota without an account. Sign in with Google or GitHub to receive your personal free OpenCode quota, or add your own provider API key.',
-        'Вы используете общую квоту без авторизации, которая временно исчерпана.\n\nВойдите через Google или GitHub, чтобы получить персональную бесплатную квоту OpenCode, либо подключите собственный API ключ.'
-      )
+  const content=h('div',{class:'quota-compact'},
+    h('div',{class:'quota-compact-badge'},O.icon('zap'),h('span',null,O.tr('Quota limit','Лимит квоты'))),
+    h('p',{class:'mut',style:{fontSize:'12.5px',lineHeight:'1.45',margin:'0 0 12px',textAlign:'center'}},
+      O.tr('Pick another model or add your own API key.','Выберите другую модель или добавьте свой API-ключ.')
     ),
-    msg?h('details',null,h('summary',null,O.tr('Error details','Подробности ошибки')),h('pre',{style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},String(msg).slice(0,1500))):null,
-    h('button',{class:'btn pri wide',onclick:()=>{s.close();O.openModels()}},O.tr('Choose model','Выбрать модель')),
-    !S.account?.email?h('button',{class:'btn wide',style:{marginBottom:'10px'},onclick:()=>{s.close();O.openAccount()}},O.icon('user'),O.tr('Sign in with Google / GitHub','Войти через Google / GitHub')):null,
-    h('button',{class:'btn wide',style:{marginBottom:'10px'},onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Connect own API key','Подключить свой API ключ')),
-    h('button',{class:'btn wide',onclick:()=>s.close()},O.tr('Later','Позже'))
+    h('button',{class:'btn pri wide',style:{marginBottom:'8px'},onclick:()=>{s.close();O.openModels()}},O.icon('cpu'),O.tr('Choose model','Выбрать модель')),
+    h('button',{class:'btn wide',onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Add API key','Свой API-ключ'))
   );
-  const s=O.sheet(O.tr('OpenCode Quota','Квота OpenCode'),content,{hud:true,onClose:()=>{quotaModalOpen=false}});
+  const s=O.sheet(O.tr('Limit reached','Лимит исчерпан'),content,{hud:true,onClose:()=>{quotaModalOpen=false}});
 };
 
-const quotaHint=()=>S.account&&S.account.email
-  ?'Квота этой модели исчерпана. Перезапустите сервер (Настройки → Совместимость), выберите другую модель или подключите свой ключ: Настройки → Модели → Подключить провайдера'
-  :'Квота исчерпана. Войдите в аккаунт opencode (Google/GitHub): Настройки → Аккаунт opencode — или подключите свой ключ: Настройки → Модели → Подключить провайдера';
-function onMic(){
-  // Single entry point: call.js owns engine choice, biasing and the fallback chain.
-  if(O.voiceDictate){O.voiceDictate();return}
-  const lang=O.store.get('lang','ru')==='en'?'en-US':'ru-RU';
-  if(window.OC&&window.OC.startVoiceInput)window.OC.startVoiceInput(lang);
-}
-function updateMemChip(){
-  if(!memChip)return;
-  const pid=O.projectOf?O.projectOf(S.sid):'';
-  memChip.classList.toggle('hide',!pid);
-  if(!pid)return;
-  const tree=O.projectTree?O.projectTree(pid):null;
-  const sp=memChip.querySelector('span');
-  if(sp)sp.textContent=tree?String(tree.count):'—';
-  memChip.classList.toggle('on',!!(tree&&Date.now()-tree.at<10*60*1000));
-  memChip.title=tree?(O.tr('Project memory: ','Память проекта: ')+tree.count+' '+O.tr('entries','записей')+' · '+O.ago(tree.at)):O.tr('Project memory is not built yet','Память проекта ещё не собрана');
-}
+const quotaHint=()=>'Квота этой модели исчерпана. Выберите другую модель или подключите свой ключ: Настройки → Модели → Подключить провайдера';
+let voiceOv=null;
+O.openVoiceModal=function(opts){
+  opts=opts||{};
+  if(voiceOv)return;
+  const lang=O.store.get('lang','ru')==='en'?'en':'ru';
+  if(O.playSfx)O.playSfx('voice-start');
+
+  let finalText='',rafId=null,timerId=null,stream=null,audioCtx=null,rec=null;
+  let closing=false,smoothRms=0,targetRms=0;
+  const t0=Date.now();
+  const BAR_COUNT=24;
+  const history=new Array(BAR_COUNT).fill(0);
+  const bars=[];
+  const waveBox=h('div',{class:'voice-wave-box'});
+  for(let i=0;i<BAR_COUNT;i++){
+    const b=h('span',{class:'voice-bar',style:{height:'6px'}});
+    bars.push(b);waveBox.append(b);
+  }
+  const timerEl=h('span',{class:'voice-timer'},'0:00');
+  const transEl=h('div',{class:'voice-transcript empty'},O.tr('Speak now…','Говорите…'));
+  const hasNativeVoice=Boolean(window.OC&&window.OC.startVoiceInput&&!opts.demo);
+
+  const renderBarsFromLevel=lvl=>{
+    // Symmetric rolling energy meter: real sound moves the bars; silence stays flat calm
+    const mid=Math.floor(BAR_COUNT/2);
+    for(let i=0;i<mid-1;i++){
+      history[i]=history[i+1];
+      history[BAR_COUNT-1-i]=history[BAR_COUNT-2-i];
+    }
+    history[mid-1]=lvl;
+    history[mid]=lvl;
+    for(let i=0;i<BAR_COUNT;i++){
+      const env=0.35+0.65*Math.sin(((i+0.5)/BAR_COUNT)*Math.PI);
+      const v=Math.max(0,Math.min(1,history[i]*env));
+      const px=Math.round(6+v*50);
+      bars[i].style.height=px+'px';
+      bars[i].classList.toggle('loud',v>0.38);
+    }
+  };
+
+  const closeWith=(mode)=>{
+    if(closing)return;
+    closing=true;
+    const txt=(finalText||'').trim();
+    if(O.playSfx)O.playSfx(mode==='send'?'send':'voice-stop');
+    if(rafId){cancelAnimationFrame(rafId);rafId=null;}
+    if(timerId){clearInterval(timerId);timerId=null;}
+    if(rec){try{rec.stop()}catch(_){};rec=null;}
+    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+    if(audioCtx){try{audioCtx.close()}catch(_){};audioCtx=null;}
+    if(hasNativeVoice){
+      try{
+        if(mode==='cancel'&&window.OC.cancelVoiceInput)window.OC.cancelVoiceInput();
+        else if(window.OC.stopVoiceInput)window.OC.stopVoiceInput();
+      }catch(_){}
+    }
+    const ov=voiceOv;
+    const finish=()=>{
+      if(ov){ov.remove();if(voiceOv===ov)voiceOv=null;}
+      if(mode==='cancel'||!txt)return;
+      ta.value=(ta.value?ta.value+' ':'')+txt;
+      onInput();
+      if(mode==='send')onSend();
+      else ta.focus();
+    };
+    if(ov){
+      ov.classList.remove('open');
+      ov.classList.add(mode==='send'?'sending':'closing');
+      setTimeout(finish, mode==='send'?280:230);
+    }else{
+      finish();
+    }
+  };
+
+  const card=h('div',{class:'voice-modal-card',onclick:e=>e.stopPropagation()},
+    h('div',{class:'voice-head'},
+      h('div',{class:'voice-live-pill'},h('span',{class:'voice-rec-dot'}),h('span',null,O.tr('Voice input','Голосовой ввод'))),
+      timerEl),
+    waveBox,
+    transEl,
+    h('div',{class:'voice-actions'},
+      h('button',{class:'voice-btn-cancel',type:'button',onclick:()=>closeWith('cancel')},O.tr('Cancel','Отмена')),
+      h('button',{class:'voice-btn-send',type:'button',title:O.tr('Send','Отправить'),onclick:()=>closeWith('send')},O.icon('send')),
+      h('button',{class:'voice-btn-insert',type:'button',onclick:()=>closeWith('insert')},O.tr('Insert','В текст'))));
+  voiceOv=h('div',{class:'voice-ov',onclick:()=>closeWith('cancel')},card);
+  document.body.append(voiceOv);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{if(voiceOv)voiceOv.classList.add('open');}));
+
+  timerId=setInterval(()=>{
+    const sec=Math.floor((Date.now()-t0)/1000);
+    timerEl.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+  },250);
+
+  // Bind Android headless SpeechRecognizer events (once)
+  if(!O._voiceEventsBound&&O.on){
+    O._voiceEventsBound=true;
+    O.on('voice_rms',d=>{if(O._onVoiceRms)O._onVoiceRms(d)});
+    O.on('voice_partial',d=>{if(O._onVoicePartial)O._onVoicePartial(d)});
+    O.on('voice',d=>{if(O._onVoiceFinal)O._onVoiceFinal(d)});
+    O.on('voice_error',d=>{if(O._onVoiceError)O._onVoiceError(d)});
+  }
+  O._onVoiceRms=d=>{
+    if(!voiceOv||closing)return;
+    const raw=d&&typeof d.level==='number'?d.level:0;
+    // Slight noise gate so room silence stays flat at 0
+    targetRms=raw<0.08?0:Math.min(1,(raw-0.08)/0.85);
+  };
+  O._onVoicePartial=d=>{
+    if(!voiceOv||closing||!d||!d.text)return;
+    finalText=String(d.text).trim();
+    transEl.classList.toggle('empty',!finalText);
+    transEl.textContent=finalText||O.tr('Speak now…','Говорите…');
+  };
+  O._onVoiceFinal=d=>{
+    if(!voiceOv||closing||!d||!d.text)return;
+    finalText=String(d.text).trim();
+    transEl.classList.toggle('empty',!finalText);
+    transEl.textContent=finalText||O.tr('Speak now…','Говорите…');
+  };
+  O._onVoiceError=d=>{
+    if(!voiceOv||closing)return;
+    targetRms=0;
+    if(d&&d.message&&!finalText){
+      transEl.classList.add('empty');
+      transEl.textContent=d.message;
+    }
+  };
+
+  if(hasNativeVoice){
+    // Pure Android headless SpeechRecognizer — NO popup dialog, NO getUserMedia mic conflict!
+    let frameTick=0;
+    const loop=()=>{
+      if(!voiceOv||closing)return;
+      smoothRms=smoothRms*0.62+targetRms*0.38;
+      // Decay softly between RMS callbacks
+      targetRms*=0.90;
+      frameTick++;
+      if(frameTick%2===0)renderBarsFromLevel(smoothRms);
+      rafId=requestAnimationFrame(loop);
+    };
+    loop();
+    try{window.OC.startVoiceInput(lang)}catch(e){
+      transEl.textContent=O.tr('Voice input unavailable','Голосовой ввод недоступен');
+    }
+  }else{
+    // Web/Desktop: real AudioContext mic AnalyserNode (zero fake bouncing when quiet!)
+    if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&!opts.demo){
+      navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{
+        if(!voiceOv||closing){s.getTracks().forEach(t=>t.stop());return}
+        stream=s;
+        const AC=window.AudioContext||window.webkitAudioContext;
+        audioCtx=new AC();
+        const src=audioCtx.createMediaStreamSource(s);
+        const an=audioCtx.createAnalyser();an.fftSize=64;an.smoothingTimeConstant=0.68;
+        src.connect(an);
+        const data=new Uint8Array(an.frequencyBinCount);
+        const tick=()=>{
+          if(!voiceOv||closing)return;
+          an.getByteFrequencyData(data);
+          for(let i=0;i<BAR_COUNT;i++){
+            const raw=(data[i%data.length]||0)/255;
+            const v=raw<0.06?0:Math.min(1,(raw-0.06)/0.85);
+            const px=Math.round(6+v*50);
+            bars[i].style.height=px+'px';
+            bars[i].classList.toggle('loud',v>0.38);
+          }
+          rafId=requestAnimationFrame(tick);
+        };
+        tick();
+      }).catch(()=>{
+        transEl.textContent=O.tr('No microphone access','Нет доступа к микрофону');
+      });
+    }
+    const SpeechRec=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(SpeechRec&&!opts.demo){
+      try{
+        rec=new SpeechRec();
+        rec.lang=lang==='en'?'en-US':'ru-RU';
+        rec.interimResults=true;
+        rec.continuous=true;
+        rec.onresult=e=>{
+          let str='';
+          for(let k=0;k<e.results.length;k++)str+=e.results[k][0].transcript+' ';
+          finalText=str.trim();
+          transEl.classList.toggle('empty',!finalText);
+          transEl.textContent=finalText||O.tr('Speak now…','Говорите…');
+        };
+        rec.start();
+      }catch(_){}
+    }
+  }
+  if(opts.sampleText){
+    finalText=opts.sampleText;
+    transEl.classList.remove('empty');
+    transEl.textContent=opts.sampleText;
+  }
+};
+function onMic(){O.openVoiceModal()}
 function updateChips(){
-  updateMemChip();
   const m=S.model,mi=m&&O.modelInfo(m.providerID,m.modelID);
   const ag=S.agents.find(a=>a.name===S.agent);
-  const mmA=O.mmActive&&O.mmActive();
-  const agName=mmA?mmA.name:(ag?ag.name:(S.agent||'Build'));
+  const agName=ag?ag.name:(S.agent||'Build');
   const spanAg=agentChip.querySelector('span');
-  if(spanAg){spanAg.textContent=agName.charAt(0).toUpperCase()+agName.slice(1);
-    agentChip.classList.toggle('mm-on',!!mmA)}
+  if(spanAg)spanAg.textContent=agName.charAt(0).toUpperCase()+agName.slice(1);
   let mName=O.tr('Select model','Выбрать модель');
   if(mi)mName=mi.name||m.modelID;
   else if(m)mName=m.modelID;
   const spanMo=modelChip.querySelector('span');
   if(spanMo)spanMo.textContent=mName;
   const mk=m?(m.providerID+'/'+m.modelID):'';
-  const hasT2i=Boolean(mi&&O.isT2IModel&&O.isT2IModel(mi));
-  const pureT2i=Boolean(mi&&O.isPureT2IModel&&O.isPureT2IModel(mi));
-  if(mk!==lastModelKey){lastModelKey=mk;t2iOn=pureT2i}
-  if(t2iChip){
-    t2iChip.classList.toggle('hide',!hasT2i);
-    t2iChip.classList.toggle('on',hasT2i&&t2iOn);
-  }
-  if(modelChip){
-    const prof=Object.keys(O.modelProfiles()).find(k=>{
-      const p=O.modelProfile(k);return p&&m&&p.main===(m.providerID+'/'+m.modelID);
-    });
-    modelChip.classList.toggle('has-profile',!!prof);
-    modelChip.classList.toggle('fast-on',!!(O.fastMode&&O.fastMode()));
-    modelChip.title=O.fastMode&&O.fastMode()?O.tr('Fast mode','Быстрый режим'):(prof?(O.tr('Profile: ','Профиль: ')+prof):'');
-  }
-  // Swipe the model chip left/right to cycle models: no need to open the full list.
-  if(modelChip&&!modelChip._swipe){
-    modelChip._swipe=1;
-    O.swipe(modelChip,d=>{
-      if(d==='left')O.cycleModel(1);
-      else if(d==='right')O.cycleModel(-1);
-    },{threshold:36});
-  }
-  // long-press on the model chip: quick profile switching without opening the whole list
-  // Long-press on the model chip: reasoning effort ladder first (the most used control),
-  // then profiles and folder management.
-  if(modelChip&&!modelChip._profLp){
-    modelChip._profLp=1;
-    O.longPress(modelChip,()=>{
-      const levels=O.effortLevels?O.effortLevels():['low','medium','high'];
-      const cur=O.currentEffort?O.currentEffort():'';
-      const eff=levels.map(v=>({
-        label:O.effortLabel?O.effortLabel(v):v,
-        sub:v===cur?O.tr('current','выбрано'):'',
-        icon:v===cur?'check':'dot',
-        fn:()=>O.setEffort(v)
-      }));
-      eff.push({label:O.tr('Default','По умолчанию'),sub:cur?'':O.tr('current','выбрано'),icon:cur?'dots':'check',fn:()=>O.setEffort('')});
-      const names=Object.keys(O.modelProfiles());
-      O.actions((O.modelInfo&&S.model&&O.modelInfo(S.model.providerID,S.model.modelID)||{}).name||O.tr('Model','Модель'),[
-        ...eff,
-        names.length?{label:O.tr('Profiles…','Профили…'),icon:'star',fn:()=>{
-          O.actions(O.tr('Model profiles','Профили моделей'),names.map(n=>({label:n,icon:'star',fn:()=>O.applyModelProfile(n)})).concat([{label:O.tr('Manage folders & profiles…','Папки и профили…'),icon:'sliders',fn:()=>O.openModelFolders()}]));
-        }}:null,
-        {label:O.tr('Manage folders & profiles…','Папки и профили…'),icon:'sliders',fn:()=>O.openModelFolders()},
-        {label:O.tr('All models','Все модели'),icon:'cpu',fn:()=>O.openModels()}
-      ].filter(Boolean));
-    });
-  }
-  // Zen IP chip lives between the model chip and the mic; visible only for OpenCode Zen models.
-  const zenBtn=comp&&comp.querySelector('.zen-ip-btn');
-  if(zenBtn)zenBtn.classList.toggle('hide',!(m&&m.providerID==='opencode'));
-  const nokey=!m&&!S.offline&&S.up;
+  lastModelKey=mk;
+  const nokey=!m&&S.up;
   nokeyEl.classList.toggle('hide',!nokey);
-  ta.disabled=!!S.offline&&!S.up;
-  ta.placeholder=ta.disabled?(O.tr('Offline — reading cached chats','Офлайн — чтение кэшированных чатов'))
-    :(hasT2i&&t2iOn?O.tr('Describe image to generate...','Опишите изображение для генерации...'):O.tr('Chat with OpenCode...','Чат с OpenCode...'));
+  ta.disabled=!S.up;
+  if(ta.disabled){
+    ta.placeholder=O.tr('Waiting for the local runtime...','Ожидание локального сервера...');
+  }else{
+    ta.placeholder=O.tr('Message Liry…','Сообщение Лири…');
+  }
   updateSend();
 }
-let sendKey='';
 function updateSend(){
-  const b=busy(),has=!!ta.value.trim()||!!atts.length;
-  // the button only has three states: do not rebuild its icon on every keystroke
-  const key=(b?'b':'i')+(has?'h':'n');
-  if(key!==sendKey){
-    sendKey=key;
-    sendBtn.className=b&&!has?'stop':(has?'ready':'');
-    sendBtn.textContent='';
-    sendBtn.append(O.icon(b&&!has?'stop':(b&&has?'plus':'send')));
-    sendBtn.disabled=!b&&!has;
-    sendBtn.title='';
-  }
-}
-function renderQueueBar(){
-  let bar=comp&&comp.querySelector('.queue-bar');
-  const items=O.promptQueue?O.promptQueue(S.sid):[];
-  if(!items.length){if(bar)bar.remove();return}
-  if(!bar){bar=h('div',{class:'queue-bar'});comp.querySelector('.cbox').prepend(bar)}
-  bar.textContent='';
-  bar.append(h('span',{class:'mut s'},O.tr('Queued: ','В очереди: ')+items.length));
-  items.slice(0,3).forEach((it,i)=>bar.append(h('span',{class:'chip',title:O.tr('Take back to the input','Забрать в поле ввода')},
-    h('span',{class:'media-clip',style:{maxWidth:'140px'}},it.text),
-    h('button',{class:'chip-x',onclick:e=>{
-      e.stopPropagation();
-      // ✕ puts the text back into the composer instead of destroying it
-      const cur=ta.value||'';
-      ta.value=cur?(it.text+'\n'+cur):it.text;
-      O.removeQueued(S.sid,i);
-      onInput();autosize();ta.focus();
-      O.toast(O.tr('Back in the input','Вернул в поле ввода'),1400);
-    }},O.icon('x')))));
-  // send everything now, without waiting for the current turn to finish
-  bar.append(h('button',{class:'chip queue-now',title:O.tr('Send the queue now','Отправить очередь сейчас'),
-    onclick:()=>O.flushQueue&&O.flushQueue()},
-    O.icon('send'),h('span',null,O.tr('Now','Сейчас'))));
+  const b=busy(),has=!!ta.value.trim()||!!atts.length||!!pathAtts.length;
+  sendBtn.className=b&&!has?'stop':(has?'ready':'');
+  sendBtn.textContent='';
+  sendBtn.append(O.icon(b&&!has?'stop':'send'));
+  sendBtn.disabled=!b&&!has;
 }
 function autosize(){
-  // JUMP FIX: height='auto' collapsed the composer for a frame on EVERY keystroke — the chat
-  // above bounced while typing. Modern WebView supports field-sizing:content (pure CSS growth,
-  // zero JS layout thrash). Fallback: measure via a hidden clone, write height once if changed.
-  if(CSS.supports('field-sizing','content')){ta.style.height='';return}
-  let probe=ta._probe;
-  if(!probe){
-    probe=ta._probe=document.createElement('textarea');
-    probe.tabIndex=-1;probe.setAttribute('aria-hidden','true');
-    probe.style.cssText='position:absolute;visibility:hidden;pointer-events:none;left:-9999px;top:0;overflow:hidden;';
-    document.body.append(probe);
-  }
-  // getComputedStyle + 13 style writes on every keystroke forced a style recalc per key:
-  // the probe only needs them when the font size, theme or width actually changed.
-  const sig=(S.opts.fs||14)+'|'+(S.opts.theme||'')+'|'+ta.offsetWidth;
-  if(probe._sig!==sig){
-    probe._sig=sig;
-    const cs=getComputedStyle(ta);
-    ['font','fontFamily','fontSize','fontWeight','lineHeight','letterSpacing','padding','border','boxSizing','width','whiteSpace','wordWrap','wordBreak'].forEach(k=>{probe.style[k]=cs[k]});
-  }
-  if(probe._v!==ta.value){probe._v=ta.value;probe.value=ta.value+'\u200b'}
-  const want=Math.min(Math.max(probe.scrollHeight,34),180);
-  if(ta.offsetHeight!==want){ta.style.height=want+'px';if(stick)scrollEnd()}
+  ta.style.height='auto';
+  ta.style.height=Math.min(ta.scrollHeight,180)+'px';
 }
 const BUILTINS=[
-  {n:'imagine',get d(){return O.tr('Generate image in chat (T2I)','Сгенерировать фото в чате (T2I)')},i:'image',run:arg=>{if(arg&&arg.trim())O.generateImagePrompt(arg.trim());else{ta.value='/imagine ';onInput();ta.focus()}}},
-  {n:'new',d:'Начать новую сессию',i:'plus',run:()=>O.newSession()},
+ {n:'new',d:'Начать новую сессию',i:'plus',run:()=>O.newSession()},
  {n:'sessions',d:'Переключить сессию',i:'list',run:()=>O.openSessions()},
  {n:'models',d:'Выбрать модель',i:'cpu',run:()=>O.openModels()},
-  {n:'plan',d:'Пошаговый план задачи',i:'list',run:()=>O.openPlan()},
-  {n:'projects',d:'Проекты и сессии',i:'folder',run:()=>O.openSessions()},
  {n:'agents',d:'Выбрать агента',i:'bot',run:()=>O.openAgents()},
  {n:'widgets',d:'Интерактивные виджеты HUD',i:'sliders',run:()=>O.openWidgetsModal()},
  {n:'preview',d:'Веб-предпросмотр проекта',i:'globe',run:arg=>O.openPreview(arg)},
@@ -2259,235 +1069,22 @@ const BUILTINS=[
  {n:'undo',d:'Отменить последнее сообщение и его изменения файлов',i:'undo',run:()=>doUndo()},
  {n:'redo',d:'Вернуть отменённые изменения',i:'redo',run:()=>doRedo()},
  {n:'compact',d:'Сжать сессию, чтобы освободить контекст',i:'refresh',run:()=>doCompact()},
- {n:'style',d:'Стиль ответа (10 пресетов)',i:'edit',run:()=>O.openAnswerStyles()},
-  {n:'search',d:'Глобальный поиск',i:'search',run:()=>O.openGlobalSearch()},
- {n:'duel',d:'Дуэль: две модели отвечают, судья выбирает',i:'zap',run:arg=>O.openDuel&&O.openDuel(arg)},
- {n:'memory',d:'Персональная память: факты о вас',i:'memory',run:()=>O.openUserFacts&&O.openUserFacts()},
- {n:'template',d:'Шаблон проекта для этого чата',i:'doc',run:()=>O.openProjectTpls&&O.openProjectTpls(true)},
-  {n:'outline',d:'Оглавление диалога',i:'list',run:()=>O.openOutline()},
-  {n:'context',d:'Снимок контекста перед отправкой',i:'eye',run:()=>O.openContextPreview()},
- {n:'resources',d:'Монитор ресурсов',i:'cpu',run:()=>O.openResources()},
- {n:'calls',d:'История звонков',i:'wave',run:()=>O.openCallHistory()},
- {n:'tour',d:'Обучающий тур',i:'info',run:()=>O.openTour()},
- {n:'focus',d:'Фокус-режим: только чат',i:'eye',run:()=>O.setFocusMode(!O.focusMode())},
- {n:'fast',d:'Быстрый режим: mini-модель + минимум рассуждений',i:'zap',run:()=>O.setFastMode(!O.fastMode())},
- {n:'snippets',d:'Сниппеты промптов',i:'doc',run:()=>O.openSnippets()},
- {n:'health',d:'Проверка здоровья проекта',i:'shield',run:()=>O.projectHealth()},
- {n:'audit',d:'Аудит действий агента',i:'list',run:()=>O.openAgentAudit()},
- {n:'env',d:'.env менеджер',i:'key',run:()=>O.openEnvManager()},
- {n:'gallery',d:'Галерея медиа',i:'image',run:()=>O.openMediaGallery()},
- {n:'ribbon',d:'Лента медиа этой сессии',i:'film',run:()=>O.openSessionRibbon&&O.openSessionRibbon()},
- {n:'lamp',d:'Ночная лампа: тёплый фильтр для чтения',i:'bulb',run:()=>O.setNightLamp(!O.nightLamp())},
- {n:'toc',d:'ИИ-оглавление сессии с якорями',i:'list',run:()=>O.openAiToc&&O.openAiToc()},
- {n:'summary',d:'Саммари длинной сессии',i:'doc',run:()=>O.openSessionSummary&&O.openSessionSummary()},
- {n:'branches',d:'Ветки диалога',i:'branch',run:()=>O.openBranchTree()},
  {n:'share',d:'Поделиться сессией',i:'share',run:()=>doShare()},
  {n:'unshare',d:'Отключить шаринг',i:'share',run:()=>doUnshare()},
  {n:'export',d:'Экспорт диалога в Markdown',i:'down',run:()=>doExport()},
  {n:'themes',d:'Сменить тему',i:'palette',run:()=>O.openThemes()},
  {n:'thinking',d:'Показать или скрыть размышления',i:'bulb',run:()=>{S.opts.thinking=!S.opts.thinking;O.saveOpts();renderAll()}},
- {n:'details',d:'Вид команд: свёрнутые пачки → авто → карточки',i:'code',run:()=>{const order=['fold','auto','cards'];const nxt=order[(order.indexOf(toolView())+1)%order.length];S.opts.toolView=nxt;O.saveOpts();O.toast(nxt==='fold'?O.tr('Commands: folded packs','Команды: свёрнутые пачки'):nxt==='auto'?O.tr('Commands: live pack opens itself','Команды: активная пачка раскрывается сама'):O.tr('Commands: classic cards','Команды: классические карточки'),1800);renderAll()}},
+ {n:'details',d:'Раскрыть или закрепить детали инструментов',i:'code',run:()=>{S.opts.details=!S.opts.details;O.saveOpts();renderAll()}},
+ {n:'connectors',d:'Коннекторы: GitHub, Magnific, Meshy и другие',i:'plug',run:()=>O.openConnectors&&O.openConnectors()},
  {n:'status',d:'Серверы MCP, LSP и плагины',i:'server',run:()=>O.openStatus()},
  {n:'files',d:'Файлы проекта',i:'folder',run:()=>O.setTab('files')},
+ {n:'terminal',d:'Терминал',i:'terminal',run:()=>O.setTab('term')},
  {n:'settings',d:'Настройки приложения',i:'sliders',run:()=>O.openSettings()},
  {n:'help',d:'Что я умею',i:'info',run:()=>O.openHelp()},
  {n:'exit',d:'Свернуть приложение (сервер продолжает работать)',i:'out',run:()=>OC.minimize()}];
 async function sess(){if(S.sid)return S.sid;const s=await O.newSession();return s.id}
-function resolveT2iEndpoint(){
-  const cfg=O.readCfgObj?O.readCfgObj():{provider:{}};
-  let authObj={};
-  try{
-    const ar=O.native&&O.native.readText?O.native.readText('/root/.local/share/opencode/auth.json'):null;
-    if(ar&&ar.ok&&ar.text)authObj=JSON.parse(ar.text||'{}')||{};
-  }catch(_){}
-  const KNOWN_URLS={
-    openai:'https://api.openai.com/v1',
-    openrouter:'https://openrouter.ai/api/v1',
-    xai:'https://api.x.ai/v1',
-    togetherai:'https://api.together.xyz/v1',
-    fireworks:'https://api.fireworks.ai/inference/v1'
-  };
-  const lookup=(pid,mid)=>{
-    if(!pid||!mid)return null;
-    const cp=(cfg.provider&&cfg.provider[pid])||{};
-    const mp=(S.providers||[]).find(p=>p.id===pid)||{};
-    const rawUrl=(cp.options&&cp.options.baseURL)||(mp.options&&mp.options.baseURL)||mp.api||KNOWN_URLS[pid]||'';
-    const baseURL=String(rawUrl||'').trim().replace(/\/+$/,'');
-    if(!baseURL)return null;
-    const rawKey=(cp.options&&cp.options.apiKey)||(mp.options&&mp.options.apiKey)||(authObj[pid]&&(authObj[pid].key||authObj[pid].access||authObj[pid].token))||'';
-    const headers=Object.assign({},(mp.options&&mp.options.headers)||{},(cp.options&&cp.options.headers)||{});
-    return{providerID:pid,modelID:mid,baseURL,apiKey:String(rawKey||''),headers};
-  };
-  if(S.model){
-    const curEp=lookup(S.model.providerID,S.model.modelID);
-    if(curEp)return curEp;
-  }
-  for(const [pid,pdef] of Object.entries(cfg.provider||{})){
-    const mods=pdef&&pdef.models?Object.entries(pdef.models):[];
-    for(const [mid,mdef] of mods){
-      if(O.isT2IModel&&O.isT2IModel(Object.assign({id:mid},mdef||{}))){
-        const ep=lookup(pid,mid);if(ep)return ep;
-      }
-    }
-  }
-  return null;
-}
-function parseT2iImages(data){
-  const imgs=[];let text='';
-  const seen=new Set();
-  const add=src=>{
-    const s=String(src||'').trim();if(!s||seen.has(s))return;
-    seen.add(s);imgs.push(s);
-  };
-  if(!data||typeof data!=='object')return{imgs,text};
-  if(Array.isArray(data.data)){
-    data.data.forEach(it=>{
-      if(!it)return;
-      if(it.b64_json)add('data:image/png;base64,'+it.b64_json);
-      else if(it.url)add(it.url);
-    });
-  }
-  if(data.url)add(data.url);
-  if(data.image)add(typeof data.image==='string'&&!data.image.startsWith('http')&&!data.image.startsWith('data:')?('data:image/png;base64,'+data.image):data.image);
-  if(Array.isArray(data.images)){
-    data.images.forEach(it=>{
-      if(typeof it==='string')add(it);
-      else if(it&&it.b64_json)add('data:image/png;base64,'+it.b64_json);
-      else if(it&&((it.image_url&&it.image_url.url)||it.url))add((it.image_url&&it.image_url.url)||it.url);
-    });
-  }
-  const msg=data.choices&&data.choices[0]&&data.choices[0].message;
-  if(msg){
-    if(Array.isArray(msg.images)){
-      msg.images.forEach(it=>{
-        if(typeof it==='string')add(it);
-        else if(it&&it.b64_json)add('data:image/png;base64,'+it.b64_json);
-        else if(it&&((it.image_url&&it.image_url.url)||it.url))add((it.image_url&&it.image_url.url)||it.url);
-      });
-    }
-    if(Array.isArray(msg.content)){
-      msg.content.forEach(c=>{
-        if(!c)return;
-        if(c.type==='image_url'&&c.image_url&&c.image_url.url)add(c.image_url.url);
-        else if(c.type==='image'&&(c.url||c.data))add(c.url||('data:'+(c.mime_type||'image/png')+';base64,'+c.data));
-        else if(c.type==='text'&&c.text)text+=(text?'\n':'')+c.text;
-      });
-    }else if(typeof msg.content==='string'){
-      let cleaned=msg.content;
-      const b64Re=/!\[[^\]]*\]\((data:image\/[^)\s]+)\)|(data:image\/[a-zA-Z0-9+]+;base64,[A-Za-z0-9+/=]+)/g;
-      let m;
-      while((m=b64Re.exec(msg.content))!==null){add(m[1]||m[2]);cleaned=cleaned.replace(m[0],'')}
-      const mdUrlRe=/!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/g;
-      while((m=mdUrlRe.exec(msg.content))!==null){add(m[1]);cleaned=cleaned.replace(m[0],'')}
-      const bareUrlRe=/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|webp|gif|avif)(?:\?[^\s"'<>]*)?/gi;
-      while((m=bareUrlRe.exec(cleaned))!==null){add(m[0])}
-      text=cleaned.trim();
-    }
-  }
-  return{imgs,text};
-}
-O.generateImagePrompt=async(promptText)=>{
-  const prompt=String(promptText||'').trim();
-  if(!prompt)return;
-  const ep=resolveT2iEndpoint();
-  if(!ep){
-    O.toast(O.tr('Connect a Custom API / OpenAI-compatible provider with a T2I model first','Сначала подключите Custom API провайдер с T2I-моделью'),4000);
-    if(O.openConnect)O.openConnect();
-    return;
-  }
-  let sid;
-  try{sid=await sess()}catch(e){O.toast(e.message||'Session error');return}
-  const uid=O.mid(),amid=O.mid();
-  const userM=O.upsertMsg({id:uid,sessionID:sid,role:'user',time:{created:Date.now()},agent:S.agent,model:{providerID:ep.providerID,modelID:ep.modelID}});
-  userM.local=true;
-  userM.parts=[{id:'prt_u_'+uid,sessionID:sid,messageID:uid,type:'text',text:prompt}];
-  bus.emit('msg',sid,userM);
-  const assistM=O.upsertMsg({id:amid,sessionID:sid,role:'assistant',time:{created:Date.now()},agent:S.agent,providerID:ep.providerID,modelID:ep.modelID});
-  assistM.local=true;
-  assistM.parts=[{id:'prt_a_wait_'+amid,sessionID:sid,messageID:amid,type:'text',text:O.tr('_Generating image via '+ep.modelID+'..._','_Генерирую фото через '+ep.modelID+'..._')}];
-  bus.emit('msg',sid,assistM);scrollEnd(true);
-  const base=ep.baseURL;
-  const vBase=/\/v\d+(?:alpha|beta)?(?:\/openai)?$/i.test(base)?base:(base+'/v1');
-  const imgEp=vBase+'/images/generations';
-  const chatEp=vBase+'/chat/completions';
-  const hdrs=Object.assign({'Content-Type':'application/json'},ep.headers||{});
-  if(ep.apiKey&&ep.apiKey!=='sk-local')hdrs['Authorization']='Bearer '+ep.apiKey;
-  const isQuotaErr=(status,msg)=>status===429||/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|balance|funds|\b429\b/i.test(String(msg||''));
-  const callApiOnce=async()=>{
-    let lastStatus=0,lastMsg='';
-    let r=await O.extFetch(imgEp,{method:'POST',headers:hdrs,body:{model:ep.modelID,prompt,n:1,response_format:'b64_json'},timeout:95000});
-    if(!r.ok&&r.status===400&&/response_format/i.test(r.text||'')){
-      r=await O.extFetch(imgEp,{method:'POST',headers:hdrs,body:{model:ep.modelID,prompt,n:1},timeout:95000});
-    }
-    if(r.ok){
-      const parsed=parseT2iImages(r.data);
-      if(parsed.imgs.length)return parsed;
-    }else{
-      lastStatus=r.status;
-      lastMsg=(r.data&&r.data.error&&r.data.error.message)||(r.data&&r.data.message)||r.text||('HTTP '+r.status);
-      if(lastStatus===401||lastStatus===403||isQuotaErr(lastStatus,lastMsg))throw Object.assign(new Error(lastMsg),{status:lastStatus});
-    }
-    let rc=await O.extFetch(chatEp,{method:'POST',headers:hdrs,body:{model:ep.modelID,messages:[{role:'user',content:prompt}],modalities:['image','text']},timeout:95000});
-    if(!rc.ok&&rc.status===400&&/modalit/i.test(rc.text||'')){
-      rc=await O.extFetch(chatEp,{method:'POST',headers:hdrs,body:{model:ep.modelID,messages:[{role:'user',content:prompt}]},timeout:95000});
-    }
-    if(rc.ok){
-      const parsed=parseT2iImages(rc.data);
-      if(parsed.imgs.length)return parsed;
-      throw new Error(parsed.text||O.tr('Model returned text without an image','Модель вернула ответ без изображения'));
-    }
-    const cMsg=(rc.data&&rc.data.error&&rc.data.error.message)||(rc.data&&rc.data.message)||rc.text||lastMsg||('HTTP '+(rc.status||lastStatus));
-    throw Object.assign(new Error(cMsg),{status:rc.status||lastStatus});
-  };
-  try{
-    let result;
-    try{
-      result=await callApiOnce();
-    }catch(e){
-      const wst=O.native&&O.native.warpStatus?O.native.warpStatus():{};
-      const zen=!O.isZenQuotaModel||O.isZenQuotaModel({providerID:ep.providerID,modelID:ep.modelID,name:ep.modelID});
-      if(isQuotaErr(e.status,e.message)&&zen&&wst.autoRotate&&(wst.enabled||wst.autoFallback)&&O.native&&O.native.warpRotate){
-        O.toast(O.tr('Quota limit reached — rotating WARP IP...','Лимит квоты — меняем IP через WARP...'),3200);
-        await new Promise(resolve=>{
-          let waiter;
-          const tm=setTimeout(()=>{if(warpWaiter===waiter)warpWaiter=null;resolve()},25000);
-          waiter=()=>{clearTimeout(tm);if(warpWaiter===waiter)warpWaiter=null;resolve()};
-          warpWaiter=waiter;
-          O.native.warpRotate('');
-        });
-        result=await callApiOnce();
-      }else throw e;
-    }
-    const parts=[];
-    if(result.text)parts.push({id:'prt_t_'+amid,sessionID:sid,messageID:amid,type:'text',text:result.text});
-    for(let i=0;i<result.imgs.length;i++){
-      const rawSrc=result.imgs[i];
-      const fname='t2i_'+Date.now()+'_'+(i+1)+'.png';
-      let finalUrl=rawSrc,finalName=fname;
-      if(O.native&&O.native.cacheMedia){
-        const cached=await O.native.cacheMedia(rawSrc,fname);
-        if(cached&&cached.ok&&cached.url){finalUrl=cached.url;finalName=cached.name||fname}
-      }
-      parts.push({id:'prt_img_'+amid+'_'+i,sessionID:sid,messageID:amid,type:'file',mime:'image/png',url:finalUrl,filename:finalName,description:prompt});
-    }
-    assistM.info.time={created:assistM.info.time.created,completed:Date.now()};
-    assistM.parts=parts;
-    bus.emit('msg',sid,assistM);scrollEnd(true);
-    if(O.saveSessionMsgs)O.saveSessionMsgs(sid);
-  }catch(e){
-    assistM.info.time={created:assistM.info.time.created,completed:Date.now()};
-    assistM.parts=[{id:'prt_err_'+amid,sessionID:sid,messageID:amid,type:'text',text:'**T2I Error:** '+String(e.message||'Request failed')}];
-    bus.emit('msg',sid,assistM);
-    if(isQuotaErr(e.status,e.message)){
-      O.notifyLimit(O.tr('Limit Reached','Лимит исчерпан'),O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'));
-      O.showQuotaAccountModal(e.message);
-    }else{
-      O.toast(e.message||'T2I error',4000);
-    }
-  }
-};
 async function doInit(){if(!S.model)return O.openConnect();try{const sid=await sess();api('POST','/session/'+sid+'/init',{messageID:O.mid(),providerID:S.model.providerID,modelID:S.model.modelID},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}}
-async function doUndo(){const l=O.visibleMsgs(S.sid||'').filter(m=>m.info.role==='user');if(!l.length)return O.toast('Нечего отменять');revertTo(l[l.length-1])}
+async function doUndo(){const l=O.visibleMsgs(S.sid||'').filter(m=>m.info.role==='user'&&!m.info.img);if(!l.length)return O.toast('Нечего отменять');revertTo(l[l.length-1])}
 async function doRedo(){try{await api('POST','/session/'+S.sid+'/unrevert',{})}catch(e){O.toast(e.message)}}
 async function doCompact(){if(!S.sid||!S.model)return;try{await api('POST','/session/'+S.sid+'/summarize',{providerID:S.model.providerID,modelID:S.model.modelID},{timeout:600000});O.toast('Сессия сжата')}catch(e){O.toast(e.message)}}
 async function doShare(){try{const s=await api('POST','/session/'+S.sid+'/share',{});const u=s.share&&s.share.url;if(u){O.native.copy(u);O.native.share(u)}}catch(e){O.toast(e.message)}}
@@ -2498,20 +1095,7 @@ function hidePop(){popEl.classList.add('hide');popEl.textContent=''}
 function showPop(items){popEl.textContent='';if(!items.length){hidePop();return}popEl.classList.remove('hide');
   items.slice(0,40).forEach(it=>popEl.append(h('button',{class:'it',style:{width:'100%',textAlign:'left'},onclick:it.pick},it.icon?it.icon:null,h('b',null,it.t),h('span',{class:'d grow'},it.d||''))))}
 let atTimer;
-let draftTimer;
-let draftSid=null;
-// Guard: while the async draft restore is loading, empty renders must not overwrite the stored draft.
-let draftRestoring=false;
-function saveDraftNow(){
-  if(!S.sid||draftRestoring)return;
-  if(O.setDraftEx)O.setDraftEx(S.sid,{atts:atts.slice(0,8),mentions:mentions.slice(0,20)});
-}
-function draftEx(){return{atts:atts.slice(0,8),mentions:mentions.slice(0,20)}}
-let composerFrame=0;
-function onInput(){
-  if(!composerFrame)composerFrame=requestAnimationFrame(()=>{composerFrame=0;autosize();updateSend()});
-  const v=ta.value,pos=ta.selectionStart||0,before=v.slice(0,pos),sid=S.sid;
-  if(sid){clearTimeout(draftTimer);draftTimer=setTimeout(()=>{if(S.sid===sid){O.setDraft(sid,v);saveDraftNow()}},300)}
+function onInput(){autosize();updateSend();const v=ta.value,pos=ta.selectionStart||0,before=v.slice(0,pos);
   const sm=/^\/(\S*)$/.exec(before);
   if(sm){const q=sm[1].toLowerCase();
     const srv=(S.commands||[]).filter(c=>!BUILTINS.some(b=>b.n===c.name)).map(c=>({t:'/'+c.name,d:c.description||'Пользовательская команда',icon:O.icon('slash'),f:c.name,pick:()=>{ta.value='/'+c.name+' ';ta.focus();onInput()}}));
@@ -2521,20 +1105,16 @@ function onInput(){
   if(am){const q=am[1];clearTimeout(atTimer);atTimer=setTimeout(async()=>{
     const ags=O.subagents().filter(a=>a.name.startsWith(q)).map(a=>({t:'@'+a.name,d:a.description||'Субагент',icon:O.icon('bot'),pick:()=>insertMention('@'+a.name,{type:'agent',name:a.name},pos-q.length-1,pos)}));
     let files=[];try{files=await api('GET','/find/file?query='+encodeURIComponent(q)+'&limit=30')}catch{}
-    const fi=(files||[]).map(f=>{const dir=f.endsWith('/');return{t:O.basename(f),d:f,icon:O.fileIcon(O.basename(f),dir),pick:()=>insertMention('@'+f,{type:'file',mime:dir?'application/x-directory':'text/plain',url:(O.mediaUrl?O.mediaUrl(S.dir+'/'+f.replace(/\/$/,'')):('file://'+S.dir+'/'+f.replace(/\/$/,''))),filename:O.basename(f),source:{type:'file',path:S.dir+'/'+f.replace(/\/$/,''),text:{value:'@'+f,start:0,end:0}}},pos-q.length-1,pos)}});
+    const fi=(files||[]).map(f=>{const dir=f.endsWith('/');return{t:O.basename(f),d:f,icon:O.fileIcon(O.basename(f),dir),pick:()=>insertMention('@'+f,{type:'file',mime:dir?'application/x-directory':'text/plain',url:'file://'+S.dir+'/'+f.replace(/\/$/,''),filename:O.basename(f),source:{type:'file',path:S.dir+'/'+f.replace(/\/$/,''),text:{value:'@'+f,start:0,end:0}}},pos-q.length-1,pos)}});
     if(ta.value.slice(0,pos)===before)showPop([...ags,...fi])},160);return}
   hidePop()}
 O.subagents=()=>(S.agents||[]).filter(a=>a.mode==='subagent'||a.mode==='all');
 function insertMention(tok,part,from,to){ta.value=ta.value.slice(0,from)+tok+' '+ta.value.slice(to);const p=from+tok.length+1;ta.setSelectionRange(p,p);mentions.push({tok,part});hidePop();ta.focus();onInput()}
 O.addMention=(path,isDir)=>{const rel=O.rel(path);const tok='@'+rel;const abs=path.startsWith('/')?path:S.dir+'/'+path;
-  ta.value=(ta.value?ta.value+' ':'')+tok+' ';mentions.push({tok,part:{type:'file',mime:isDir?'application/x-directory':'text/plain',url:(O.mediaUrl?O.mediaUrl(abs):('file://'+abs)),filename:O.basename(path),source:{type:'file',path:abs,text:{value:tok,start:0,end:0}}}});O.setTab('chat');ta.focus();onInput()};
-O.insertText=t=>{ta.value=t;onInput();ta.focus()};
-function onFiles(){const files=[...fileIn.files];fileIn.value='';for(const f of files){
-  const mi=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
-  if(!(f.type||'').startsWith('text/')&&mi&&mi.attachment===false){O.toast('Эта модель не принимает вложения');continue}
-  if(f.size>8e6){O.toast(f.name+' слишком большой (макс. 8 МБ)');continue}
-  const r=new FileReader();r.onload=()=>{atts.push({type:'file',mime:f.type||'application/octet-stream',filename:f.name,url:r.result});renderAtts()};r.readAsDataURL(f)}}
-// Accepts [{mime,filename,data}] from the native share intent and turns them into attachments.
+  ta.value=(ta.value?ta.value+' ':'')+tok+' ';mentions.push({tok,part:{type:'file',mime:isDir?'application/x-directory':'text/plain',url:'file://'+abs,filename:O.basename(path),source:{type:'file',path:abs,text:{value:tok,start:0,end:0}}}});O.setTab('chat');ta.focus();onInput()};
+const PATH_HEAD='Attached files (paths on the phone, content not included):';
+const PATH_RE=/\n*Attached files \(paths on the phone[^)]*\):\n((?:- [^\n]+\n?)+)/;
+// Вложения из системного «Поделиться» (native share): [{mime,filename,data(base64)}]
 O.chatAttach=list=>{
   const mi=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
   (list||[]).slice(0,8).forEach(f=>{
@@ -2543,251 +1123,186 @@ O.chatAttach=list=>{
     if(!mime.startsWith('text/')&&!mime.startsWith('image/')&&mime!=='application/pdf'&&mi&&mi.attachment===false){
       O.toast(O.tr('This model does not accept attachments','Эта модель не принимает вложения'));return;
     }
-    atts.push({type:'file',mime,filename:f.filename||'shared',url:'data:'+mime+';base64,'+f.data});
+    const a={type:'file',mime,filename:f.filename||'shared',url:'data:'+mime+';base64,'+f.data};
+    Object.defineProperty(a,'seq',{value:attSeq++});atts.push(a);
   });
-  renderAtts();
+  renderAtts();O.setTab('chat');
 };
-// Vision attachments (already-shaped file parts with data URLs) from the file viewer / analysis.
-O.chatAttachVision=list=>{
-  (list||[]).slice(0,4).forEach(a=>{if(a&&a.url)atts.push(Object.assign({mime:'application/octet-stream'},a))});
-  renderAtts();
-};
-function renderAtts(){attsEl.textContent='';attsEl.classList.toggle('hide',!atts.length);
-  atts.forEach((a,i)=>{
-    // tap the chip body → preview (013); long-press → OCR for images (014)
-    const chip=h('span',{class:'chip att-chip',onclick:e=>{if(e.target.closest('button'))return;O.previewAttachment&&O.previewAttachment(a)}},
-      a.mime.startsWith('image/')?h('img',{src:a.url,style:{height:'22px',borderRadius:'4px'}}):O.fileIcon(a.filename),
-      h('span',null,a.filename),
-      a._ocr?h('span',{class:'ocr-badge',title:O.tr('Text extracted','Текст извлечён')},O.icon('doc')):null,
-      h('button',{onclick:()=>{atts.splice(i,1);renderAtts();updateSend();saveDraftNow()}},O.icon('x')));
-    if(a.mime.startsWith('image/')&&window.OC&&OC.ocrImage){
-      O.longPress(chip,async()=>{
-        O.toast(O.tr('Reading text from image…','Читаю текст с картинки…'),1500);
-        const t=await O.ocrAttachment(a);
-        if(t){a._ocr=t;renderAtts();O.toast(O.tr('Text extracted — will ride along the prompt','Текст извлечён — добавится к запросу'),2200)}
-        else O.toast(O.tr('No text found','Текст не найден'),2000);
-      },550);
-    }
-    attsEl.append(chip);
+O.attachPath=(path,name,size)=>{if(!path)return;const abs=String(path).startsWith('/')?String(path):'/'+path;
+  if(pathAtts.some(a=>a.path===abs))return;
+  pathAtts.push({path:abs,name:name||O.basename(abs),size:size||null,seq:attSeq++});
+  renderAtts();updateSend();ta.focus()};
+const fmtSize=n=>{if(!n&&n!==0)return'';if(n<1024)return n+' Б';if(n<1048576)return (n/1024).toFixed(n<10240?1:0)+' КБ';return (n/1048576).toFixed(1)+' МБ'};
+const shortDir=p=>{const d=O.dirname(p).replace(/^\/storage\/emulated\/0/,'/sdcard').replace(/^\/root(?=\/|$)/,'~');
+  const parts=d.split('/').filter(Boolean);return d==='~'||d==='/'||(d.startsWith('~/')&&parts.length<=2)?d:'…/'+parts[parts.length-1]};
+const attMeta=(name,size,path)=>{const ext=(O.ext(name)||'файл').toUpperCase();
+  return [ext,fmtSize(size)||(path?shortDir(path):'')].filter(Boolean).join(' · ')};
+const attThumb=(name,src)=>{
+  const t=h('span',{class:'att-thumb'},O.fileBadge?O.fileBadge(name,false):O.fileIcon(name));
+  if(src){const img=h('img',{src,alt:'',loading:'lazy'});img.onerror=()=>img.remove();t.append(img)}
+  return t};
+O.renderUserText=(el,text)=>{
+  el.textContent='';const m=PATH_RE.exec(text||'');
+  if(!m){el.textContent=text||'';return}
+  const before=(text.slice(0,m.index)).trim();
+  if(before)el.append(h('div',{class:'att-text'},before));
+  const paths=m[1].split('\n').map(x=>x.replace(/^- /,'').trim()).filter(Boolean);
+  el.append(h('div',{class:'att-grid'+(paths.length===1?' single':'')},paths.map(pp=>{
+    const nm=O.basename(pp);
+    const isImg=/\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(nm);
+    return h('button',{class:'att-card',title:pp,onclick:()=>O.native.copy(pp)},
+      attThumb(nm,isImg&&O.resolveMediaUrl?O.resolveMediaUrl(pp):null),
+      h('span',{class:'att-txt'},h('b',null,nm),h('i',null,attMeta(nm,null,pp))))})) )};
+O.insertText=t=>{ta.value=t;onInput();ta.focus()};
+function onFiles(){const files=[...fileIn.files];fileIn.value='';for(const f of files){
+  const mi=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
+  if(!(f.type||'').startsWith('text/')&&mi&&mi.attachment===false){O.toast('Эта модель не принимает вложения');continue}
+  if(f.size>8e6){O.toast(f.name+' слишком большой (макс. 8 МБ)');continue}
+  const r=new FileReader();r.onload=()=>{const a={type:'file',mime:f.type||'application/octet-stream',filename:f.name,url:r.result};
+    Object.defineProperty(a,'size',{value:f.size});Object.defineProperty(a,'seq',{value:attSeq++});atts.push(a);renderAtts()};r.readAsDataURL(f)}}
+function renderAtts(){
+  const total=atts.length+pathAtts.length;
+  attsEl.textContent='';attsEl.classList.toggle('hide',!total);
+  if(!total){updateSend();return}
+  const scroll=h('div',{class:'atts-scroll'});
+  const item=(name,meta,src,onDel,title)=>h('span',{class:'att-item',title:title||name},
+    attThumb(name,src),
+    h('span',{class:'att-txt'},h('b',null,name),h('i',null,meta)),
+    h('button',{class:'att-del','aria-label':O.tr('Remove','Убрать'),onclick:onDel},O.icon('x')));
+  const merged=[...atts.map(a=>({a,path:false})),...pathAtts.map(a=>({a,path:true}))]
+    .sort((x,y)=>(x.a.seq||0)-(y.a.seq||0));
+  merged.forEach(({a,path})=>{
+    if(path)scroll.append(item(a.name,attMeta(a.name,a.size,a.path),
+      /\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(a.name)&&O.resolveMediaUrl?O.resolveMediaUrl(a.path):null,
+      ()=>{pathAtts=pathAtts.filter(x=>x!==a);renderAtts()},a.path));
+    else scroll.append(item(a.filename,attMeta(a.filename,a.size),
+      (a.mime||'').startsWith('image/')?a.url:null,
+      ()=>{atts=atts.filter(x=>x!==a);renderAtts()}));
   });
-  updateSend();saveDraftNow()}
-let sending=false;
-// modelOverride (audit #8): one-shot model for THIS send, no global mutation/timer race.
-async function onSend(modelOverride,fromQueue){
-  const sendModel=modelOverride||S.model;
-  // A double tap (or a queued click after a slow frame) must never send the prompt twice.
-  if(sending)return false;
-  if(busy()&&!ta.value.trim()&&!atts.length){
-    // Smart stop (47): abort, then the same button becomes "continue from the cut" via the bar.
-    try{await api('POST','/session/'+S.sid+'/abort',{});O.toast(O.tr('Stopped — «Continue» resumes from the cut','Остановлено — «Продолжить» доскажет с места обрыва'),2600)}catch(e){O.toast(e.message)}
-    return}
-  const text=ta.value.trim();
-  if(!text&&!atts.length){
+  attsEl.append(
+    h('div',{class:'atts-head'},h('span',null,O.tr('Attachments','Вложения')+' · '+total),
+      total>1?h('button',{class:'atts-clear',onclick:()=>{atts=[];pathAtts=[];renderAtts()}},O.tr('Clear all','Убрать все')):null),
+    scroll);
+  updateSend()}
 
-    return}
-  sending=true;
-  try{
-  if(O.native.haptic)O.native.haptic('light');
-  flyBubble(text);
-  const cm=/^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text);
-  if(cm){const b=BUILTINS.find(x=>x.n===cm[1]);if(b){clear();b.run(cm[2]);return}
-    const sc=(S.commands||[]).find(c=>c.name===cm[1]);
-    if(sc){if(!S.model)return O.openConnect();clear();try{const sid=await sess();O.maybeAutoTitle(sid,text);api('POST','/session/'+sid+'/command',{command:sc.name,arguments:cm[2]||'',agent:S.agent,model:modelStr()},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}return}}
-
-  if(!sendModel&&!O.mmActive()){O.toast('Подключите провайдера, чтобы выбрать модель');O.openConnect();return}
-  const curMi=sendModel&&O.modelInfo(sendModel.providerID,sendModel.modelID);
-  if(text&&!atts.length&&curMi&&((O.isPureT2IModel&&O.isPureT2IModel(curMi))||(O.isT2IModel&&O.isT2IModel(curMi)&&t2iOn))){
-    clear();await O.generateImagePrompt(text);return;
-  }
-  if(text.startsWith('!')){const cmd=text.slice(1).trim();
-    if(/^opencode(\s+tui)?\s*$/i.test(cmd)){O.toast('Приложение уже является интерфейсом OpenCode. TUI — во вкладке «Терминал» → Shell, агент — во вкладке «Чат»',6000);clear();return}
-    clear();try{const sid=await sess();O.maybeAutoTitle(sid,text);api('POST','/session/'+sid+'/shell',{agent:S.agent,model:S.model,command:cmd},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}return}
-  // (7) While the agent is busy a typed message goes to the queue instead of interrupting.
-  // FIX (queue never sent): a queued item arriving here while the session still looks busy
-  // used to be re-queued forever. fromQueue items always go straight to the model.
-  if(!fromQueue&&busy()&&(text||atts.length)&&O.enqueuePrompt&&S.sid){
-    O.enqueuePrompt(S.sid,text,draftEx());
-    clear();
-    O.toast(O.tr('Queued — will send when the agent finishes','В очереди — отправится, когда агент закончит'),2500);
+// «Лири печатает»: маленькое сообщение с тремя прыгающими точками, пропадает, когда начинается текст
+const typingBubble=()=>h('span',{class:'typing',role:'status','aria-label':O.tr('Liry is typing','Лири печатает')},h('i'),h('i'),h('i'));
+let pending=null,pendingEl=null;
+function hidePending(){if(pendingEl){pendingEl.remove();pendingEl=null}}
+function showPending(){hidePending();pendingEl=h('div',{class:'status-line pending-line'},typingBubble());msgsEl.append(pendingEl);scrollEnd(true)}
+async function onSend(opts){
+  const voice=Boolean(opts&&opts.voice);
+  if(pending)return false;
+  if(!busy()&&!ta.value.trim()&&!atts.length&&!pathAtts.length){
+    const box=O.$('#composer .cbox');
+    if(box){box.classList.remove('shake');void box.offsetWidth;box.classList.add('shake')}
+    if(O.playSfx)O.playSfx('error');
     return false;
   }
+  if(chatRoot&&chatRoot.classList.contains('is-empty')){
+    chatRoot.classList.add('chat-launching');
+    setTimeout(()=>chatRoot.classList.remove('chat-launching'),380);
+  }
+  if(sendBtn){sendBtn.classList.remove('pulse-send');void sendBtn.offsetWidth;sendBtn.classList.add('pulse-send')}
+  if(O.playSfx&&!voice)O.playSfx('send');
+  if(busy()&&!ta.value.trim()&&!atts.length&&!pathAtts.length){try{await api('POST','/session/'+S.sid+'/abort',{})}catch(e){O.toast(e.message)}return false}
+  const text=ta.value.trim();if(!text&&!atts.length&&!pathAtts.length)return false;
+  const cm=voice?null:/^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text);
+  if(cm){const b=BUILTINS.find(x=>x.n===cm[1]);if(b){clear();b.run(cm[2]);return}
+    const sc=(S.commands||[]).find(c=>c.name===cm[1]);
+    if(sc){if(!S.model)return O.openConnect();clear();try{const sid=await sess();api('POST','/session/'+sid+'/command',{command:sc.name,arguments:cm[2]||'',agent:S.agent,model:modelStr()},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}return}}
+
+  if(!S.up&&!(O.native.state()||{}).ready){O.toast(O.tr('The local server is still starting. Your message is kept.','Локальный сервер ещё запускается. Сообщение сохранено в поле ввода.'),4000);return false}
+  if(!S.model){O.toast('Подключите провайдера, чтобы выбрать модель');O.openConnect();return false}
+  if(!O.modelOnline({pid:S.model.providerID,mid:S.model.modelID})){
+    O.toast(O.tr('This model is offline. Select another one.','Модель недоступна. Выберите другую.'));
+    O.openModels();return false;
+  }
+  if(!voice&&text.startsWith('!')){const cmd=text.slice(1).trim();
+    if(/^opencode(\s+tui)?\s*$/i.test(cmd)){O.toast('Приложение уже является интерфейсом OpenCode. TUI — во вкладке «Терминал» → Shell, агент — во вкладке «Чат»',6000);clear();return}
+    clear();try{const sid=await sess();api('POST','/session/'+sid+'/shell',{agent:S.agent,model:S.model,command:cmd},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}return}
+  if(O.imggen.isSelected()){
+    if(voice){O.toast(O.tr('Image models do not work in voice chat','Картиночная модель не работает в голосовом чате'));return false}
+    const photos=atts.filter(a=>(a.mime||'').startsWith('image/')&&/^data:/.test(a.url||''));
+    if(pathAtts.length||photos.length!==atts.length){O.toast(O.tr('Edit mode takes photos only: one character photo, a second for the pose. Remove the other attachments.','Для edit нужны только фото: первое — персонаж, второе — поза. Уберите остальные вложения.'),3500);return false}
+    if(photos.length>2){O.toast(O.tr('Attach at most two photos: the first is the character, the second is the pose.','Можно прикрепить не больше двух фото: первое — персонаж, второе — поза.'),3500);return false}
+    return sendImage(text,photos);
+  }
   const parts=[];
-  // (10) Answer style: a short instruction rides along as a synthetic part (not shown as user text).
-  const styleTxt=O.answerStyleText?O.answerStyleText():'';
-  if(styleTxt)parts.push({type:'text',text:'[Стиль ответа: '+styleTxt+']',synthetic:true});
-  // Personal memory (020) + project template (009): hidden instructions ride along every prompt.
-  const factsTxt=O.userFactsText?O.userFactsText():'';
-  if(factsTxt)parts.push({type:'text',text:factsTxt,synthetic:true});
-  const tplTxt=O.tplTextFor?O.tplTextFor(S.sid):'';
-  if(tplTxt)parts.push({type:'text',text:tplTxt,synthetic:true});
-  // Project memory (rules, notes, map pointer) + the shared file tree: keyed by PROJECT, so every
-  // session of a project gets the same block and only when it actually changed.
-  const injectMemory=sid=>{
-    if(!sid||!O.projectMemoryText)return;
-    const txt=O.projectMemoryText(sid);
-    if(txt){
-      const k='pm.sent.'+O.memoryKey(sid),hs=O.projectMemoryHash(sid);
-      if(O.store.get(k,'')!==hs){parts.push({type:'text',text:txt,synthetic:true});O.store.set(k,hs)}
-    }
-    const ft=O.fileTreeFor?O.fileTreeFor(sid):null;
-    if(ft&&ft.text){
-      const fk='ft.sent.'+O.memoryKey(sid);
-      const fh=String(ft.text.length)+':'+ft.text.slice(0,120)+':'+ft.text.slice(-120);
-      if(O.store.get(fk,'')!==fh){parts.push({type:'text',text:'[Дерево файлов проекта '+ft.dir+']\n'+ft.text,synthetic:true});O.store.set(fk,fh)}
-    }
-  };
-  injectMemory(S.sid);
-  // Session-scoped jailbreak: injected here (not into the shared AGENTS.md), so it only ever
-  // applies to this chat.
-  const jbTxt=O.jailbreakPromptFor?O.jailbreakPromptFor(S.sid):'';
-  if(jbTxt)parts.push({type:'text',text:jbTxt,synthetic:true});
-  // dry-run: propose, never execute
-  if(O.dryRun&&O.dryRun())parts.push({type:'text',text:'[РЕЖИМ DRY-RUN: не выполняй команды и не изменяй файлы. Покажи план действий и точные команды/diff, которые ты бы выполнил, и дождись подтверждения.]',synthetic:true});
-  if(text)parts.push({type:'text',text});
-  mentions.filter(m=>text.includes(m.tok)).forEach(m=>{const p=JSON.parse(JSON.stringify(m.part));if(p.source&&p.source.text){p.source.text.start=text.indexOf(m.tok);p.source.text.end=p.source.text.start+m.tok.length}parts.push(p)});
-  atts.forEach(a=>{
-    parts.push(a);
-    // OCR text (014) rides along as a hidden part so even text-only models can read the screenshot
-    if(a._ocr)parts.push({type:'text',text:'[Текст с изображения '+a.filename+']:\n'+a._ocr.slice(0,8000),synthetic:true});
-  });
-  // Screenshots the agent took mid-turn (phone shot) ride along THIS prompt as real attachments.
-  if(O.takeVisionQueue){
-    const vq=O.takeVisionQueue();
-    vq.forEach(v=>{parts.push(v);atts.push(v)});
-    if(vq.length)renderAtts();
-  }
-  // Blind model + image attachments: auto-convert to OCR + vision description (hidden text parts).
-  if(O.visionFallbackParts){
-    try{await O.visionFallbackParts(atts,parts)}catch(_){}
-  }
-  if(O.mmActive()&&O.mmSend){clear();try{await O.mmSend(text,parts)}catch(e){O.toast(e.message||String(e),4000)}return}
-  if(O.pushPromptHistory)O.pushPromptHistory(text);
-  O.runHook('onSend',{text,parts,model:S.model,agent:S.agent});
-  // Snapshot the tree before the agent can touch it, so this turn can be rolled back.
-  if(O.checkpointBeforeSend&&!O.mmActive())O.checkpointBeforeSend(text);
-  const sentAtts=atts.slice(),sentMentions=mentions.slice();
-  clear();
-  let lastErr=null,usedModel=null,sentMid=null,sentSid=null,sentTries=[];
-  const turnStart=Date.now();
-  O._fallback=null;
   try{
-    const sid=await sess();
-    // a chat can live in its own folder; the request must use that directory, not the global one
-    if(O.sessionDir&&O.dir!==O.sessionDir(sid)){try{O.dir=O.sessionDir(sid);S.dir=O.dir}catch(_){}}
-    // the session may have been created just now: its project memory still has to ride along
-    injectMemory(sid);
-    O.maybeAutoTitle(sid,text);
-    const chain=[sendModel].filter(Boolean).concat(modelOverride?[]:O.fallbackChain());
-    const rotTries={};
-    for(let i=0;i<chain.length;i++){
-      const mdl=chain[i];
-      const mid=O.mid();
-      try{
-        const m=O.upsertMsg({id:mid,sessionID:sid,role:'user',time:{created:Date.now()},agent:S.agent,model:mdl});m.local=true;
-        m.parts=parts.map((p,k)=>Object.assign({id:'prt_local'+k,sessionID:sid,messageID:mid},p));bus.emit('msg',sid,m);scrollEnd(true);
-        if(O.markInflight)O.markInflight(sid,mid,text);
-        await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:S.agent,model:mdl,variant:S.variant||undefined,parts},{timeout:30000});
-        usedModel=mdl;lastErr=null;sentMid=mid;sentSid=sid;sentTries=chain.slice(i+1);
-        O._turnStart=turnStart;
-        break;
-      }catch(e){
-        lastErr=e;
-        const s=O.msgs(sid);s.list=s.list.filter(x=>x.info.id!==mid);s.idx.delete(mid);const el=msgEls.get(mid);if(el){el.remove();msgEls.delete(mid)}
-        const isQuota=O.isQuotaError(e);
-        const retryable=isQuota||!e.status||e.status>=429;
-        // Quota exhausted: try the next key of the same provider before falling back to another model.
-        // FIX (audit #7): rotateProviderKey returns true even when EVERY key is exhausted — the
-        // old i--;continue looped forever. Cap rotations at the ring size per model.
-        if(isQuota&&O.keyRingOf(mdl.providerID).length>1&&(rotTries[mdl.providerID]||0)<O.keyRingOf(mdl.providerID).length){
-          rotTries[mdl.providerID]=(rotTries[mdl.providerID]||0)+1;
-          const rotated=await O.rotateProviderKey(mdl.providerID,true);
-          if(rotated){i--;continue} // retry the same model with the fresh key
-        }
-        if(i<chain.length-1&&retryable){
-          O.toast(O.tr('Model unavailable, trying fallback...','Модель недоступна, пробую резервную…')+' '+(chain[i+1].modelID||''),2500);
-          continue;
-        }
-        break;
-      }
+    if(O.updateReadmeForModel && S.model && S.model.modelID){
+      O.updateReadmeForModel(S.model.modelID);
     }
-    if(lastErr)throw lastErr;
-    if(sentTries.length)O._fallback={sid:sentSid,mid:sentMid,parts,tries:sentTries};
-    if(usedModel&&sendModel&&(usedModel.providerID!==sendModel.providerID||usedModel.modelID!==sendModel.modelID)){O.setLastFallback({model:usedModel.modelID,at:Date.now()});O.toast(O.tr('Answered by fallback model: ','Ответила резервная модель: ')+usedModel.modelID,2500)}
-    else if(O.setLastFallback)O.setLastFallback(null);
+  }catch(_){}
+  let sendText=pathAtts.length?(text?text+'\n\n':'')+PATH_HEAD+'\n'+pathAtts.map(a=>'- '+a.path).join('\n'):text;
+  if(!voice&&sendText&&O.takeQuote)sendText=O.takeQuote(sendText);   // ответ с цитатой
+  const savedPaths=pathAtts.slice();
+  if(sendText)parts.push({type:'text',text:sendText});
+  mentions.filter(m=>text.includes(m.tok)).forEach(m=>{const p=JSON.parse(JSON.stringify(m.part));if(p.source&&p.source.text){p.source.text.start=sendText.indexOf(m.tok);p.source.text.end=p.source.text.start+m.tok.length}parts.push(p)});
+  atts.forEach(a=>parts.push(a));
+  const mid=O.mid();clear();if(!voice)bus.emit('send');
+  if(!S.sid){
+    const info={id:mid,sessionID:'',role:'user',time:{created:Date.now()},agent:S.agent,model:S.model};
+    pending={info,local:true,parts:parts.map((p,i)=>Object.assign({id:'prt_local'+i,sessionID:'',messageID:mid},p))};
+    renderAll();showPending();
+  }
+  try{const sid=await sess();
+    if(!sid)throw new Error(O.tr('Could not create session','Не удалось создать сессию'));
+    if(chatRoot)chatRoot.classList.remove('chat-launching','is-empty');
+    const m=O.upsertMsg({id:mid,sessionID:sid,role:'user',time:{created:Date.now()},agent:S.agent,model:S.model});m.local=true;
+    m.parts=parts.map((p,i)=>Object.assign({id:'prt_local'+i,sessionID:sid,messageID:mid},p));pending=null;bus.emit('msg',sid,m);hidePending();scrollEnd(true);
+    await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:sendAgent(),model:S.model,variant:(O.voiceChatActive?voiceVariant():S.variant)||undefined,system:onDevice()?(nickPrompt()||undefined):[nickPrompt(),selfCheck(),O.chatSystem?O.chatSystem():'','You are Liry, the coding assistant in Liry Code for Android. Use the user’s language. When asked for app controls, offer a button such as <button data-action="settings">Настройки</button>. Allowed navigation: settings, appearance, models, local_models, voices, files, term. Only claim navigation after user interaction. For independent tasks you may delegate to available subagents via the Task tool.',O.store.get('localImage',false)?'For explicit image requests, run ~/.liry/models/sd/build/bin/sd-cli -m ~/.liry/models/sd.gguf -p PROMPT --steps 12 -o /root/picture.png with a properly quoted prompt. Show the resulting file as a Markdown image only after verifying it exists.':'',O.voiceChatActive?O.voiceSystem:''].join(' '),parts},{timeout:30000});
     return true;
   }catch(e){
-    if(O.clearInflight)O.clearInflight();
-    if(O.isQuotaError(e)){
+    pending=null;hidePending();if(!S.sid)renderAll();
+    const s=O.msgs(S.sid);s.list=s.list.filter(x=>x.info.id!==mid);s.idx.delete(mid);const el=msgEls.get(mid);if(el){el.remove();msgEls.delete(mid)}
+    if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|\b429\b/i.test(String(e.message))){
       O.notifyLimit(O.tr('Limit Reached','Лимит исчерпан'),O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'));
       O.showQuotaAccountModal(e.message);
     }else{
       O.toast(e.message,4000);
     }
-    ta.value=text;atts=sentAtts;mentions=sentMentions;renderAtts();onInput();
+    if(!voice){ta.value=text;pathAtts=savedPaths;renderAtts();onInput()}
     return false;
+  }}
+// Картинка: свой запрос и своя карточка, модель и variant пользователя не трогаются.
+let sending=false;
+async function sendImage(text,photos=[]){
+  if(sending)return false;sending=true;
+  const model=Object.assign({},S.model),variant=S.variant,fresh=!S.sid;
+  clear();bus.emit('send');
+  try{
+    const sid=await sess();
+    if(!sid)throw new Error(O.tr('Could not create session','Не удалось создать сессию'));
+    if(chatRoot)chatRoot.classList.remove('chat-launching','is-empty');
+    if(fresh){O.store.set('session.model.'+sid,model);S.model=model;S.variant=variant;bus.emit('meta')}   // новый чат не должен менять выбор
+    O.imggen.start(sid,text,model,photos);scrollEnd(true);
+    if(fresh)api('PATCH','/session/'+sid,{title:text.slice(0,60)}).catch(()=>{});
+    return true;
+  }catch(e){O.toast(e.message,4000);ta.value=text;atts=photos.slice();renderAtts();onInput();return false}
+  finally{sending=false}
+}
+function clear(){wdNudges=0;ta.value='';atts=[];pathAtts=[];mentions=[];renderAtts();autosize();hidePop();updateSend()}
+/* Voice answers are spoken: deep reasoning only adds seconds of silence. In voice mode pick the lightest
+   reasoning variant the model offers (none/minimal/low/...); models without variants are left untouched. */
+function voiceVariant(){
+  if(!O.voiceChatActive||!S.model)return null;
+  const mi=O.modelInfo(S.model.providerID,S.model.modelID);
+  const vs=mi&&mi.variants?Object.keys(mi.variants):[];
+  if(!vs.length)return null;
+  for(const k of ['none','off','minimal','low','instant','fast','light','small'])if(vs.includes(k))return k;
+  return null;
+}
+async function sendVoice(text){
+  // The composer may hold a draft and attachments: a spoken phrase must
+  // neither overwrite the draft nor drag the attachments along with it.
+  const draft=ta.value,savedAtts=atts,savedPathAtts=pathAtts;
+  atts=[];pathAtts=[];ta.value=text;onInput();
+  let ok=false;
+  try{ok=await onSend({voice:true})}finally{
+    ta.value=draft;atts=savedAtts;pathAtts=savedPathAtts;renderAtts();onInput();
   }
-  }catch(e){O.toast(e.message||String(e),4000)} finally { sending=false }
+  if(!ok)throw new Error(O.tr('Could not send the message','Не удалось отправить сообщение'));
 }
-function clear(){histIdx=-1;clearTimeout(draftTimer);draftRestoring=false;if(S.sid)O.clearDraft(S.sid);draftSid=S.sid;ta.value='';atts=[];mentions=[];renderAtts();autosize();hidePop();updateSend();if(S.opts.hideKeyboardAfterSend)ta.blur()}
-// Send animation (42): a ghost of the bubble lifts off the composer into the feed.
-function flyBubble(text){
-  if(!O.chatAnim||!O.chatAnim()||!text||!comp)return;
-  try{
-    const r=comp.getBoundingClientRect();
-    const ghost=h('div',{class:'fly-bubble'},text.length>90?text.slice(0,90)+'…':text);
-    ghost.style.left=(r.left+14)+'px';ghost.style.top=(r.top+8)+'px';ghost.style.maxWidth=(r.width-28)+'px';
-    document.body.append(ghost);
-    requestAnimationFrame(()=>{ghost.classList.add('go')});
-    setTimeout(()=>ghost.remove(),480);
-  }catch(_){}
-}
-// Programmatic send used by call mode, widgets and the queue: same pipeline as a tapped message.
-// Per-session prompt history: the composer restores its own list when you switch chats.
-const histKey=sid=>'promptHist.'+(sid||S.sid);
-const histLoad=()=>{const v=O.store.get(histKey(),[]);return Array.isArray(v)?v:[]};
-const histPush=t=>{
-  const l=histLoad().filter(x=>x!==t);l.push(String(t).slice(0,4000));
-  O.store.set(histKey(),l.slice(-60));
-};
-O.promptHistory=histLoad;
-O.chatSendText=(text,ex)=>{
-  const t=String(text||'').trim();
-  const hasEx=ex&&((ex.atts&&ex.atts.length)||(ex.mentions&&ex.mentions.length));
-  if(!t&&!hasEx)return false;
-  if(!ex||!ex.fromQueue)histPush(t);
-  if(ex){atts=atts.concat((ex.atts||[]).slice(0,8));mentions=mentions.concat(ex.mentions||[]);renderAtts()}
-  ta.value=t;autosize();updateSend();
-  // FIX: onSend is async — returning a bare `true` made the queue delete an item that was
-  // actually skipped (busy/double-tap guard). Return the promise instead; callers await it.
-  try{
-    const p=onSend(null,!!(ex&&ex.fromQueue));
-    return p&&typeof p.then==='function'?p:true;
-  }catch(e){return false}
-};
-// Shows the agent answer as if it were being typed (purely visual; the real text is already there).
-O.chatTypeText=text=>{
-  const el=ta;if(!el)return;
-  el.placeholder=String(text||'').slice(0,120);
-  setTimeout(()=>{if(el.placeholder.startsWith(String(text||'').slice(0,10)))el.placeholder=O.tr('Chat with OpenCode...','Чат с OpenCode...')},4000);
-};
-// Puts text into the composer and focuses it (used by widgets and prompt actions).
-O.insertPrompt=text=>{
-  if(!ta)return false;
-  ta.value=String(text||'');
-  onInput();
-  O.setTab('chat');
-  try{ta.focus()}catch(_){}
-  return true;
-};
-// Recomputes drawer/header badges: unread counts, pending questions and permissions.
-O.updateBadges=()=>{
-  try{
-    const q=(S.questions||[]).length,p=(S.perms||[]).length;
-    const dot=O.$('.top-title-dot');
-    if(dot)dot.classList.toggle('hide',!(q||p));
-    document.documentElement.dataset.pending=(q+p)?'1':'0';
-    bus.emit('badges',{q,p});
-  }catch(_){}
-};
-O.chat={renderAll,sess,focus:()=>ta&&ta.focus(),sendText:O.chatSendText,typeText:O.chatTypeText};
+O.chat={renderAll,sess,sendVoice,focus:()=>ta&&ta.focus()};
 })();

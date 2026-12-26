@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.Toast
@@ -13,7 +14,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.sqlite.SQLiteDatabase
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,10 +22,12 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.util.Log
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -42,6 +45,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -54,8 +58,6 @@ import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import app.opencode_by_omma.WarpManager
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
 import kotlin.concurrent.thread
@@ -66,67 +68,24 @@ import kotlin.concurrent.thread
  */
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
+    private lateinit var rootView: FrameLayout
+    private var immersive = true
+    private var lastInsets = JSONObject().put("t", 0).put("b", 0).put("l", 0).put("r", 0).put("kb", 0)
     private val ui = Handler(Looper.getMainLooper())
     private var pendingKind: String? = null
     private var pendingDir = ""
     private var fileCb: ValueCallback<Array<Uri>>? = null
     private var lastReady = false
-    private var lastPhase = ""
-    private var stt: SpeechInput? = null
-    private var tts: Speaker? = null
+    private var lastErr: String? = null
     private var voiceRec: android.media.MediaRecorder? = null
     private var voiceRecPath: String? = null
-    private var lastErr: String? = null
-
-    private val loader by lazy {
-        val resp = File(cacheDir, "resp").apply { mkdirs() }
-        val preview = File(cacheDir, "preview").apply { mkdirs() }
-        WebViewAssetLoader.Builder()
-            .setDomain("appassets.androidplatform.net")
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .addPathHandler("/_resp/", WebViewAssetLoader.InternalStoragePathHandler(this, resp))
-            .addPathHandler("/_preview/", WebViewAssetLoader.InternalStoragePathHandler(this, preview))
-            .build()
-    }
-
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onPicked(it) }
-    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
-    private val micPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
-    // overlay bubble showing the live agent state over other apps (see OverlayService)
-    private val overlayPerm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        // Settings returns RESULT_CANCELED even after the user grants the permission,
-        // so re-check the real state instead of trusting the result code.
-        if (Settings.canDrawOverlays(this)) startOverlay()
-        else emit("perms", JSONObject())
-    }
-
-    private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); fileCb = null
-    }
-    private val speechLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK && r.data != null) {
-            val results = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val text = results?.firstOrNull() ?: ""
-            if (text.isNotEmpty()) {
-                runOnUiThread {
-                    emit("voice", JSONObject().put("text", text))
-                }
-            }
-        }
-    }
-
-    /** Sets WebView debugging on debug builds only; a release WebView must not expose a DevTools socket. */
-    private fun applyWebViewSecurity(w: WebView) {
-        if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
-        w.settings.allowFileAccess = false
-        w.settings.allowContentAccess = false
-        w.settings.allowFileAccessFromFileURLs = false
-        w.settings.allowUniversalAccessFromFileURLs = false
-        w.settings.setGeolocationEnabled(false)
-        w.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        w.settings.javaScriptCanOpenWindowsAutomatically = false
-    }
-
+    @Volatile private var webReady = true
+    @Volatile private var resStatsCache = ""
+    @Volatile private var resStatsAt = 0L
+    @Volatile private var resStatsBusy = false
+    private val pendingIntents = mutableListOf<JSONObject>()
+    private val pendingShares = mutableListOf<JSONObject>()
+    @Volatile private var uiReady = false
     private val warpLock = Any()
     private val warpListenerLock = Any()
     private var warpReady = false
@@ -142,6 +101,313 @@ class MainActivity : ComponentActivity() {
                 try { emit("warp", JSONObject(json)) } catch (_: Exception) {}
             }
             warpReady = true
+        }
+    }
+
+    private val loader by lazy {
+        val resp = File(cacheDir, "resp").apply { mkdirs() }
+        val preview = File(cacheDir, "preview").apply { mkdirs() }
+        WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidplatform.net")
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .addPathHandler("/_resp/", WebViewAssetLoader.InternalStoragePathHandler(this, resp))
+            .addPathHandler("/_preview/", WebViewAssetLoader.InternalStoragePathHandler(this, preview))
+            .build()
+    }
+
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onPicked(it) }
+    private val pathPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onPathPicked(it) }
+    private val microphonePerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
+    // Android 10: полного доступа к файлам нет, вместо него обычные разрешения на хранилище
+    private val storagePerm = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { emit("perms", JSONObject()) }
+    private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileCb?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); fileCb = null
+    }
+    private var speechRec: SpeechRecognizer? = null
+    private var pendingVoiceLang: String = "ru"
+    private val audioPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            beginHeadlessVoice(pendingVoiceLang)
+        } else {
+            emit("voice_error", JSONObject().put("message", "Нет разрешения на микрофон"))
+        }
+    }
+
+    // ---- suppressing the recognizer's own start beep -------------------------------------------
+    // The Google recognizer plays a loud chime when listening starts; the UI plays its own soft
+    // cue instead. There is no API to disable the chime, so every stream it could use is silenced
+    // for a short window around the start and then restored to exactly what it was.
+    //
+    // The previous version muted only STREAM_MUSIC/STREAM_NOTIFICATION with ADJUST_MUTE and
+    // restored the moment onReadyForSpeech arrived — and the chime was still audible on a
+    // Samsung S21. The likely reasons, all covered now:
+    //  * the chime starts at/after onReadyForSpeech (or is a long two-tone), so restoring on
+    //    "ready" unmuted its tail — the mute is now held ~800ms past ready;
+    //  * on One UI the beep may go through STREAM_SYSTEM / STREAM_RING / STREAM_ALARM, which
+    //    were left alone before — all five streams are silenced now;
+    //  * ADJUST_MUTE does not reliably silence system sounds on Samsung — audible streams are
+    //    set to volume 0 instead (STREAM_RING keeps ADJUST_MUTE: forcing its volume to 0 can
+    //    flip the ringer mode to vibrate/silent on some OEMs), with ADJUST_MUTE as fallback
+    //    when setStreamVolume is refused (e.g. DND without policy access);
+    //  * the mute now starts BEFORE createSpeechRecognizer, in case binding to the recognition
+    //    service already makes noise.
+    // Original volume/mute state of every stream is recorded and restored exactly; a stream the
+    // user had already muted or set to 0 is never touched. Restore is guaranteed on every path
+    // (ready+delay, results, error, cancel, destroy, onPause, activity destroy) plus a timeout
+    // failsafe, so the device is never left silent. TTS is never speaking while the recognizer
+    // starts, and barge-in uses AudioRecord directly, so neither is affected by the window.
+    // The same path serves the voice chat and composer dictation (both call beginHeadlessVoice).
+    private enum class RecMuteHow { NONE, VOLUME, MUTE }
+    private data class RecStreamState(val stream: Int, val volume: Int, val wasMuted: Boolean, val how: RecMuteHow)
+
+    private val recMuteLock = Any()
+    private var recMuteSaved: List<RecStreamState> = emptyList() // non-empty while WE hold the mute
+    private var recMuteStartedAt = 0L
+    private val recMuteTimeout = Runnable { restoreRecognizerMute("timeout") }
+    private val recMuteReadyRestore = Runnable { restoreRecognizerMute("session end + 700ms") }
+
+    private fun recStreamName(stream: Int): String = when (stream) {
+        AudioManager.STREAM_MUSIC -> "MUSIC"
+        AudioManager.STREAM_NOTIFICATION -> "NOTIFICATION"
+        AudioManager.STREAM_SYSTEM -> "SYSTEM"
+        AudioManager.STREAM_RING -> "RING"
+        AudioManager.STREAM_ALARM -> "ALARM"
+        else -> "stream$stream"
+    }
+
+    private fun muteRecognizerBeep() {
+        synchronized(recMuteLock) {
+            // Idempotent: a repeated start while already muted must not overwrite the record of
+            // the original levels, or restore would "restore" our own silence.
+            if (recMuteSaved.isNotEmpty()) {
+                Log.i("OCM-VOICE", "recognizer mute already held, extending failsafe")
+                ui.removeCallbacks(recMuteTimeout)
+                ui.postDelayed(recMuteTimeout, 30000)
+                return
+            }
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val saved = mutableListOf<RecStreamState>()
+            for (stream in listOf(
+                AudioManager.STREAM_MUSIC, AudioManager.STREAM_NOTIFICATION,
+                AudioManager.STREAM_SYSTEM, AudioManager.STREAM_RING, AudioManager.STREAM_ALARM
+            )) {
+                var volume = -1
+                var wasMuted = false
+                var how = RecMuteHow.NONE
+                try {
+                    volume = am.getStreamVolume(stream)
+                    wasMuted = am.isStreamMute(stream)
+                    if (!wasMuted && volume > 0) {
+                        how = if (stream == AudioManager.STREAM_RING) {
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                            RecMuteHow.MUTE
+                        } else try {
+                            am.setStreamVolume(stream, 0, 0)
+                            RecMuteHow.VOLUME
+                        } catch (e: Exception) {
+                            // e.g. SecurityException under DND: fall back to ADJUST_MUTE
+                            Log.w("OCM-VOICE", "setStreamVolume(${recStreamName(stream)},0) refused (${e.message}), ADJUST_MUTE fallback")
+                            am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                            RecMuteHow.MUTE
+                        }
+                    }
+                } catch (e: Exception) {
+                    how = RecMuteHow.NONE
+                    Log.w("OCM-VOICE", "mute ${recStreamName(stream)} failed: ${e.message}")
+                }
+                saved.add(RecStreamState(stream, volume, wasMuted, how))
+            }
+            recMuteSaved = saved
+            recMuteStartedAt = System.currentTimeMillis()
+            Log.i("OCM-VOICE", "recognizer mute on: " + saved.joinToString(" ") {
+                "${recStreamName(it.stream)} vol=${it.volume} muted=${it.wasMuted} how=${it.how}"
+            })
+            // Failsafe: if no callback ever arrives, never leave the device muted.
+            ui.removeCallbacks(recMuteTimeout)
+            ui.postDelayed(recMuteTimeout, 30000)
+        }
+    }
+
+    /**
+     * Ready arrived. The mute is NOT released here any more: the recognizer plays its second
+     * chime when the user stops talking, so the silence now lasts for the whole session and is
+     * released shortly after the final result/error (see [finishSpeechRec]).
+     */
+    private fun scheduleRecognizerMuteRestore() {
+        synchronized(recMuteLock) {
+            if (recMuteSaved.isEmpty()) return
+            Log.i("OCM-VOICE", "recognizer ready after ${System.currentTimeMillis() - recMuteStartedAt}ms, mute held until the session ends")
+            ui.removeCallbacks(recMuteReadyRestore)
+            ui.removeCallbacks(recMuteTimeout)
+            ui.postDelayed(recMuteTimeout, 30000)
+        }
+    }
+
+    private fun restoreRecognizerMute(reason: String) {
+        synchronized(recMuteLock) {
+            if (recMuteSaved.isEmpty()) return
+            val saved = recMuteSaved
+            recMuteSaved = emptyList() // claim first: restore is idempotent, runs at most once
+            ui.removeCallbacks(recMuteTimeout)
+            ui.removeCallbacks(recMuteReadyRestore)
+            val heldMs = System.currentTimeMillis() - recMuteStartedAt
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am == null) {
+                Log.w("OCM-VOICE", "recognizer mute restore ($reason): no AudioManager")
+                return
+            }
+            for (st in saved) {
+                if (st.how == RecMuteHow.NONE) continue
+                try {
+                    when (st.how) {
+                        RecMuteHow.VOLUME ->
+                            // Restore exactly the saved level, unless the user changed the
+                            // volume during the window (then it is no longer 0: leave theirs).
+                            if (am.getStreamVolume(st.stream) == 0 && !am.isStreamMute(st.stream)) {
+                                am.setStreamVolume(st.stream, st.volume, 0)
+                            } else {
+                                Log.i("OCM-VOICE", "${recStreamName(st.stream)} changed during mute window (vol=${am.getStreamVolume(st.stream)} muted=${am.isStreamMute(st.stream)}), leaving as is")
+                            }
+                        RecMuteHow.MUTE ->
+                            if (am.isStreamMute(st.stream)) am.adjustStreamVolume(st.stream, AudioManager.ADJUST_UNMUTE, 0)
+                        RecMuteHow.NONE -> {}
+                    }
+                } catch (e: Exception) {
+                    Log.w("OCM-VOICE", "restore ${recStreamName(st.stream)} failed: ${e.message}")
+                }
+            }
+            Log.i("OCM-VOICE", "recognizer mute restored ($reason, held ${heldMs}ms): " + saved.joinToString(" ") {
+                "${recStreamName(it.stream)} vol=${try { am.getStreamVolume(it.stream) } catch (_: Exception) { -1 }} muted=${try { am.isStreamMute(it.stream) } catch (_: Exception) { false }}"
+            })
+        }
+    }
+
+    private fun destroySpeechRec() {
+        restoreRecognizerMute("destroy")
+        try {
+            speechRec?.stopListening()
+            speechRec?.cancel()
+            speechRec?.destroy()
+        } catch (_: Exception) {}
+        speechRec = null
+    }
+
+    /**
+     * The recognizer session is over (results or error): destroy it right away instead of
+     * keeping it alive until the next start. A lingering Google recognizer can hold audio
+     * focus / communication mode and duck the TTS answer that follows.
+     */
+    private fun finishSpeechRec(rec: SpeechRecognizer) {
+        // A late callback from a superseded session must not unmute the new session's start.
+        // The end-of-input chime can still be playing: release the mute ~0.7 s after the session.
+        if (speechRec === rec || speechRec == null) {
+            ui.removeCallbacks(recMuteReadyRestore)
+            ui.removeCallbacks(recMuteTimeout)
+            ui.postDelayed(recMuteReadyRestore, 700)
+            ui.postDelayed(recMuteTimeout, 2500)
+        }
+        if (speechRec === rec) {
+            speechRec = null
+            try { rec.destroy() } catch (_: Exception) {}
+        }
+    }
+
+    private fun beginHeadlessVoice(lang: String) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            emit("voice_error", JSONObject().put("message", "Распознавание речи недоступно на устройстве"))
+            return
+        }
+        destroySpeechRec()
+        // Silence first, then create: binding to the recognition service may
+        // already make noise on some OEM builds, before startListening.
+        muteRecognizerBeep()
+        val rec = try {
+            SpeechRecognizer.createSpeechRecognizer(this)
+        } catch (e: Exception) {
+            Log.e("OCM-VOICE", "createSpeechRecognizer failed", e)
+            restoreRecognizerMute("create-failed")
+            emit("voice_error", JSONObject().put("message", e.message ?: "Распознавание речи недоступно"))
+            return
+        }
+        speechRec = rec
+        rec.setRecognitionListener(object : RecognitionListener {
+            // A superseded/destroyed session can still deliver late callbacks.
+            // They must not emit into the new session (stale partials, a phantom
+            // error that restarts listening) or touch its mute window.
+            private fun stale(what: String): Boolean {
+                if (speechRec === rec) return false
+                Log.i("OCM-VOICE", "dropping stale recognizer callback: $what")
+                return true
+            }
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (stale("ready")) return
+                // Do NOT unmute yet: on the S21 the chime starts at/after ready
+                // and restoring here let its tail through. Hold ~800ms more.
+                scheduleRecognizerMuteRestore()
+                emit("voice_state", JSONObject().put("state", "ready"))
+            }
+            override fun onBeginningOfSpeech() {
+                if (stale("beginning")) return
+                emit("voice_state", JSONObject().put("state", "listening"))
+            }
+            override fun onRmsChanged(rmsdB: Float) {
+                if (speechRec !== rec) return
+                val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                emit("voice_rms", JSONObject().put("level", norm.toDouble()))
+            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                if (stale("end")) return
+                emit("voice_state", JSONObject().put("state", "processing"))
+            }
+            override fun onError(error: Int) {
+                if (stale("error $error")) return
+                val msg = when (error) {
+                    SpeechRecognizer.ERROR_AUDIO -> "Ошибка микрофона"
+                    SpeechRecognizer.ERROR_NO_MATCH -> "Речь не распознана"
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Тишина"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Нет сети для распознавания"
+                    else -> "Ошибка распознавания ($error)"
+                }
+                Log.w("OCM-VOICE", "recognizer error $error: $msg")
+                emit("voice_error", JSONObject().put("code", error).put("message", msg))
+                finishSpeechRec(rec)
+            }
+            override fun onResults(results: Bundle?) {
+                if (stale("results")) return
+                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                if (text.isNotEmpty()) {
+                    emit("voice", JSONObject().put("text", text).put("final", true))
+                }
+                emit("voice_state", JSONObject().put("state", "done"))
+                // Destroy before the answer is synthesized/spoken: release mic and audio focus.
+                finishSpeechRec(rec)
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (speechRec !== rec) return
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+                if (text.isNotEmpty()) {
+                    emit("voice_partial", JSONObject().put("text", text))
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang == "en") "en-US" else "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            Log.i("OCM-VOICE", "startListening lang=$lang (mute held ${System.currentTimeMillis() - recMuteStartedAt}ms)")
+            rec.startListening(intent)
+        } catch (e: Exception) {
+            Log.e("OCM-VOICE", "startListening failed", e)
+            finishSpeechRec(rec)
+            emit("voice_error", JSONObject().put("message", e.message ?: "Не удалось запустить микрофон"))
         }
     }
 
@@ -161,73 +427,102 @@ class MainActivity : ComponentActivity() {
         )
         // Unlock 90Hz / 120Hz / 144Hz high refresh rate display mode
         unlockHighRefreshRate()
-        window.statusBarColor = 0xFF0D0D0F.toInt()
-        window.navigationBarColor = 0xFF0D0D0F.toInt()
+        // Edge-to-edge: приложение рисуется под системными панелями и вырезом камеры,
+        // отступы передаются в страницу CSS-переменными (--sai-t/--sai-b/--sai-l/--sai-r/--kb).
+        immersive = Prefs.get(this, "immersive", "1") == "1"
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val cut = window.attributes
+            cut.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = cut
+        }
+        val dark0 = (Prefs.get(this, "darkTheme", "0") == "1")
+        val bg0 = if (dark0) 0xFF0D0D10.toInt() else 0xFFF3F3F6.toInt()
         WindowCompat.getInsetsController(window, window.decorView)?.let { controller ->
-            controller.isAppearanceLightStatusBars = false
-            controller.isAppearanceLightNavigationBars = false
+            controller.isAppearanceLightStatusBars = !dark0
+            controller.isAppearanceLightNavigationBars = !dark0
         }
         val root = FrameLayout(this).apply {
-            setBackgroundColor(0xFF0D0D0F.toInt())
+            setBackgroundColor(bg0)
             keepScreenOn = true
         }
+        rootView = root
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
-            val i = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            v.setPadding(i.left, i.top, i.right, i.bottom)
+            val bars = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val kb = if (ins.isVisible(WindowInsetsCompat.Type.ime())) ins.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
+            // клавиатура: сжимаем окно, а не отступы страницы
+            v.setPadding(0, 0, 0, kb)
+            val dp = resources.displayMetrics.density
+            lastInsets = JSONObject()
+                .put("t", Math.round(bars.top / dp)).put("b", if (kb > 0) 0 else Math.round(bars.bottom / dp))
+                .put("l", Math.round(bars.left / dp)).put("r", Math.round(bars.right / dp)).put("kb", Math.round(kb / dp))
+            pushInsets()
             WindowInsetsCompat.CONSUMED
         }
         web = WebView(this).apply {
-            setBackgroundColor(0xFF0D0D0F.toInt())
+            setBackgroundColor(bg0)
             // Never use LAYER_TYPE_HARDWARE on WebView as it disables Chromium direct GPU swapchain and caps FPS to 60
             setLayerType(View.LAYER_TYPE_NONE, null)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false   // клипы Лири без звука должны играть сами
             settings.allowFileAccess = false
             settings.setSupportZoom(false)
-            applyWebViewSecurity(this)
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
                     val url = r.url
-                    // /_media/?path=<absolute file path> is the T2I image cache endpoint.
+                    // Ключ моста положен только странице приложения: при каждой её загрузке он выдаётся заново.
+                    if (r.isForMainFrame) {
+                        gateKey = ""
+                        gateArmed = url.host == "appassets.androidplatform.net" && url.path == "/assets/ui/index.html"
+                    }
                     if (url.host == "appassets.androidplatform.net" && url.path == "/_media/") {
                         val rawPath = url.getQueryParameter("path") ?: ""
                         serveMediaFile(rawPath)?.let { return it }
                     }
-                    // /_media/<base64 path> serves files produced by the media factory. A plain
-                    // file:// URL is not usable here (allowFileAccess is off for security), and
-                    // base64 keeps the path unambiguous regardless of spaces or non-ASCII names.
-                    if (url.host == "appassets.androidplatform.net" && url.path?.startsWith("/_media/") == true) {
-                        val encoded = url.path!!.removePrefix("/_media/")
-                        val guestPath = try {
-                            String(android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP))
-                        } catch (_: Exception) { "" }
-                        val f = if (guestPath.isEmpty()) null else resolveMediaFile(guestPath)
-                        if (f != null && f.length() < 30_000_000L) {
-                            val mime = when (f.extension.lowercase()) {
-                                "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
-                                "webp" -> "image/webp"; "gif" -> "image/gif"
-                                "mp4" -> "video/mp4"; "webm" -> "video/webm"; "mov" -> "video/quicktime"
-                                "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"
-                                "m4a" -> "audio/mp4"; "ogg", "opus" -> "audio/ogg"; "flac" -> "audio/flac"
+                    if (url.host == "appassets.androidplatform.net" && url.path?.startsWith("/_preview/") == true) {
+                        val relPath = url.path!!.removePrefix("/_preview/").ifEmpty { "index.html" }
+                        val previewDir = File(cacheDir, "preview")
+                        val file = File(previewDir, relPath)
+                        if (file.exists() && file.isFile) {
+                            val mime = when (file.extension.lowercase()) {
+                                "html", "htm" -> "text/html"
+                                "css" -> "text/css"
+                                "js", "mjs" -> "application/javascript"
+                                "json" -> "application/json"
+                                "png" -> "image/png"
+                                "jpg", "jpeg" -> "image/jpeg"
+                                "svg" -> "image/svg+xml"
+                                "webp" -> "image/webp"
+                                "gif" -> "image/gif"
+                                "ico" -> "image/x-icon"
+                                "woff2" -> "font/woff2"
+                                "woff" -> "font/woff"
+                                "ttf" -> "font/ttf"
                                 else -> "application/octet-stream"
                             }
-                            val headers = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-cache")
-                            return WebResourceResponse(mime, null, 200, "OK", headers, f.inputStream())
+                            val headers = mapOf(
+                                "Access-Control-Allow-Origin" to "*",
+                                "Cache-Control" to "no-cache, no-store, must-revalidate",
+                                "Pragma" to "no-cache"
+                            )
+                            val body = if (mime == "text/html") withStorageShim(file.readText()).byteInputStream() else file.inputStream()
+                            return WebResourceResponse(mime, "UTF-8", 200, "OK", headers, body)
                         }
-                        return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                    }
-                    if (url.host == "appassets.androidplatform.net" && url.path?.startsWith("/_preview/") == true) {
-                        // Project previews no longer load inside this WebView at all: JavascriptInterface
-                        // is injected into every frame, so preview HTML served from this origin could
-                        // call the native bridge (files, keys, network). PreviewActivity serves the same
-                        // cache directory from its own bridge-less WebView.
-                        return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                     }
                     return loader.shouldInterceptRequest(r.url)
+                }
+                override fun onPageFinished(v: WebView, url: String) {
+                    webReady = true
+                    flushIntents()
                 }
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (!r.isForMainFrame) return false
@@ -257,12 +552,13 @@ class MainActivity : ComponentActivity() {
                     return try { chooser.launch(intent); true } catch (_: Exception) { fileCb = null; false }
                 }
             }
-            addJavascriptInterface(Bridge(), "OC")
+            addJavascriptInterface(Gate(Bridge()), "OCG")
             loadUrl("https://appassets.androidplatform.net/assets/ui/index.html")
         }
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
-        triggerWorker.scheduleWithFixedDelay(::checkOpenAppTrigger, 0, 250, java.util.concurrent.TimeUnit.MILLISECONDS)
+        applyImmersive()
+        checkOpenAppTrigger()
 
         onBackPressedDispatcher.addCallback(this) {
             web.evaluateJavascript("(window.OCM&&OCM.back&&OCM.back())===true") { r -> if (r != "true") moveTaskToBack(true) }
@@ -286,8 +582,6 @@ class MainActivity : ComponentActivity() {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
             ?: intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             ?: ""
-        // Collect shared files (images, PDFs, several attachments) and hand them to the UI as
-        // data URLs so they can be attached to the composer exactly like picked files.
         val uris = ArrayList<Uri>()
         if (action == Intent.ACTION_SEND_MULTIPLE) {
             intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
@@ -296,8 +590,6 @@ class MainActivity : ComponentActivity() {
             intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
         }
         if (text.isBlank() && uris.isEmpty()) return
-        // Reading up to 8 x 8 MB from content providers on the main thread caused ANRs when
-        // sharing a gallery selection. Do the IO on a worker, then hand the result to the UI.
         thread {
             val files = ArrayList<JSONObject>()
             for (u in uris.take(8)) {
@@ -313,10 +605,19 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {}
             }
             if (text.isBlank() && files.isEmpty()) return@thread
-            val o = JSONObject().put("text", text)
-            if (files.isNotEmpty()) o.put("files", org.json.JSONArray(files))
-            val script = eventScript("share", o)
-            ui.postDelayed({ deliver(script) }, 300)
+            ui.postDelayed({
+                val o = JSONObject().put("text", text)
+                if (files.isNotEmpty()) {
+                    val arr = org.json.JSONArray()
+                    files.forEach { arr.put(it) }
+                    o.put("files", arr)
+                }
+                ui.postDelayed({
+                    if (uiReady) emit("share", o) else synchronized(pendingShares) { pendingShares.add(o) }
+                    // cold start: the page script may still be loading — retry after handshake
+                    ui.postDelayed({ flushShares() }, 4000)
+                }, 300)
+            }, 150)
         }
     }
 
@@ -331,7 +632,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Original display name for a content:// uri (falls back to the last path segment). */
     private fun queryName(uri: Uri): String? = try {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
@@ -344,21 +644,10 @@ class MainActivity : ComponentActivity() {
         val sessionId = intent.getStringExtra("widget_session") ?: ""
         if (act == "voice") {
             ui.postDelayed({
-                try {
-                    val sp = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Слушаю...")
-                    }
-                    speechLauncher.launch(sp)
-                } catch (_: Exception) {
-                    emit("widget_action", JSONObject().put("action", "voice"))
-                }
+                emit("widget_action", JSONObject().put("action", "voice"))
             }, 300)
             return
         }
-        // FIX (audit K4): a fixed 500ms delay lost notification/widget intents on cold start —
-        // the page was still loading and window.OCEvent did not exist yet. Deliver only after
-        // the UI signals readiness (uiReady), with a generous fallback timeout.
         val payload = JSONObject().put("action", act).put("target", target).put("session", sessionId)
         synchronized(pendingIntents) { pendingIntents.add(payload) }
         flushIntents()
@@ -366,12 +655,15 @@ class MainActivity : ComponentActivity() {
         ui.postDelayed({ flushIntents() }, 6000)
     }
 
-    private val pendingIntents = mutableListOf<JSONObject>()
-    @Volatile private var uiReady = false
     private fun flushIntents() {
         if (!uiReady) return
         val list = synchronized(pendingIntents) { val c = pendingIntents.toList(); pendingIntents.clear(); c }
         list.forEach { emit("widget_action", it) }
+    }
+    private fun flushShares() {
+        if (!uiReady) return
+        val list = synchronized(pendingShares) { val c = pendingShares.toList(); pendingShares.clear(); c }
+        list.forEach { emit("share", it) }
     }
 
     override fun onAttachedToWindow() {
@@ -381,26 +673,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) unlockHighRefreshRate()
+        if (hasFocus) { unlockHighRefreshRate(); applyImmersive() }
+    }
+
+    /** Полноэкранный режим: панели скрыты, по свайпу от края показываются на секунду. */
+    private fun applyImmersive() {
+        try {
+            val c = WindowCompat.getInsetsController(window, window.decorView) ?: return
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (immersive) c.hide(WindowInsetsCompat.Type.systemBars()) else c.show(WindowInsetsCompat.Type.systemBars())
+        } catch (_: Throwable) {}
+    }
+
+    private fun pushInsets() {
+        if (!::web.isInitialized) return
+        val d = lastInsets
+        runOnUiThread {
+            web.evaluateJavascript("window.OCM&&OCM.setInsets&&OCM.setInsets($d)", null)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        try { if (::web.isInitialized) web.onResume() } catch (_: Exception) {}
         unlockHighRefreshRate()
         emit("perms", JSONObject())
     }
 
     override fun onPause() {
-        // Stop rendering while the activity is not visible: the JS timers keep running, but the
-        // WebView no longer competes for the GPU with whatever is in the foreground.
-        try { if (::web.isInitialized) web.onPause() } catch (_: Exception) {}
         super.onPause()
-    }
-
-    private fun startOverlay() {
-        Prefs.putFlag(this, "overlay_enabled", true)
-        OverlayService.start(this)
+        // If the app is backgrounded inside the recognizer mute window, give
+        // the volume back now instead of relying on the timeout alone.
+        restoreRecognizerMute("pause")
     }
 
     private fun unlockHighRefreshRate() {
@@ -415,7 +718,8 @@ class MainActivity : ComponentActivity() {
                     } catch (_: Throwable) {}
                 }
                 val disp = display ?: (getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-                val modes = disp?.supportedModes
+                val cur = disp?.mode
+                val modes = disp?.supportedModes?.filter { cur == null || (it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight) }
                 val maxMode = modes?.maxByOrNull { it.refreshRate }
                 if (maxMode != null && maxMode.refreshRate >= 90f) {
                     lp.preferredDisplayModeId = maxMode.modeId
@@ -437,14 +741,15 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         webReady = false
         networkEvents.shutdownNow()
-        triggerWorker.shutdownNow()
+        stopModel()
+        // Never leave the notification gate stuck on if the activity dies with the chat open.
+        Notifier.setVoiceChatActive(this, false)
+        destroySpeechRec()
+        try { voiceRec?.release() } catch (_: Exception) {}
+        voiceRec = null
         ui.removeCallbacksAndMessages(null)
         try { fileCb?.onReceiveValue(null) } catch (_: Exception) {}
         fileCb = null
-        try { stt?.stop() } catch (_: Exception) {}
-        try { tts?.shutdown() } catch (_: Exception) {}
-        try { voiceRec?.release() } catch (_: Exception) {}
-        voiceRec = null
         Net.sseStop()
         synchronized(warpListenerLock) {
             if (warpReady) WarpManager.setOnChange(null)
@@ -489,11 +794,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Volatile private var webReady = true
-    @Volatile private var resStatsCache = ""
-    @Volatile private var resStatsAt = 0L
-    @Volatile private var resStatsBusy = false
-
     /** Tells the UI when the server comes up or goes down. */
     private fun watch() {
         val r = ServerState.ready
@@ -504,8 +804,6 @@ class MainActivity : ComponentActivity() {
         }
         val e = ServerState.error
         if (!r && e != null && e != lastErr) { lastErr = e; emit("boot", JSONObject().put("error", e)) }
-        val ph = ServerState.phase
-        if (ph != lastPhase) { lastPhase = ph; emit("phase", JSONObject().put("phase", ph)) }
         if (e == null) lastErr = null
         ui.postDelayed({ watch() }, 1000)
     }
@@ -543,187 +841,14 @@ class MainActivity : ComponentActivity() {
         return uid()
     }
 
-    // ---------- opencode account login (device flow via `opencode console login`) ----------
-
-    private val ansiRe = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(\u0007|\u001B\\\\)|[\u001B\u0000-\u0008\u000B\u000C\u000E-\u001F]")
-    @Volatile private var loginProc: Process? = null
-
-    private fun authEmit(o: JSONObject) = emit("authlogin", o)
-
-    /** Starts `opencode console login` inside proot and streams the device-flow URL/code to the UI. */
-    private fun doAuthLogin() {
-        if (loginProc != null) return authEmit(JSONObject().put("stage", "error").put("error", "Вход уже выполняется"))
-        val u = ensureUid()
-        if (!Runtime.isInstalled(this)) return authEmit(JSONObject().put("stage", "error").put("error", "Linux-окружение ещё не установлено"))
-        thread {
-            var url: String? = null
-            var code: String? = null
-            var sentUrl = false
-            var doneEmail: String? = null
-            var failMsg: String? = null
-            val tail = java.util.ArrayDeque<String>()
-            try {
-                val p = Runtime.prootCmd(this, u, listOf("/usr/local/bin/opencode", "console", "login"))
-                loginProc = p
-                java.io.BufferedReader(java.io.InputStreamReader(p.inputStream, Charsets.UTF_8)).use { r ->
-                    while (true) {
-                        val raw = r.readLine() ?: break
-                        val line = ansiRe.replace(raw, "")
-                        if (tail.size >= 12) tail.poll()
-                        tail.add(line)
-                        if (url == null) {
-                            val m = Regex("Go to:\\s*(https?://\\S+)").find(line)
-                                ?: Regex("(https?://opencode\\.ai/\\S*[?&#][A-Za-z_]*code=[A-Za-z0-9_-]+)").find(line)
-                            m?.let { url = it.groupValues[1] }
-                        }
-                        if (code == null) {
-                            val m = Regex("Enter code:\\s*([A-Za-z0-9_-]+)").find(line)
-                            val uq = url
-                            val m2 = if (m == null && uq != null) Regex("[?&#](?:user_)?code=([A-Za-z0-9_-]+)").find(uq) else null
-                            (m ?: m2)?.let { code = it.groupValues[1] }
-                        }
-                        val u1 = url; val c1 = code
-                        if (!sentUrl && u1 != null && c1 != null) {
-                            sentUrl = true
-                            authEmit(JSONObject().put("stage", "url").put("url", u1).put("code", c1))
-                        }
-                        if (doneEmail == null) Regex("Logged in as\\s+(\\S+)").find(line)?.let { doneEmail = it.groupValues[1] }
-                        if (failMsg == null) {
-                            if (line.contains("Device code expired")) failMsg = "Код входа истёк. Попробуйте ещё раз"
-                            else if (line.contains("Authorization denied")) failMsg = "Вход отклонён"
-                            else Regex("Error:\\s*(.{3,})").find(line)?.let { failMsg = it.groupValues[1].trim() }
-                        }
-                    }
-                }
-                // wait for the CLI to finish writing the account db before restarting the server
-                val fin = p.waitFor()
-                val em = doneEmail; val fm = failMsg
-                if (em != null) {
-                    // mirror the console account into the Zen credential store BEFORE the restart,
-                    // otherwise the provider stays anonymous and every model hits the shared free quota
-                    val synced = syncZenCredential(this@MainActivity, u, em)
-                    authEmit(JSONObject().put("stage", "done").put("email", em).put("synced", synced))
-                } else if (fm != null) {
-                    authEmit(JSONObject().put("stage", "error").put("error", fm))
-                } else if (fin != 0) {
-                    authEmit(JSONObject().put("stage", "error").put("error", "opencode вернул код $fin: " + tail.joinToString(" / ").take(300)))
-                } else {
-                    authEmit(JSONObject().put("stage", "error").put("error", "Вход прерван"))
-                }
-            } catch (e: Exception) {
-                authEmit(JSONObject().put("stage", "error").put("error", e.message ?: "Не удалось запустить вход"))
-            } finally {
-                loginProc = null
-            }
-        }
-    }
-
-    /**
-     * opencode 1.x: `console login` stores the account in opencode.db (tables `account` +
-     * `account_state`), but the OpenCode Zen provider only becomes non-anonymous when the
-     * integration store (`credential` table, integration_id='opencode') holds the OAuth token.
-     * Without this mirror the provider stays anonymous even after a successful login and every
-     * model reports "Free usage limit reached" - exactly the "logged in but still sitting on
-     * the free shared account" bug. We write the credential row the integration system would
-     * have stored, so the personal Zen quota actually applies after the login.
-     */
-    private fun syncZenCredential(c: Context, uid: String, email: String): Boolean {
-        val db = File(Runtime.home(c, uid), ".local/share/opencode/opencode.db")
-        if (!db.exists()) return false
-        return try {
-            SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READWRITE).use { sq ->
-                val row = sq.rawQuery(
-                    "SELECT id,url,access_token,refresh_token,token_expiry FROM account WHERE email=? ORDER BY time_updated DESC LIMIT 1",
-                    arrayOf(email)
-                ).use { r ->
-                    if (r.moveToFirst()) listOf(
-                        r.getString(0), r.getString(1), r.getString(2), r.getString(3),
-                        if (r.isNull(4)) null else r.getLong(4)
-                    ) else null
-                } ?: return false
-                val accId = row[0] as? String ?: return false
-                val url = row[1] as? String
-                val access = row[2] as? String ?: return false
-                val refresh = row[3] as? String ?: return false
-                val expiry = row[4] as? Long
-                val mirrored = sq.rawQuery("SELECT value FROM credential WHERE integration_id='opencode'", null).use { r ->
-                    while (r.moveToNext()) {
-                        val v = r.getString(0) ?: continue
-                        if (v.contains("\"access\":\"$access\"") && v.contains("\"refresh\":\"$refresh\"")) return@use true
-                    }
-                    false
-                }
-                if (mirrored) return true
-                val now = System.currentTimeMillis()
-                val meta = JSONObject()
-                    .put("server", if (url.isNullOrEmpty()) "https://opencode.ai/console" else url)
-                    .put("accountID", accId).put("email", email)
-                val value = JSONObject()
-                    .put("type", "oauth").put("methodID", "device")
-                    .put("access", access).put("refresh", refresh)
-                    .put("expires", expiry ?: (now + 3_600_000L))
-                    .put("metadata", meta)
-                sq.beginTransaction()
-                try {
-                    sq.execSQL("DELETE FROM credential WHERE integration_id='opencode'")
-                    sq.execSQL(
-                        "INSERT INTO credential (id,integration_id,label,value,connector_id,method_id,active,time_created,time_updated) VALUES (?,?,?,?,?,?,?,?,?)",
-                        arrayOf<Any>("cred_" + java.lang.Long.toString(now, 36) + (100..999).random(), "opencode", email, value.toString(), "opencode", "device", 1, now, now)
-                    )
-                    sq.setTransactionSuccessful()
-                } finally { sq.endTransaction() }
-                true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    /** Removes the mirrored Zen credential when the user logs out of the opencode account. */
-    private fun dropZenCredential(c: Context, uid: String) {
-        val db = File(Runtime.home(c, uid), ".local/share/opencode/opencode.db")
-        if (!db.exists()) return
-        try {
-            SQLiteDatabase.openDatabase(db.path, null, SQLiteDatabase.OPEN_READWRITE).use { sq ->
-                sq.execSQL("DELETE FROM credential WHERE integration_id='opencode'")
-            }
-        } catch (_: Exception) {}
-    }
-
-    /** Runs `opencode console logout <email>` (quick, non-interactive with an explicit email). */
-    private fun doAuthLogout(email: String) {
-        val u = ensureUid()
-        if (!Runtime.isInstalled(this)) return emit("authlogout", JSONObject().put("ok", false).put("error", "Окружение не готово"))
-        thread {
-            try {
-                val p = Runtime.prootCmd(this, u, listOf("/usr/local/bin/opencode", "console", "logout", email))
-                val out = StringBuilder()
-                java.io.BufferedReader(java.io.InputStreamReader(p.inputStream, Charsets.UTF_8)).use { r ->
-                    while (true) {
-                        val l = r.readLine() ?: break
-                        out.append(ansiRe.replace(l, "")).append('\n')
-                    }
-                }
-                val fin = p.waitFor()
-                val text = out.toString()
-                val ok = fin == 0 && !text.contains("Not logged in") && !text.contains("Account not found")
-                val e = if (ok) null else if (text.contains("Account not found")) "Аккаунт не найден" else if (text.contains("Not logged in")) "Вход не выполнен" else "opencode вернул код $fin"
-                if (ok) dropZenCredential(this@MainActivity, u)
-                emit("authlogout", if (ok) JSONObject().put("ok", true) else JSONObject().put("ok", false).put("error", e ?: "Ошибка выхода"))
-            } catch (e: Exception) {
-                emit("authlogout", JSONObject().put("ok", false).put("error", e.message ?: "Ошибка выхода"))
-            }
-        }
-    }
-
-
     private fun perms() = JSONObject().apply {
         put("notifications", Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-        put("files", Environment.isExternalStorageManager())
+        put("microphone", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        put("files", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
+            else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
         put("install", packageManager.canRequestPackageInstalls())
         put("battery", (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName))
-        put("mic", checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
 
     private fun flags() = JSONObject().apply {
@@ -735,25 +860,9 @@ class MainActivity : ComponentActivity() {
         val jsonc = File(dir, "opencode.jsonc")
         val json = File(dir, "opencode.json")
         if (jsonc.exists()) {
-            if (!json.exists() || json.length() == 0L) {
+            if (!json.exists()) {
                 try { jsonc.copyTo(json, overwrite = true) } catch (_: Exception) {}
-            } else {
-                // Both exist: keep json as the target, but merge any keys that only live in
-                // the user's jsonc so custom providers/options are not silently discarded.
-                try {
-                    val from = JSONObject(Runtime.cleanJson(jsonc.readText()))
-                    val to = JSONObject(Runtime.cleanJson(json.readText()))
-                    var merged = false
-                    val keys = from.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        if (!to.has(k)) { to.put(k, from.get(k)); merged = true }
-                    }
-                    if (merged) json.writeText(to.toString(2))
-                } catch (_: Exception) {}
             }
-            // Keep a copy of the original jsonc before removing it (no data loss).
-            try { jsonc.copyTo(File(dir, "opencode.jsonc.migrated-" + System.currentTimeMillis()), overwrite = true) } catch (_: Exception) {}
             try { jsonc.delete() } catch (_: Exception) {}
         }
         return json
@@ -826,7 +935,6 @@ class MainActivity : ComponentActivity() {
                     "project" -> File(Runtime.hostPath(this, uid(), pendingDir.ifEmpty { "/root" }), "AGENTS.md")
                     "plugin" -> File(File(cfg, "plugins"), name)
                     "skill" -> File(File(cfg, "skills"), name)
-                    "backup" -> File(cacheDir, "restore.ocmbak")
                     else -> {
                         if (!name.endsWith(".md")) name += ".md"
                         File(File(cfg, if (kind == "command") "commands" else "agents"), name)
@@ -834,16 +942,92 @@ class MainActivity : ComponentActivity() {
                 }
                 dest.parentFile?.mkdirs()
                 contentResolver.openInputStream(uri)!!.use { i -> dest.outputStream().use { i.copyTo(it) } }
-                emit("picked", JSONObject().put("ok", true).put("file", dest.name).put("path", dest.absolutePath).put("kind", kind))
+                emit("picked", JSONObject().put("ok", true).put("file", dest.name).put("kind", kind))
             } catch (e: Exception) {
                 emit("picked", JSONObject().put("ok", false).put("error", e.message ?: "failed"))
             }
         }
     }
 
-    // ---------- OpenApp & Web Preview helpers ----------
+    // ---------- attach a file by real path (no base64 upload) ----------
 
-    private val triggerWorker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+    private fun queryDisplayName(uri: Uri): String? =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    private fun querySize(uri: Uri): Long =
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+            ?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
+
+    private fun externalGuestPath(f: File): String? {
+        val root = Environment.getExternalStorageDirectory().absolutePath
+        val p = f.absolutePath
+        return when {
+            p == root -> "/sdcard"
+            p.startsWith("$root/") -> "/sdcard" + p.removePrefix(root)
+            else -> null
+        }
+    }
+
+    private fun resolveDocumentPath(uri: Uri): File? {
+        if (uri.scheme == "file") return uri.path?.let { File(it) }
+        return try {
+            val id = DocumentsContract.getDocumentId(uri)
+            when {
+                uri.authority == "com.android.externalstorage.documents" -> {
+                    val parts = id.split(":", limit = 2)
+                    if (parts.size != 2) return null
+                    val base = if (parts[0].equals("primary", true)) Environment.getExternalStorageDirectory()
+                    else File("/storage/${parts[0]}")
+                    File(base, parts[1])
+                }
+                id.startsWith("raw:") -> File(id.removePrefix("raw:"))
+                else -> null
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun uniqueDest(dir: File, name: String): File {
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "file" }
+        var f = File(dir, safe)
+        if (!f.exists()) return f
+        val dot = safe.lastIndexOf('.')
+        val base = if (dot > 0) safe.substring(0, dot) else safe
+        val ext = if (dot > 0) safe.substring(dot) else ""
+        var i = 1
+        while (true) { f = File(dir, "$base-$i$ext"); if (!f.exists()) return f; i++ }
+    }
+
+    private fun onPathPicked(uri: Uri?) {
+        if (uri == null) return
+        thread {
+            try {
+                val name = queryDisplayName(uri) ?: "file"
+                val size = querySize(uri)
+                if (size > 200L * 1024 * 1024) {
+                    emit("picked_path", JSONObject().put("ok", false).put("error", "File is larger than 200 MB"))
+                    return@thread
+                }
+                val real = resolveDocumentPath(uri)
+                val guest = real?.let { externalGuestPath(it) }
+                if (guest != null && real != null && real.canRead()) {
+                    emit("picked_path", JSONObject().put("ok", true).put("path", guest)
+                        .put("name", name).put("size", size).put("copied", false))
+                    return@thread
+                }
+                val dir = Runtime.hostPath(this, uid(), "/root/attachments").apply { mkdirs() }
+                val dest = uniqueDest(dir, name)
+                contentResolver.openInputStream(uri)!!.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+                emit("picked_path", JSONObject().put("ok", true)
+                    .put("path", "/root/attachments/${dest.name}")
+                    .put("name", dest.name).put("size", dest.length()).put("copied", true))
+            } catch (e: Exception) {
+                emit("picked_path", JSONObject().put("ok", false).put("error", e.message ?: "failed"))
+            }
+        }
+    }
+
+    // ---------- OpenApp & Web Preview helpers ----------
 
     private fun checkOpenAppTrigger() {
         try {
@@ -859,7 +1043,7 @@ class MainActivity : ComponentActivity() {
                     val app = f.readText().trim()
                     f.delete()
                     if (app.isNotEmpty()) {
-                        ui.post { if (webReady) launchApp(app) }
+                        ui.post { launchApp(app) }
                         break
                     }
                 }
@@ -874,12 +1058,15 @@ class MainActivity : ComponentActivity() {
                 if (f.exists()) {
                     val path = f.readText().trim()
                     prevFiles.forEach { runCatching { it.delete() } }
-                    val url = prepareWebPreview(path)
-                    emit("preview", JSONObject().put("path", path).put("url", url))
+                    ui.post {
+                        val url = prepareWebPreview(path)
+                        emit("preview", JSONObject().put("path", path).put("url", url))
+                    }
                     break
                 }
             }
         } catch (_: Exception) {}
+        ui.postDelayed({ checkOpenAppTrigger() }, 250)
     }
 
     fun launchApp(target: String): Boolean {
@@ -1015,7 +1202,6 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
-    @Synchronized
     private fun prepareWebPreview(path: String): String {
         val u = uid()
         val p = path.trim()
@@ -1085,7 +1271,7 @@ class MainActivity : ComponentActivity() {
                 fileListHtml.append("""
                     <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid #27272a;">
                         <span style="font-family:monospace;color:#e4e4e7;">${f.name}</span>
-                        ${if (isH) "<a href=\"${f.name}\" style=\"color:#38bdf8;text-decoration:none;font-weight:600;\">Открыть ▶</a>" else if (isImg) "<a href=\"${f.name}\" style=\"color:#a1a1aa;text-decoration:none;\">Изображение 🖼</a>" else "<span style=\"color:#71717a;\">${f.length() / 1024} KB</span>"}
+                        ${if (isH) "<a href=\"${f.name}\" style=\"color:#a1a1aa;text-decoration:none;font-weight:600;\">Открыть</a>" else if (isImg) "<a href=\"${f.name}\" style=\"color:#a1a1aa;text-decoration:none;\">Изображение</a>" else "<span style=\"color:#71717a;\">${f.length() / 1024} KB</span>"}
                     </div>
                 """.trimIndent())
             }
@@ -1100,7 +1286,7 @@ class MainActivity : ComponentActivity() {
                         body { background: #0d0d0f; color: #f4f4f5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; margin: 0; }
                         .card { max-width: 540px; margin: 20px auto; background: #141417; border: 1px solid #27272a; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
                         .hdr { padding: 16px; border-bottom: 1px solid #27272a; display: flex; align-items: center; gap: 10px; }
-                        h2 { margin: 0; font-size: 16px; color: #38bdf8; }
+                        h2 { margin: 0; font-size: 16px; color: #e4e4e7; display: flex; align-items: center; gap: 8px; }
                         p { color: #a1a1aa; font-size: 13px; margin: 6px 0 0; }
                     </style>
                 </head>
@@ -1108,7 +1294,10 @@ class MainActivity : ComponentActivity() {
                     <div class="card">
                         <div class="hdr">
                             <div>
-                                <h2>🌐 Встроенный Веб-Предпросмотр</h2>
+                                <h2>
+                                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#a1a1aa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20"/></svg>
+                                    Встроенный веб-предпросмотр
+                                </h2>
                                 <p>Проект: ${target.name}</p>
                             </div>
                         </div>
@@ -1121,28 +1310,127 @@ class MainActivity : ComponentActivity() {
             """.trimIndent())
         }
 
-        val encoded = android.net.Uri.encode(entryName)
-        return "https://appassets.androidplatform.net/_preview/$encoded"
-    }
-
-    /** Stable per-project shadow-repo path (guest path hashed to a safe directory name). */
-    private fun checkpointRepo(dir: String): String {
-        val h = MessageDigest.getInstance("SHA-256").digest(dir.toByteArray())
-            .joinToString("") { "%02x".format(it) }.take(16)
-        return "/root/.ocm/checkpoints/p-" + h
+        return "https://appassets.androidplatform.net/_preview/$entryName"
     }
 
     // ---------- JS bridge ----------
 
+    @Volatile private var modelProcess: Process? = null
+    private val modelGeneration = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun stopModel() {
+        modelGeneration.incrementAndGet()
+        modelProcess?.destroy()
+        modelProcess = null
+    }
+
+    @Volatile private var gateKey = ""
+    @Volatile private var gateArmed = false
+
+    /**
+     * addJavascriptInterface отдаёт объект всем фреймам, включая предпросмотр чужих страниц.
+     * Поэтому наружу смотрит только этот шлюз: без ключа страницы приложения вызвать мост нельзя.
+     */
+    inner class Gate(private val target: Bridge) {
+        private val methods = Bridge::class.java.methods
+            .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
+            .associateBy { it.name }
+
+        @JavascriptInterface fun claim(): String {
+            if (!gateArmed) return ""
+            gateArmed = false
+            gateKey = java.util.UUID.randomUUID().toString()
+            return JSONObject().put("key", gateKey).put("methods", org.json.JSONArray(methods.keys.toList())).toString()
+        }
+
+        @JavascriptInterface fun run(key: String, name: String, args: String): String {
+            if (gateKey.isEmpty() || key != gateKey) return "{}"
+            val method = methods[name] ?: return "{}"
+            return try {
+                val list = org.json.JSONArray(args)
+                val values = method.parameterTypes.mapIndexed { i, type ->
+                    when (type) {
+                        Boolean::class.javaPrimitiveType -> list.optBoolean(i)
+                        Double::class.javaPrimitiveType -> list.optDouble(i, 1.0)
+                        else -> if (list.isNull(i)) "" else list.optString(i)
+                    }
+                }
+                val result = method.invoke(target, *values.toTypedArray())
+                JSONObject().put("v", if (result is Unit) null else result).toString()
+            } catch (e: Exception) {
+                android.util.Log.e("LiryBridge", "bridge call failed: $name", e)
+                "{}"
+            }
+        }
+    }
+
+    /** В изолированном предпросмотре localStorage недоступен и бросает исключение: подменяем его памятью. */
+    private fun withStorageShim(html: String): String {
+        val shim = "<script>(function(){function m(){var d=Object.create(null);return{" +
+            "getItem:function(k){return k in d?d[k]:null},setItem:function(k,v){d[k]=String(v)}," +
+            "removeItem:function(k){delete d[k]},clear:function(){d=Object.create(null)}," +
+            "key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}};" +
+            "['localStorage','sessionStorage'].forEach(function(n){try{window[n].length}catch(e){" +
+            "try{Object.defineProperty(window,n,{value:m(),configurable:true})}catch(_){}}})})()</script>"
+        val anchor = Regex("(?i)<head(\\s[^>]*)?>").find(html) ?: Regex("(?i)<!doctype[^>]*>").find(html)
+        val at = anchor?.range?.last?.plus(1) ?: 0
+        return html.substring(0, at) + shim + html.substring(at)
+    }
+
     inner class Bridge {
-        // state() is called on every ready/phase transition from the WebView JS thread. Reading the
-        // rootfs stamp file and the rootfs.id asset synchronously there blocked all JS and repaints.
-        @Volatile private var installedCache: Boolean? = null
-        @Volatile private var assetStampCache: String? = null
-        private fun installed(): Boolean = installedCache ?: Runtime.isInstalled(this@MainActivity).also { installedCache = it }
-        private fun assetStamp(): String = assetStampCache ?: (try {
-            assets.open("rootfs.id").bufferedReader().use { it.readText().trim() }
-        } catch (_: Exception) { "" }).also { assetStampCache = it }
+        @JavascriptInterface fun localModel(id: String) {
+            // "hf:владелец/репозиторий:файл.gguf:sha256" (текст) или "sdhf:…" (картинки)
+            val custom = Regex("^(hf|sdhf):([A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}):([A-Za-z0-9][A-Za-z0-9._-]{0,119}\\.(?:gguf|safetensors)):([0-9a-f]{64})$").matchEntire(id)
+            if (custom == null && id !in listOf("stop", "coder", "qwen", "sd")) return
+            stopModel()
+            if (id == "stop") return
+            val kind = custom?.groupValues?.get(1) ?: id
+            val extra = custom?.groupValues?.drop(2) ?: emptyList()
+            val isImage = kind == "sd" || kind == "sdhf"
+            val generation = modelGeneration.get()
+            val userId = ensureUid()
+            val context = this@MainActivity
+            Thread({
+                val key = java.util.UUID.randomUUID().toString()
+                fun report(state: String, message: String = "", done: Long = -1, total: Long = 0) {
+                    if (modelGeneration.get() != generation) return
+                    val event = JSONObject().put("id", id).put("state", state).put("message", message)
+                    if (done >= 0) event.put("done", done).put("total", total)
+                    if (state == "ready") event.put("key", key)
+                    emit("local_model", event)
+                }
+                try {
+                    val script = context.assets.open("local-model.sh").bufferedReader().use { it.readText() }
+                    val process = Runtime.prootCmd(context, userId, listOf("/bin/bash", "-c", script, "local-model", kind, key) + extra)
+                    if (generation != modelGeneration.get()) { process.destroy(); return@Thread }
+                    modelProcess = process
+                    var announced = false
+                    var last = ""
+                    process.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { line ->
+                            if (!announced) {
+                                if (line == "IMAGE_READY" || line == "LLAMA_READY") {
+                                    announced = true
+                                    report(if (isImage) "image" else "ready")
+                                } else if (line.startsWith("PROGRESS|")) {
+                                    // PROGRESS|что качается|скачано байт|всего байт
+                                    val p = line.split('|')
+                                    if (p.size == 4) report("loading", p[1], p[2].toLongOrNull() ?: 0, p[3].toLongOrNull() ?: 0)
+                                } else if (line.startsWith("STEP|")) {
+                                    report("loading", line.substringAfter('|'))
+                                } else if (line.isNotBlank()) {
+                                    last = line.replace(key, "***").takeLast(160) // только для текста ошибки
+                                }
+                            }
+                        }
+                    }
+                    val result = process.waitFor()
+                    if (!announced || !isImage || result != 0) report("error", "Код $result · $last")
+                } catch (e: Exception) {
+                    report("error", e.message ?: "Не удалось запустить модель")
+                }
+            }, "local-model").start()
+        }
 
         @JavascriptInterface fun state(): String = JSONObject().apply {
             put("version", BuildConfig.VERSION_NAME); put("code", BuildConfig.VERSION_CODE)
@@ -1150,13 +1438,10 @@ class MainActivity : ComponentActivity() {
             put("guest", Prefs.get(this@MainActivity, "guest") == "1")
             if (Prefs.get(this@MainActivity, "guest") == "1") put("pw", Prefs.get(this@MainActivity, "guestpw"))
             put("googleConfigured", BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotEmpty())
-            put("installed", installed())
-            put("assetStamp", assetStamp())
+            put("installed", Runtime.isInstalled(this@MainActivity))
             put("core", Updater.installedCore(this@MainActivity))
+            put("online", Runtime.isOnline(this@MainActivity))
             put("perms", perms()); put("flags", flags()); put("ready", ServerState.ready)
-            put("port", ServerState.port); put("serverError", ServerState.error ?: "")
-            put("phase", ServerState.phase)
-            put("overlay", try { Settings.canDrawOverlays(this@MainActivity) } catch (_: Exception) { false })
         }.toString()
 
         // --- account / lifecycle ---
@@ -1177,16 +1462,6 @@ class MainActivity : ComponentActivity() {
             }
             emit("signin", JSONObject().put("ok", true).put("guest", true))
         }
-
-        /** Настоящий вход в аккаунт opencode (Google/GitHub) — device flow через `opencode console login`. */
-        @JavascriptInterface fun authLogin() { runOnUiThread { doAuthLogin() } }
-
-        @JavascriptInterface fun authCancel() {
-            try { loginProc?.destroy() } catch (_: Exception) {}
-        }
-
-        /** Выход из аккаунта opencode: `opencode console logout <email>`. */
-        @JavascriptInterface fun authLogout(email: String) { runOnUiThread { doAuthLogout(email) } }
 
         /** Вход по email без Google: uid = SHA-256(email), как и для Google-аккаунтов. У каждого email — свой изолированный профиль. */
         @JavascriptInterface fun signInEmail(email: String) {
@@ -1221,7 +1496,6 @@ class MainActivity : ComponentActivity() {
             thread {
                 try {
                     Runtime.install(this@MainActivity) { emit("install", JSONObject().put("pct", it)) }
-                    installedCache = null
                     emit("install", JSONObject().put("done", true))
                 } catch (e: Throwable) {
                     emit("install", JSONObject().put("error", e.message ?: e.toString()))
@@ -1237,9 +1511,8 @@ class MainActivity : ComponentActivity() {
                     stopService(Intent(this@MainActivity, OpenCodeService::class.java))
                     Runtime.rmrf(Runtime.rootfs(this@MainActivity))
                     Runtime.rmrf(File(filesDir, "rootfs.new"))
-                    filesDir.listFiles { f -> f.name.startsWith("rootfs.broken") }?.forEach { Runtime.rmrf(it) }
+                    filesDir.listFiles()?.filter { f -> f.name.startsWith("rootfs.broken") }?.forEach { Runtime.rmrf(it) }
                     Runtime.install(this@MainActivity) { emit("install", JSONObject().put("pct", it)) }
-                    installedCache = null
                     emit("install", JSONObject().put("done", true))
                 } catch (e: Throwable) {
                     emit("install", JSONObject().put("error", e.message ?: e.toString()))
@@ -1260,14 +1533,280 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 stopService(Intent(this@MainActivity, OpenCodeService::class.java))
                 ServerState.ready = false
+                if (lastReady) {
+                    lastReady = false
+                    emit("server", JSONObject().put("ready", false))
+                }
                 ui.postDelayed({ start() }, 700)
             }
         }
 
-        // Full restart: stop the server, then kill the whole app process.
-        // A pending alarm relaunches the app once the process is gone, so the fresh
-        // start never races with the dying process (which previously made the app
-        // vanish without reopening).
+        @JavascriptInterface fun resetConfig() {
+            runOnUiThread {
+                val u = uid()
+                if (u.isNotEmpty()) {
+                    Runtime.sanitizeConfig(this@MainActivity, u, forceReset = true)
+                }
+                restartServer()
+            }
+        }
+
+        @JavascriptInterface fun minimize() { runOnUiThread { moveTaskToBack(true) } }
+
+        @JavascriptInterface fun grant(kind: String) {
+            runOnUiThread {
+                val pkg = Uri.parse("package:$packageName")
+                when (kind) {
+                    "notifications" -> if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    "microphone" -> microphonePerm.launch(Manifest.permission.RECORD_AUDIO)
+                    "files" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg))
+                        else storagePerm.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+                    "install" -> startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))
+                    "battery" -> startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
+                }
+            }
+        }
+
+        @JavascriptInterface fun setFlag(key: String, value: Boolean) {
+            if (key in FLAG_KEYS) Prefs.putFlag(this@MainActivity, key, value)
+        }
+
+        // While the voice chat is open, Notifier drops event notifications and chimes entirely
+        // (testSound included: JS also uses it as the quota chime, not only as a settings preview).
+        @JavascriptInterface fun setVoiceChatActive(active: Boolean) { Notifier.setVoiceChatActive(this@MainActivity, active) }
+        @JavascriptInterface fun testSound(kind: String) { Notifier.beep(kind) }
+        @JavascriptInterface fun notify(kind: String, title: String, text: String) {
+            runOnUiThread {
+                try {
+                    Notifier.event(this@MainActivity, kind, title, text)
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface fun startVoiceInput(lang: String) {
+            runOnUiThread {
+                pendingVoiceLang = lang
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    audioPerm.launch(Manifest.permission.RECORD_AUDIO)
+                } else {
+                    beginHeadlessVoice(lang)
+                }
+            }
+        }
+
+        @JavascriptInterface fun stopVoiceInput() {
+            runOnUiThread {
+                val rec = speechRec ?: return@runOnUiThread
+                try { rec.stopListening() } catch (_: Exception) {}
+                // stopListening should end in onResults/onError (which destroys the recognizer).
+                // If neither arrives, do not leave the mic/focus held and the UI stuck forever.
+                ui.postDelayed({
+                    if (speechRec === rec) {
+                        Log.w("OCM-VOICE", "no results after stopListening, destroying recognizer")
+                        finishSpeechRec(rec)
+                        emit("voice_error", JSONObject()
+                            .put("code", SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                            .put("message", "Тишина"))
+                    }
+                }, 3000)
+            }
+        }
+
+        @JavascriptInterface fun cancelVoiceInput() {
+            runOnUiThread {
+                destroySpeechRec()
+            }
+        }
+
+        // --- offline speech synthesis for the voice chat (Piper on sherpa-onnx) ---
+        @JavascriptInterface fun insets(): String = lastInsets.toString()
+        @JavascriptInterface fun setImmersive(on: Boolean) {
+            immersive = on
+            Prefs.put(this@MainActivity, "immersive", if (on) "1" else "0")
+            runOnUiThread { applyImmersive() }
+        }
+        @JavascriptInterface fun setTheme(dark: Boolean) {
+            Prefs.put(this@MainActivity, "darkTheme", if (dark) "1" else "0")
+            runOnUiThread {
+                val bg = if (dark) 0xFF0D0D10.toInt() else 0xFFF3F3F6.toInt()
+                rootView.setBackgroundColor(bg)
+                web.setBackgroundColor(bg)
+                WindowCompat.getInsetsController(window, window.decorView)?.let {
+                    it.isAppearanceLightStatusBars = !dark
+                    it.isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
+        @JavascriptInterface fun immersiveOn(): Boolean = immersive
+        @JavascriptInterface fun ttsSelect(id: String) = Tts.selectVoice(id)
+        @JavascriptInterface fun ttsStatus(): String = Tts.status(this@MainActivity).toString()
+        @JavascriptInterface fun ttsPrepare() { Tts.prepare(this@MainActivity) { n, d -> emit(n, d) } }
+        @JavascriptInterface fun ttsSpeak(text: String, speed: Double): Int = Tts.speak(this@MainActivity, text, speed)
+        @JavascriptInterface fun ttsStop() { Tts.stop() }
+        @JavascriptInterface fun ttsDelete() { Tts.delete(this@MainActivity) }
+
+        // --- network (local server) ---
+        @JavascriptInterface fun http(id: String, method: String, path: String, body: String) {
+            Net.request(this@MainActivity, id, method, path, body) { n, d -> emit(n, d) }
+        }
+        @JavascriptInterface fun extHttp(id: String, method: String, url: String, headersJson: String, body: String) {
+            Net.extRequest(this@MainActivity, id, method, url, headersJson, body) { n, d -> emit(n, d) }
+        }
+        @JavascriptInterface fun drop(id: String) { Net.drop(this@MainActivity, id) }
+        @JavascriptInterface fun sseStart() { Net.sseStart { n, d -> emit(n, d) } }
+        @JavascriptInterface fun sseStop() { Net.sseStop() }
+        @JavascriptInterface fun wsOpen(id: String, path: String) { Net.wsOpen(id, path) { n, d -> emit(n, d) } }
+        @JavascriptInterface fun wsSend(id: String, text: String) { Net.wsSend(id, text) }
+        @JavascriptInterface fun wsClose(id: String) { Net.wsClose(id) }
+
+        // --- files (paths as the agent sees them) ---
+        @JavascriptInterface fun ls(path: String): String = Runtime.ls(this@MainActivity, uid(), path).toString()
+        @JavascriptInterface fun fs(op: String, path: String, arg: String): String = Runtime.fs(this@MainActivity, uid(), op, path, arg).toString()
+
+        @JavascriptInterface fun readText(path: String): String = try {
+            val f = Runtime.hostPath(this@MainActivity, uid(), path)
+            if (!f.isFile) JSONObject().put("ok", false).put("err", "Not a file").toString()
+            else if (f.length() > 2_000_000) JSONObject().put("ok", false).put("err", "File is too large").toString()
+            else JSONObject().put("ok", true).put("text", f.readText()).toString()
+        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
+
+        @JavascriptInterface fun writeText(path: String, text: String): String = try {
+            val f = Runtime.hostPath(this@MainActivity, uid(), path)
+            f.parentFile?.mkdirs(); f.writeText(text)
+            JSONObject().put("ok", true).toString()
+        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
+
+        @JavascriptInterface fun cfgRead(): String = try { cfgFile().takeIf { it.exists() }?.readText() ?: "" } catch (_: Exception) { "" }
+
+        @JavascriptInterface fun cfgWrite(text: String): String = try {
+            val f = cfgFile(); f.parentFile?.mkdirs(); f.writeText(text)
+            JSONObject().put("ok", true).toString()
+        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
+
+        @JavascriptInterface fun readLog(): String = try { File(filesDir, "server.log").readText().takeLast(60_000) } catch (_: Exception) { "" }
+
+        @JavascriptInterface fun pickFile(kind: String, dir: String) {
+            runOnUiThread { pendingKind = kind; pendingDir = dir; picker.launch(arrayOf("*/*")) }
+        }
+
+        @JavascriptInterface fun pickPath() {
+            runOnUiThread { pathPicker.launch(arrayOf("*/*")) }
+        }
+
+        // --- clipboard / share / links ---
+        @JavascriptInterface fun copy(text: String) {
+            runOnUiThread { (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OpenCode", text)) }
+        }
+
+        @JavascriptInterface fun pasteText(): String = try {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
+        } catch (_: Exception) { "" }
+
+        @JavascriptInterface fun share(text: String) {
+            runOnUiThread {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text.take(400_000))
+                startActivity(Intent.createChooser(send, null))
+            }
+        }
+
+        @JavascriptInterface fun openLink(url: String) { runOnUiThread { openExternal(Uri.parse(url)) } }
+
+        @JavascriptInterface fun openApp(target: String): Boolean = this@MainActivity.launchApp(target)
+
+        @JavascriptInterface fun preparePreview(path: String): String = this@MainActivity.prepareWebPreview(path)
+
+        @JavascriptInterface fun isOnline(): Boolean {
+            return Runtime.isOnline(this@MainActivity)
+        }
+
+        // --- Media cache / save / share ---
+        @JavascriptInterface fun cacheMediaImage(id: String, src: String, filename: String) {
+            thread(name = "media-cache") {
+                try {
+                    val saved = cacheMediaBytes(src, filename)
+                    val encodedPath = Uri.encode(saved.absolutePath)
+                    emit("media_cached", JSONObject().apply {
+                        put("id", id)
+                        put("ok", true)
+                        put("path", saved.absolutePath)
+                        put("name", saved.name)
+                        put("url", "https://appassets.androidplatform.net/_media/?path=$encodedPath")
+                    })
+                } catch (e: Exception) {
+                    emit("media_cached", JSONObject().apply {
+                        put("id", id)
+                        put("ok", false)
+                        put("error", e.message ?: "cache failed")
+                    })
+                }
+            }
+        }
+
+        @JavascriptInterface fun saveMediaImage(src: String, filename: String) {
+            thread(name = "media-save") {
+                try {
+                    val name = saveMediaToDownloads(src, filename)
+                    emit("media_saved", JSONObject().put("ok", true).put("name", name))
+                } catch (e: Exception) {
+                    emit("media_saved", JSONObject().put("ok", false).put("error", e.message ?: "save failed"))
+                }
+            }
+        }
+
+        @JavascriptInterface fun shareImage(src: String, filename: String) {
+            thread(name = "media-share") {
+                try {
+                    shareMediaFile(src, filename)
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        Toast.makeText(this@MainActivity, e.message ?: "Share failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        // --- OTA ---
+        @JavascriptInterface fun checkUpdates() {
+            thread {
+                val o = JSONObject()
+                try {
+                    val a = Updater.latestApp()
+                    if (a != null && a.code > BuildConfig.VERSION_CODE) o.put("app", JSONObject().put("name", a.name))
+                } catch (e: Exception) { o.put("error", e.message ?: "offline") }
+                try {
+                    val t = Updater.latestCore()
+                    if (t != null && t != Updater.installedCore(this@MainActivity)) o.put("core", t)
+                } catch (e: Exception) { o.put("error", e.message ?: "offline") }
+                emit("update", o)
+            }
+        }
+
+        @JavascriptInterface fun applyAppUpdate() {
+            thread {
+                try {
+                    if (!packageManager.canRequestPackageInstalls()) {
+                        grant("install"); emit("update", JSONObject().put("error", "Allow installing apps, then try again")); return@thread
+                    }
+                    val a = Updater.latestApp() ?: throw IllegalStateException("No release found")
+                    val f = Updater.downloadApp(this@MainActivity, a) { emit("update", JSONObject().put("pct", it).put("what", "app")) }
+                    runOnUiThread { Updater.installApk(this@MainActivity, f) }
+                } catch (e: Exception) { emit("update", JSONObject().put("error", e.message ?: "failed")) }
+            }
+        }
+
+        @JavascriptInterface fun applyCoreUpdate() {
+            thread {
+                try {
+                    val tag = Updater.latestCore() ?: throw IllegalStateException("No 1.x release found")
+                    Updater.updateCore(this@MainActivity, tag) { emit("update", JSONObject().put("pct", it).put("what", "core")) }
+                    emit("update", JSONObject().put("coreDone", tag))
+                    restartServer()
+                } catch (e: Exception) { emit("update", JSONObject().put("error", e.message ?: "failed")) }
+            }
+        }
+    }
+
+        @JavascriptInterface fun uiHandshake() { uiReady = true; ui.post { flushIntents(); flushShares() } }
         @JavascriptInterface fun hardRestart() {
             runOnUiThread {
                 try { stopService(Intent(this@MainActivity, OpenCodeService::class.java)) } catch (_: Exception) {}
@@ -1289,7 +1828,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // ---- remote CI builds (GitHub/GitLab/Bitbucket/CircleCI/Azure/Codemagic/Bitrise/GCB) ----
         @JavascriptInterface fun ciState(): String {
             val o = JSONObject()
             for (p in listOf("github","gitlab","bitbucket","circleci","azure","codemagic","bitrise","googlecloud")) {
@@ -1339,77 +1877,6 @@ class MainActivity : ComponentActivity() {
                 emit("ci-resp", o)
             }
         }
-
-        @JavascriptInterface fun resetConfig() {
-            // sanitizeConfig parses and rewrites opencode.json: heavy file I/O must not run on the
-            // main looper (ANR risk on slow storage), so do it on a worker and restart afterwards.
-            thread {
-                val u = uid()
-                if (u.isNotEmpty()) {
-                    Runtime.sanitizeConfig(this@MainActivity, u, forceReset = true)
-                }
-                runOnUiThread { restartServer() }
-            }
-        }
-
-        @JavascriptInterface fun minimize() { runOnUiThread { moveTaskToBack(true) } }
-
-        @JavascriptInterface fun grant(kind: String) {
-            runOnUiThread {
-                val pkg = Uri.parse("package:$packageName")
-                when (kind) {
-                    "notifications" -> if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    "files" -> startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg))
-                    "install" -> startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))
-                    "battery" -> startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
-                    "mic" -> if (Build.VERSION.SDK_INT >= 23) micPerm.launch(Manifest.permission.RECORD_AUDIO)
-                    "overlay" -> if (Settings.canDrawOverlays(this@MainActivity)) this@MainActivity.startOverlay()
-                    else overlayPerm.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg))
-                }
-            }
-        }
-
-        @JavascriptInterface fun startOverlay() {
-            runOnUiThread {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    overlayPerm.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                } else this@MainActivity.startOverlay()
-            }
-        }
-
-        @JavascriptInterface fun stopOverlay() { OverlayService.stop(this@MainActivity) }
-
-        /** Publishes the live agent state for the floating bubble (phase, role dots, attention). */
-        @JavascriptInterface fun setOverlayState(json: String) {
-            try {
-                val o = JSONObject(json)
-                Prefs.put(this@MainActivity, "overlay_phase", o.optString("phase", ""))
-                Prefs.put(this@MainActivity, "overlay_jobs", o.optString("jobs", ""))
-                Prefs.putFlag(this@MainActivity, "overlay_attention", o.optBoolean("attention", false))
-                Prefs.putFlag(this@MainActivity, "overlay_error", o.optBoolean("error", false))
-            } catch (_: Exception) {}
-        }
-
-        @JavascriptInterface fun overlayState(): String = try {
-            JSONObject().put("allowed", Settings.canDrawOverlays(this@MainActivity))
-                .put("running", Prefs.flag(this@MainActivity, "overlay_enabled", false))
-                .toString()
-        } catch (e: Exception) { JSONObject().put("allowed", false).put("running", false).toString() }
-
-        @JavascriptInterface fun setFlag(key: String, value: Boolean) {
-            if (key in FLAG_KEYS) Prefs.putFlag(this@MainActivity, key, value)
-        }
-
-        @JavascriptInterface fun testSound(kind: String) { Notifier.beep(kind) }
-        @JavascriptInterface fun notify(kind: String, title: String, text: String) {
-            runOnUiThread {
-                try {
-                    Notifier.event(this@MainActivity, kind, title, text)
-                } catch (_: Exception) {}
-            }
-        }
-
-        /** UI marks a session as an internal side task (AI titles, summaries, duels): no DONE notif. */
         @JavascriptInterface fun silentSession(sid: String) {
             try { OpenCodeService.markSilentSession(sid) } catch (_: Exception) {}
         }
@@ -1432,82 +1899,6 @@ class MainActivity : ComponentActivity() {
             val t = Prefs.get(this@MainActivity, "mm_reply_text"); Prefs.put(this@MainActivity, "mm_reply_text", ""); return t
         }
 
-        // --- continuous speech input (call mode) ---
-        @JavascriptInterface fun sttStart(mode: String, lang: String, bias: String, single: Boolean) {
-            runOnUiThread {
-                if (stt == null) stt = SpeechInput(this@MainActivity) { n, d -> emit(n, d) }
-                if (stt?.isAvailable() != true) {
-                    emit("stt", JSONObject().put("t", "error").put("error", "no_recognizer"))
-                    return@runOnUiThread
-                }
-                // Biasing strings (file names, commands, agent names) dramatically improve recognition
-                // of the project's vocabulary; passed as a comma-separated list from the UI.
-                val words = bias.split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(200).toTypedArray()
-                stt?.start(mode, lang, words, single)
-            }
-        }
-
-        @JavascriptInterface fun sttStop() { runOnUiThread { stt?.stop() } }
-
-        /**
-         * Puts the audio stack into (or out of) voice-communication mode for a call.
-         * In MODE_IN_COMMUNICATION the platform enables its own echo canceller and noise
-         * suppressor for the microphone, which is what makes barge-in workable: without it the
-         * agent's TTS leaked into the recogniser and every reply looked like user speech.
-         */
-        @JavascriptInterface fun callAudio(on: Boolean) {
-            runOnUiThread {
-                try {
-                    val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                    if (on) {
-                        @Suppress("DEPRECATION")
-                        am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-                        am.isSpeakerphoneOn = true
-                    } else {
-                        am.isSpeakerphoneOn = false
-                        @Suppress("DEPRECATION")
-                        am.mode = android.media.AudioManager.MODE_NORMAL
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-
-        @JavascriptInterface fun sttAvailable(): Boolean = try { SpeechRecognizer.isRecognitionAvailable(this@MainActivity) } catch (_: Exception) { false }
-
-        // --- speech output ---
-        @JavascriptInterface fun ttsInit(voice: String, rate: Float, pitch: Float) {
-            runOnUiThread {
-                if (tts == null) tts = Speaker(this@MainActivity) { n, d -> emit(n, d) }
-                tts?.init(voice, rate, pitch)
-            }
-        }
-
-        @JavascriptInterface fun ttsSpeak(text: String) { runOnUiThread { tts?.speak(text) } }
-        @JavascriptInterface fun ttsStop() { runOnUiThread { tts?.stop() } }
-        @JavascriptInterface fun ttsConfigure(voice: String, rate: Float, pitch: Float) { runOnUiThread { tts?.configure(voice, rate, pitch) } }
-        @JavascriptInterface fun ttsVoices(): String = try { tts?.voices() ?: "[]" } catch (_: Exception) { "[]" }
-
-        @JavascriptInterface fun startVoiceInput(lang: String) {
-            runOnUiThread {
-                try {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, if (lang == "en") "Speak now..." else "Говорите...")
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang == "en") "en-US" else "ru-RU")
-                    }
-                    speechLauncher.launch(intent)
-                } catch (e: Exception) {
-                    Toast.makeText(this@MainActivity, "Голосовой ввод недоступен: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        /**
-         * One-shot HTTP GET to an arbitrary URL, used to probe provider catalogues.
-         * The WebView runs on an https origin, so fetching a provider API from JS is subject to CORS
-         * and most providers do not send permissive headers. Doing it natively avoids the problem
-         * entirely and keeps the key out of the page.
-         */
         @JavascriptInterface fun netGet(url: String, headersJson: String, timeoutMs: Int): String = netGetImpl(url, headersJson, timeoutMs, null)
         private fun netGetImpl(url: String, headersJson: String, timeoutMs: Int, callId: String?): String = try {
             val hdrs = try { JSONObject(headersJson) } catch (_: Exception) { JSONObject() }
@@ -1672,7 +2063,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // ---- (35) voice sample recorder: short mic capture saved as a file for voice cloning ----
         @JavascriptInterface fun voiceSampleStart(destPath: String): String = try {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 JSONObject().put("ok", false).put("err", "mic permission").toString()
@@ -1755,7 +2145,6 @@ class MainActivity : ComponentActivity() {
         }
 
         // ================= PHONE CONTROL (no ADB) =================
-
         @JavascriptInterface fun phoneStatus(): String = PhoneControl.status(this@MainActivity).toString()
 
         @JavascriptInterface fun phoneEnableAccessibility() {
@@ -1880,14 +2269,6 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun phoneAnswer(id: String, payload: String) {
             try { PhoneServer.answer(id, JSONObject(payload)) } catch (_: Exception) {}
         }
-
-        @JavascriptInterface fun mediaServerStart() { runOnUiThread { MediaServer.start(this@MainActivity) { n, d -> emit(n, d) } } }
-        @JavascriptInterface fun mediaServerStop() { MediaServer.stop() }
-        @JavascriptInterface fun mediaAnswer(id: String, payload: String) {
-            try { MediaServer.answer(id, JSONObject(payload)) } catch (_: Exception) {}
-        }
-
-        /** Media notification: points back to the media screen when the job finishes. */
         @JavascriptInterface fun notifyMedia(title: String, text: String) {
             runOnUiThread {
                 try {
@@ -1897,26 +2278,6 @@ class MainActivity : ComponentActivity() {
         }
 
         // --- network (local server) ---
-        @JavascriptInterface fun http(id: String, method: String, path: String, body: String) {
-            Net.request(this@MainActivity, id, method, path, body) { n, d -> emit(n, d) }
-        }
-        @JavascriptInterface fun extHttp(id: String, method: String, url: String, headersJson: String, body: String) {
-            Net.extRequest(this@MainActivity, id, method, url, headersJson, body) { n, d -> emit(n, d) }
-        }
-        @JavascriptInterface fun drop(id: String) { Net.drop(this@MainActivity, id) }
-
-        // UI handshake: the page finished loading and window.OCEvent exists — deliver any
-        // notification/widget intents that arrived during boot (audit K4).
-        @JavascriptInterface fun uiHandshake() { uiReady = true; ui.post { flushIntents() } }
-        @JavascriptInterface fun sseStart() { Net.sseStart { n, d -> emit(n, d) } }
-        @JavascriptInterface fun sseStop() { Net.sseStop() }
-        @JavascriptInterface fun wsOpen(id: String, path: String) { Net.wsOpen(id, path) { n, d -> emit(n, d) } }
-        @JavascriptInterface fun wsSend(id: String, text: String) { Net.wsSend(id, text) }
-        @JavascriptInterface fun wsClose(id: String) { Net.wsClose(id) }
-
-        @JavascriptInterface fun isOnline(): Boolean = Runtime.isOnline(this@MainActivity)
-
-        // --- WARP / WireGuard / Proxy Tunnel (opt-in, initialised on first use) ---
         @JavascriptInterface fun warpStatus(): String {
             if (warpEnabledAtLaunch) ensureWarp()
             return WarpManager.statusJson()
@@ -1962,56 +2323,6 @@ class MainActivity : ComponentActivity() {
         }
 
         // --- T2I media cache / save / share ---
-        @JavascriptInterface fun cacheMediaImage(id: String, src: String, filename: String) {
-            thread(name = "media-cache") {
-                try {
-                    val saved = cacheMediaBytes(src, filename)
-                    val encodedPath = Uri.encode(saved.absolutePath)
-                    emit("media_cached", JSONObject().apply {
-                        put("id", id)
-                        put("ok", true)
-                        put("path", saved.absolutePath)
-                        put("name", saved.name)
-                        put("url", "https://appassets.androidplatform.net/_media/?path=$encodedPath")
-                    })
-                } catch (e: Exception) {
-                    emit("media_cached", JSONObject().apply {
-                        put("id", id)
-                        put("ok", false)
-                        put("error", e.message ?: "cache failed")
-                    })
-                }
-            }
-        }
-
-        @JavascriptInterface fun saveMediaImage(src: String, filename: String) {
-            thread(name = "media-save") {
-                try {
-                    val name = saveMediaToDownloads(src, filename)
-                    emit("media_saved", JSONObject().put("ok", true).put("name", name))
-                } catch (e: Exception) {
-                    emit("media_saved", JSONObject().put("ok", false).put("error", e.message ?: "save failed"))
-                }
-            }
-        }
-
-        @JavascriptInterface fun shareImage(src: String, filename: String) {
-            thread(name = "media-share") {
-                try {
-                    shareMediaFile(src, filename)
-                } catch (e: Exception) {
-                    runOnUiThread {
-                        Toast.makeText(this@MainActivity, e.message ?: "Share failed", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
-
-        // --- files (paths as the agent sees them) ---
-        @JavascriptInterface fun ls(path: String): String = Runtime.ls(this@MainActivity, uid(), path).toString()
-        @JavascriptInterface fun fs(op: String, path: String, arg: String): String = Runtime.fs(this@MainActivity, uid(), op, path, arg).toString()
-
-        /** Reads a small binary file as a data URL so it can be attached to a prompt as real bytes. */
         @JavascriptInterface fun readDataUrl(id: String, path: String) {
             thread {
                 val result = try {
@@ -2058,31 +2369,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        @JavascriptInterface fun readText(path: String): String = try {
-            val f = Runtime.hostPath(this@MainActivity, uid(), path)
-            if (!f.isFile) JSONObject().put("ok", false).put("err", "Not a file").toString()
-            else if (f.length() > 2_000_000) JSONObject().put("ok", false).put("err", "File is too large").toString()
-            else JSONObject().put("ok", true).put("text", f.readText()).toString()
-        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
-
-        @JavascriptInterface fun writeText(path: String, text: String): String = try {
-            val f = Runtime.hostPath(this@MainActivity, uid(), path)
-            f.parentFile?.mkdirs(); f.writeText(text)
-            JSONObject().put("ok", true).toString()
-        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
-
-        @JavascriptInterface fun cfgRead(): String = try { cfgFile().takeIf { it.exists() }?.readText() ?: "" } catch (_: Exception) { "" }
-
-        @JavascriptInterface fun cfgWrite(text: String): String = try {
-            val f = cfgFile(); f.parentFile?.mkdirs(); f.writeText(text)
-            JSONObject().put("ok", true).toString()
-        } catch (e: Exception) { JSONObject().put("ok", false).put("err", e.message ?: "failed").toString() }
-
-        @JavascriptInterface fun readLog(): String = try { File(filesDir, "server.log").readText().takeLast(60_000) } catch (_: Exception) { "" }
-
-        /** (59) Live resource snapshot: app CPU/RAM, device RAM, storage of the profile dirs.
-         *  Walking the rootfs is expensive, so the snapshot is cached for 2 s and recomputed on a
-         *  background thread; the JS thread never blocks on the directory walk. */
+        // Resource stats are computed on a background thread; the JS thread never blocks on the directory walk.
         @JavascriptInterface fun resourceStats(): String {
             val now = System.currentTimeMillis()
             val cached = resStatsCache
@@ -2132,12 +2419,10 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) { JSONObject().put("err", e.message ?: "failed").toString() }
 
         /** End-to-end self check of the local pipeline: UI → Kotlin → 127.0.0.1 → server. */
-        // --- encrypted storage for API key rings ---
         @JavascriptInterface fun securePut(key: String, value: String): Boolean = SecureStore.put(this@MainActivity, key, value)
         @JavascriptInterface fun secureGet(key: String): String = SecureStore.get(this@MainActivity, key)
         @JavascriptInterface fun secureRemove(key: String): Boolean = SecureStore.remove(this@MainActivity, key)
         @JavascriptInterface fun secureImportLegacy(json: String): Boolean = SecureStore.importLegacy(this@MainActivity, json)
-
         @JavascriptInterface fun diagnose(): String = try {
             val o = JSONObject()
             o.put("ready", ServerState.ready)
@@ -2177,14 +2462,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             JSONObject().put("error", e.message ?: "failed").toString()
         }
-
-        @JavascriptInterface fun pickFile(kind: String, dir: String) {
-            runOnUiThread { pendingKind = kind; pendingDir = dir; picker.launch(arrayOf("*/*")) }
-        }
-
         @JavascriptInterface fun shimUrl(): String = ProxyShim.baseUrl(this@MainActivity)
-
-        /** Runs `git -C <dir> <args>` inside proot and returns merged output. */
         @JavascriptInterface fun gitRun(dir: String, args: String): String = try {
             val u = uid()
             if (!Runtime.isInstalled(this@MainActivity)) JSONObject().put("ok", false).put("err", "runtime not installed").toString()
@@ -2423,85 +2701,8 @@ class MainActivity : ComponentActivity() {
         }
 
         // --- clipboard / share / links ---
-        @JavascriptInterface fun copy(text: String) {
-            runOnUiThread { (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("OpenCode", text)) }
-        }
 
-        @JavascriptInterface fun pasteText(): String = try {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString() ?: ""
-        } catch (_: Exception) { "" }
-
-        @JavascriptInterface fun share(text: String) {
-            runOnUiThread {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text.take(400_000))
-                startActivity(Intent.createChooser(send, null))
-            }
-        }
-
-        @JavascriptInterface fun openLink(url: String) { runOnUiThread { openExternal(Uri.parse(url)) } }
-
-        @JavascriptInterface fun openApp(target: String): Boolean = this@MainActivity.launchApp(target)
-
-        @JavascriptInterface fun preparePreview(path: String): String = this@MainActivity.prepareWebPreview(path)
-
-        /**
-         * Opens a prepared preview in its own sandboxed WebView (no OC bridge). Serving preview
-         * HTML from the appassets origin inside an iframe leaked the native bridge to arbitrary
-         * project code, which could then read files and stored keys.
-         */
-        @JavascriptInterface fun openPreviewWindow(url: String, title: String): Boolean = try {
-            if (!url.startsWith("https://appassets.androidplatform.net/_preview/")) false
-            else {
-                runOnUiThread {
-                    startActivity(Intent(this@MainActivity, PreviewActivity::class.java)
-                        .putExtra("url", url).putExtra("title", title))
-                }
-                true
-            }
-        } catch (_: Exception) { false }
-
-        // --- OTA ---
-        @JavascriptInterface fun checkUpdates() {
-            thread {
-                val o = JSONObject()
-                try {
-                    val a = Updater.latestApp()
-                    if (a != null && a.code > BuildConfig.VERSION_CODE) o.put("app", JSONObject().put("name", a.name))
-                } catch (e: Exception) { o.put("error", e.message ?: "offline") }
-                try {
-                    val t = Updater.latestCore()
-                    if (t != null && t != Updater.installedCore(this@MainActivity)) o.put("core", t)
-                } catch (e: Exception) { o.put("error", e.message ?: "offline") }
-                emit("update", o)
-            }
-        }
-
-        @JavascriptInterface fun applyAppUpdate() {
-            thread {
-                try {
-                    if (!packageManager.canRequestPackageInstalls()) {
-                        grant("install"); emit("update", JSONObject().put("error", "Allow installing apps, then try again")); return@thread
-                    }
-                    val a = Updater.latestApp() ?: throw IllegalStateException("No release found")
-                    val f = Updater.downloadApp(this@MainActivity, a) { emit("update", JSONObject().put("pct", it).put("what", "app")) }
-                    runOnUiThread { Updater.installApk(this@MainActivity, f) }
-                } catch (e: Exception) { emit("update", JSONObject().put("error", e.message ?: "failed")) }
-            }
-        }
-
-        @JavascriptInterface fun applyCoreUpdate() {
-            thread {
-                try {
-                    val tag = Updater.latestCore() ?: throw IllegalStateException("No 1.x release found")
-                    Updater.updateCore(this@MainActivity, tag) { emit("update", JSONObject().put("pct", it).put("what", "core")) }
-                    emit("update", JSONObject().put("coreDone", tag))
-                    restartServer()
-                } catch (e: Exception) { emit("update", JSONObject().put("error", e.message ?: "failed")) }
-            }
-        }
-    }
-
-    // ---------- Media helpers for T2I image rendering/cache/save/share ----------
+    // ---------- Media helpers for image rendering/cache/save/share ----------
 
     private fun imageMimeFromExt(ext: String): String? = when (ext.lowercase()) {
         "png" -> "image/png"
@@ -2590,7 +2791,7 @@ class MainActivity : ComponentActivity() {
     private fun cacheMediaBytes(src: String, rawName: String): File {
         val (bytes, mime) = resolveImagePayload(src)
         val dir = File(filesDir, "media").apply { mkdirs() }
-        val name = cleanImageName(rawName.ifBlank { "t2i_${System.currentTimeMillis()}" }, mime)
+        val name = cleanImageName(rawName.ifBlank { "image_${System.currentTimeMillis()}" }, mime)
         val out = File(dir, name)
         out.writeBytes(bytes)
         return out

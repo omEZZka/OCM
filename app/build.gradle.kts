@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = (findProperty("appVersionName") as String?) ?: "3.0.2-00118"
-val appVersionCode = ((findProperty("appVersionCode") as String?) ?: "30230101").toInt()
+val appVersionName = (findProperty("appVersionName") as String?) ?: "3.0.3"
+val appVersionCode = ((findProperty("appVersionCode") as String?) ?: "30300000").toInt()
 val ksPass = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "opencodemob"
 
 android {
@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "app.opencode_by_omma"
-        minSdk = 30
+        minSdk = 29
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersionName
@@ -42,7 +42,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { buildConfig = true }
-    androidResources { noCompress += listOf("xz") }
+    androidResources { noCompress += listOf("xz", "bz2") }
     // proot and its loader ship as native libs: this is the only way to exec them on Android 10+
     packaging { jniLibs { useLegacyPackaging = true } }
 }
@@ -62,6 +62,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Offline TTS engine (Piper voices). CI downloads the AAR into app/libs before building.
+    implementation(files("libs/sherpa-onnx.aar"))
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 }

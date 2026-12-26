@@ -38,7 +38,7 @@ function draftData(raw){
   layout(nodes);return {nodes,edges};
 }
 O.generateProjectGraph=async()=>{
-  const sid=O.S.sid||(await O.newSession()).id,dir=O.sessionDir(sid);
+  const sid=O.S.sid||(await O.newSession()).id,dir=O.S.dir;
   await O.api('POST','/session/'+sid+'/prompt_async',{
     messageID:O.mid(),agent:'build',model:O.S.model||undefined,
     parts:[{type:'text',synthetic:true,text:'Создай граф текущего проекта. Изучи структуру и релевантные исходники доступными инструментами чтения. Учитывай текущий разговор. Покажи главные сценарии и связи, которые подтверждаются кодом. На этапе создания схемы не изменяй проект. '+draftGuide}]

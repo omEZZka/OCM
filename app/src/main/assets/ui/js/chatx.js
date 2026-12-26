@@ -1,337 +1,299 @@
-(function(){
-const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
-// ---- 12: offline diagrams in answers ----
-// ```mermaid flowcharts and ```chart bar/line blocks render as inline SVG, no network, no deps.
-// Unknown/complex mermaid falls back to the highlighted code block.
-function parseFlow(src){
-  const lines=String(src).split('\n').map(l=>l.trim()).filter(l=>l&&!l.startsWith('%%'));
-  if(!lines.length)return null;
-  const head=lines[0].toLowerCase();
-  let dir='TB';
-  if(/^(graph|flowchart)\s+(tb|td|bt|lr|rl)/.test(head)){dir=/lr/.test(head)?'LR':/rl/.test(head)?'RL':/bt/.test(head)?'BT':'TB';lines.shift()}
-  else if(!/^(graph|flowchart)/.test(head))return null;
-  else lines.shift();
-  const nodes=new Map(),edges=[];
-  const label=s=>s.replace(/^["'`]|["'`]$/g,'').trim();
-  const addNode=(id,txt,shape)=>{if(!nodes.has(id))nodes.set(id,{id,label:txt||id,shape:shape||'rect'});else if(txt&&nodes.get(id).label===id)nodes.get(id).label=txt};
-  for(const l of lines){
-    const em=l.match(/^([A-Za-z0-9_.-]+)\s*(\[\[([^\]]*)\]\]|\[([^\]]*)\]|\(\(([^)]*)\)\)|\(([^)]*)\)|\{([^}]*)\})\s*$/);
-    if(em){addNode(em[1],label(em[3]||em[4]||em[5]||em[6]||em[7]||''),em[5]?'circle':em[7]?'diamond':'rect');continue}
-    const chain=l.split(/--?>|==?>/);
-    if(chain.length<2){const bare=l.match(/^([A-Za-z0-9_.-]+)$/);if(bare)addNode(bare[1]);continue}
-    let prev=null;
-    for(let i=0;i<chain.length;i++){
-      let seg=chain[i].trim();
-      let edgeLabel='';
-      const lm=seg.match(/\|([^|]*)\|\s*(.*)$/);
-      if(lm){edgeLabel=label(lm[1]);seg=lm[2].trim()}
-      const nm=seg.match(/^([A-Za-z0-9_.-]+)\s*(\[\[([^\]]*)\]\]|\[([^\]]*)\]|\(\(([^)]*)\)\)|\(([^)]*)\)|\{([^}]*)\})?/);
-      if(!nm){prev=null;continue}
-      addNode(nm[1],nm[2]?label(nm[3]||nm[4]||nm[5]||nm[6]||nm[7]||''):'',nm[5]?'circle':nm[7]?'diamond':'rect');
-      if(prev)edges.push({from:prev,to:nm[1],label:edgeLabel});
-      prev=nm[1];
-    }
+// Всё, что делает чат живым: эмодзи Лири, реакции, меню сообщения, ответ с цитатой, избранное,
+// озвучка, кнопки-предложения, схемы (режим визуализации) и режим школы.
+(()=>{
+const O=window.OCM,h=O.h,S=O.S,tr=O.tr;
+
+/* ---------- эмодзи Лири ---------- */
+O.EMO={happy:'радуюсь',laughing:'смеюсь','wink-tongue':'дразнюсь','in-love':'обожаю',shy:'смущаюсь',surprised:'удивляюсь',angry:'злюсь',crying:'плачу',sleepy:'хочу спать',thinking:'думаю','thumbs-up':'класс',ok:'окей',shocked:'в шоке',embarrassed:'неловко',smug:'довольна собой',dizzy:'голова кругом',coffee:'кофе',gaming:'играю',hello:'привет',kiss:'целую',facepalm:'рука-лицо',shrug:'не знаю',pointing:'вот это',peace:'мир',clapping:'хлопаю',please:'пожалуйста',ramen:'ем',headphones:'слушаю музыку',reading:'читаю',laptop:'работаю','phone-shock':'ого, в телефоне',money:'деньги',gift:'подарок','birthday-cake':'с днём рождения',cold:'холодно',hot:'жарко',sick:'болею',bandage:'поранилась',sunglasses:'крутая',detective:'расследую',idea:'идея',confused:'не поняла',stop:'стоп','double-thumbs-up':'супер','thank-you':'спасибо',celebration:'праздник','umbrella-rain':'дождик','cat-plush':'котик',singing:'пою',goodnight:'спокойной ночи'};
+const ICONS=['list','bulb','search','check','alert','info','code','bug','shield','terminal','folder','doc','globe','sparkles','zap','cube','palette','image','key','clock','help','play','news','phone','download','flask','eye','link','thumbUp'];
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const emoImg=k=>O.EMO[k]?'<img class="lc-emo" src="emoji/'+k+'.webp" alt="'+esc(O.EMO[k])+'">':'';
+
+/* ---------- разметка ответа: теги вне кода ---------- */
+const tags=s=>s
+  .replace(/\[(?:e|эмодзи)\s*:\s*([a-z-]+)\]/gi,(m,k)=>emoImg(k.toLowerCase()))
+  .replace(/\[react\s*:[^\]\n]{1,16}\]/gi,'')
+  .replace(/\[icon\s*:\s*([a-zA-Z]+)\]\s*/gi,(m,k)=>ICONS.includes(k)?'<span class="lc-ic" data-ic="'+k+'"></span>':'')
+  .replace(/\[choices\s*:\s*([^\]\n]{1,200})\]/gi,(m,c)=>'\n\n<div class="lc-choices" data-c="'+esc(c.trim())+'"></div>\n\n')
+  .replace(/\[(?:e|react|icon|choices|эмодзи)\s*:[^\]\n]{0,200}$/i,'');        // тег ещё печатается
+// Слабые модели иногда пишут вызов инструмента обычным текстом — такое в чат не выводим
+const LEAK=[
+  /<(tool_call|function_call|tool_use|tool_code)\b[^>]*>[\s\S]*?(<\/\1>|$)/gi,
+  /<function=[\w.-]+>[\s\S]*?(<\/function>|$)/gi,
+  /^[ \t]*(?:bash|shell|read|write|edit|grep|glob|list|webfetch|websearch|todowrite|task)[ \t]+(?:command|filePath|file_path|path|pattern|url|query|prompt)[ \t]*[:=][ \t]*["'].*$/gim,
+  /^[ \t]*\{[ \t]*"(?:name|tool)"[ \t]*:[ \t]*"(?:bash|shell|read|write|edit|grep|glob|list|webfetch|websearch|todowrite|task)"[ \t]*,[ \t]*"(?:arguments|parameters|input)"[ \t]*:.*\}[ \t]*$/gim];
+const unleak=p=>{let cut=false;for(const re of LEAK)p=p.replace(re,()=>{cut=true;return''});
+  if(cut&&!p.trim())return '<div class="lc-leak">'+tr('The model wrote a command as text instead of running it. Ask again or pick another model.','Модель написала команду текстом вместо того, чтобы выполнить. Спроси ещё раз или выбери другую модель.')+'</div>';
+  return p};
+O.chatPre=t=>{
+  t=String(t||'');
+  // схема ещё не дописана — показываем заглушку вместо сырого кода
+  t=t.replace(/(^|\n)```(viz|svg)[ \t]*(\n(?:(?!\n```)[\s\S])*)?$/,'$1\n<div class="lc-viz-wait">Рисую схему…</div>\n');
+  return t.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((p,i)=>i%2?p:tags(unleak(p))).join('');
+};
+
+/* ---------- схемы ---------- */
+const txt=(v,n=300)=>String(v==null?'':v).slice(0,n);
+const arr=(v,n=40)=>(Array.isArray(v)?v:[]).slice(0,n);
+const node=(cls,title,text,icon)=>h('div',{class:cls},icon&&ICONS.includes(icon)?O.icon(icon):null,h('div',null,h('b',null,txt(title,120)),text?h('span',{class:'vz-sub'},txt(text)):null));
+const NS='http://www.w3.org/2000/svg';
+const s=(tag,attrs,...kids)=>{const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);kids.forEach(c=>e.append(c));return e};
+const wrapWords=(t,w)=>{const out=[''];for(const word of txt(t,60).split(/\s+/)){const i=out.length-1;if(out[i]&&(out[i]+' '+word).length>w)out.push(word.slice(0,w));else out[i]=(out[i]?out[i]+' ':'')+word.slice(0,w)}return out.slice(0,3)};
+// «Детальная схема»: узлы на сетке col/row и подписанные стрелки между ними
+function scheme(d){
+  const nodes=arr(d.nodes,30).map((n,i)=>({id:String(n.id??i),title:n.title||n.label||n.id,col:Math.max(0,Math.min(3,n.col|0)),row:Math.max(0,Math.min(14,n.row==null?i:n.row|0))}));
+  if(!nodes.length)throw Error('empty');
+  const W=124,H=62,GX=50,GY=44,cols=1+Math.max(...nodes.map(n=>n.col)),rows=1+Math.max(...nodes.map(n=>n.row));
+  const vw=cols*W+(cols-1)*GX+16,vh=rows*H+(rows-1)*GY+16,at=n=>({x:8+n.col*(W+GX),y:8+n.row*(H+GY)});
+  const svg=s('svg',{viewBox:'0 0 '+vw+' '+vh,class:'vz-svg',style:'max-width:'+vw*1.15+'px'});
+  svg.append(s('defs',{},s('marker',{id:'vzar',viewBox:'0 0 8 8',refX:'7',refY:'4',markerWidth:'7',markerHeight:'7',orient:'auto'},s('path',{d:'M0 0L8 4L0 8z',class:'vz-head'}))));
+  const by=new Map(nodes.map(n=>[n.id,n]));
+  for(const e of arr(d.edges,60)){
+    const a=by.get(String(Array.isArray(e)?e[0]:e.from)),b=by.get(String(Array.isArray(e)?e[1]:e.to));if(!a||!b||a===b)continue;
+    const p=at(a),q=at(b),down=b.row>a.row,up=b.row<a.row;
+    const x1=down||up?p.x+W/2:p.x+(b.col>a.col?W:0),y1=down?p.y+H:up?p.y:p.y+H/2;
+    const x2=down||up?q.x+W/2:q.x+(b.col>a.col?0:W),y2=down?q.y:up?q.y+H:q.y+H/2;
+    const mid=down||up?'C'+x1+' '+(y1+y2)/2+' '+x2+' '+(y1+y2)/2:'C'+(x1+x2)/2+' '+y1+' '+(x1+x2)/2+' '+y2;
+    svg.append(s('path',{d:'M'+x1+' '+y1+' '+mid+' '+x2+' '+y2,class:'vz-edge','marker-end':'url(#vzar)'}));
+    const lab=Array.isArray(e)?e[2]:e.label;
+    if(lab)svg.append(s('text',{x:(x1+x2)/2,y:(y1+y2)/2+(down||up?3:-6),class:'vz-lab','text-anchor':'middle'},txt(lab,down||up?22:9)));
   }
-  if(!nodes.size)return null;
-  return{dir,nodes:[...nodes.values()],edges};
+  for(const n of nodes){
+    const p=at(n),lines=wrapWords(n.title,17);
+    svg.append(s('rect',{x:p.x,y:p.y,width:W,height:H,rx:16,class:'vz-box'}));
+    lines.forEach((l,i)=>svg.append(s('text',{x:p.x+W/2,y:p.y+H/2+4+(i-(lines.length-1)/2)*15,class:'vz-txt','text-anchor':'middle'},l)));
+  }
+  return svg;
 }
-function layoutFlow(g){
-  const{nodes,edges,dir}=g;
-  const idx=new Map(nodes.map((n,i)=>[n.id,i]));
-  const depth=new Array(nodes.length).fill(0);
-  for(let pass=0;pass<nodes.length;pass++){
-    let changed=false;
-    for(const e of edges){const a=idx.get(e.from),b=idx.get(e.to);
-      if(a==null||b==null||a===b)continue;
-      if(depth[b]<depth[a]+1&&depth[a]+1<nodes.length){depth[b]=depth[a]+1;changed=true}}
-    if(!changed)break;
+const tree=(n,depth=0)=>h('div',{class:'vz-branch'},node('vz-node'+(depth?'':' root'),n.title,n.text,n.icon),
+  depth<5&&arr(n.children,12).length?h('div',{class:'vz-kids'},arr(n.children,12).map(c=>tree(c,depth+1))):null);
+const DRAW={
+  flow:d=>h('div',{class:'vz-flow'},arr(d.steps).map(x=>node('vz-node',x.title,x.text,x.icon))),
+  cycle:d=>h('div',{class:'vz-flow cycle'},arr(d.steps,12).map(x=>node('vz-node',x.title,x.text,x.icon))),
+  timeline:d=>h('div',{class:'vz-time'},arr(d.events).map(x=>h('div',{class:'vz-ev'},h('em',null,txt(x.when,40)),node('vz-node',x.title,x.text,x.icon)))),
+  tree:d=>tree(d.root||d),
+  bars:d=>{const it=arr(d.items,20),max=Math.max(1e-9,...it.map(x=>Math.abs(+x.value||0)));
+    return h('div',{class:'vz-bars'},it.map(x=>h('div',{class:'vz-bar'},h('span',null,txt(x.label,60)),h('b',null,txt(x.value,20)+(d.unit?' '+txt(d.unit,10):'')),h('i',null,h('u',{style:{width:Math.max(2,Math.abs(+x.value||0)/max*100)+'%'}})))))},
+  compare:d=>h('div',{class:'vz-table'},h('table',null,h('tr',null,arr(d.columns,6).map(c=>h('th',null,txt(c,60)))),arr(d.rows).map(r=>h('tr',null,arr(r,6).map(c=>h('td',null,txt(c,120))))))),
+  scheme
+};
+function vizCard(title,body){
+  const card=h('div',{class:'lc-viz'},h('div',{class:'vz-head-bar'},O.icon('sparkles'),h('b',null,title||'Схема'),
+    h('button',{class:'ibtn s','aria-label':'Открыть крупно',onclick:e=>{e.stopPropagation();const copy=card.querySelector('.vz-body').cloneNode(true);copy.classList.add('big');O.sheet(title||'Схема',copy,{})}},O.icon('maximize'))),
+    h('div',{class:'vz-body'},body));
+  return card;
+}
+O.chatViz=(kind,src)=>{
+  if(kind==='svg'){
+    const clean=DOMPurify.sanitize(src,{USE_PROFILES:{svg:true},FORBID_TAGS:['style','script','foreignObject','image','use','a','animate','set'],FORBID_ATTR:['href','xlink:href','style']});
+    const box=h('div',{class:'vz-raw',html:clean});const svg=box.querySelector('svg');
+    if(!svg||!svg.getAttribute('viewBox'))throw Error('svg');
+    svg.removeAttribute('width');svg.removeAttribute('height');return vizCard('Рисунок',box);
   }
-  const layers=new Map();
-  nodes.forEach((n,i)=>{const d=depth[i];if(!layers.has(d))layers.set(d,[]);layers.get(d).push(n)});
-  const NW=150,NH=44,GX=56,GY=34;
-  const horiz=dir==='LR'||dir==='RL';
-  const pos=new Map();
-  let maxRow=0;
-  const keys=[...layers.keys()].sort((a,b)=>dir==='BT'||dir==='RL'?b-a:a-b);
-  keys.forEach((d,li)=>{
-    const row=layers.get(d);maxRow=Math.max(maxRow,row.length);
-    row.forEach((n,ni)=>{
-      pos.set(n.id,horiz?{x:li*(NW+GX),y:ni*(NH+GY)}:{x:ni*(NW+GX),y:li*(NH+GY)});
-    });
+  const d=JSON.parse(src),draw=Object.prototype.hasOwnProperty.call(DRAW,d.type)?DRAW[d.type]:null;
+  if(!draw)throw Error('type');
+  return vizCard(txt(d.title,80),draw(d));
+};
+
+/* ---------- то, что появляется после вставки разметки ---------- */
+O.chatPost=el=>{
+  el.querySelectorAll('.lc-ic[data-ic]').forEach(x=>{if(!x.firstChild&&ICONS.includes(x.dataset.ic))x.append(O.icon(x.dataset.ic))});
+  el.querySelectorAll('.lc-choices[data-c]').forEach(box=>{
+    if(box.firstChild)return;
+    for(const c of box.dataset.c.split('|').map(x=>x.trim()).filter(Boolean).slice(0,4))
+      box.append(h('button',{class:'lc-choice',onclick:e=>{
+        e.stopPropagation();
+        const msg=box.closest('.msg');let n=msg&&msg.nextElementSibling;
+        while(n&&!n.classList.contains('msg'))n=n.nextElementSibling;
+        if(box.classList.contains('used')||(n&&n.classList.contains('user')))return O.toast(tr('Already answered','На этот вопрос уже ответили'));
+        if(O.sendQuick&&O.sendQuick(c)!==false){box.classList.add('used');e.currentTarget.classList.add('on')}
+      }},c));
   });
-  const cols=horiz?keys.length:maxRow,rows=horiz?maxRow:keys.length;
-  return{pos,W:Math.max(1,cols)*(NW+GX)-GX+24,H:Math.max(1,rows)*(NH+GY)-GY+24,NW,NH};
-}
-const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-function svgFlow(g){
-  const L=layoutFlow(g);
-  const css=getComputedStyle(document.documentElement);
-  const acc=css.getPropertyValue('--acc').trim()||'#fab283';
-  const fg=css.getPropertyValue('--fg').trim()||'#eee';
-  const mut=css.getPropertyValue('--mut').trim()||'#999';
-  const card=css.getPropertyValue('--card').trim()||'#222';
-  const line=css.getPropertyValue('--line2').trim()||'rgba(255,255,255,.2)';
-  let out='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+L.W+' '+L.H+'" style="max-width:100%;height:auto">';
-  out+='<defs><marker id="ocm-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="'+esc(mut)+'"/></marker></defs>';
-  for(const e of g.edges){
-    const a=L.pos.get(e.from),b=L.pos.get(e.to);if(!a||!b)continue;
-    const x1=a.x+12+L.NW/2,y1=a.y+12+L.NH/2,x2=b.x+12+L.NW/2,y2=b.y+12+L.NH/2;
-    const dx=x2-x1,dy=y2-y1;
-    const sx=Math.abs(dx)>Math.abs(dy)?Math.sign(dx)*L.NW/2:0;
-    const sy=Math.abs(dx)>Math.abs(dy)?0:Math.sign(dy)*L.NH/2;
-    const ex=Math.abs(dx)>Math.abs(dy)?-Math.sign(dx)*(L.NW/2+4):0;
-    const ey=Math.abs(dx)>Math.abs(dy)?0:-Math.sign(dy)*(L.NH/2+4);
-    out+='<path d="M'+(x1+sx)+' '+(y1+sy)+' L'+(x2+ex)+' '+(y2+ey)+'" stroke="'+esc(mut)+'" stroke-width="1.6" fill="none" marker-end="url(#ocm-arr)"/>';
-    if(e.label)out+='<text x="'+((x1+x2)/2)+'" y="'+((y1+y2)/2-6)+'" fill="'+esc(mut)+'" font-size="11" text-anchor="middle">'+esc(e.label)+'</text>';
-  }
-  for(const n of g.nodes){
-    const p=L.pos.get(n.id);if(!p)continue;
-    const x=p.x+12,y=p.y+12;
-    if(n.shape==='diamond'){
-      const cx=x+L.NW/2,cy=y+L.NH/2;
-      out+='<path d="M'+cx+' '+(y-6)+' L'+(x+L.NW+8)+' '+cy+' L'+cx+' '+(y+L.NH+6)+' L'+(x-8)+' '+cy+' Z" fill="'+esc(card)+'" stroke="'+esc(acc)+'" stroke-width="1.6"/>';
-    }else if(n.shape==='circle'){
-      out+='<ellipse cx="'+(x+L.NW/2)+'" cy="'+(y+L.NH/2)+'" rx="'+(L.NW/2)+'" ry="'+(L.NH/2+4)+'" fill="'+esc(card)+'" stroke="'+esc(acc)+'" stroke-width="1.6"/>';
-    }else{
-      out+='<rect x="'+x+'" y="'+y+'" width="'+L.NW+'" height="'+L.NH+'" rx="10" fill="'+esc(card)+'" stroke="'+esc(line)+'" stroke-width="1.4"/>';
-    }
-    const txt=n.label.length>22?n.label.slice(0,21)+'…':n.label;
-    out+='<text x="'+(x+L.NW/2)+'" y="'+(y+L.NH/2+4)+'" fill="'+esc(fg)+'" font-size="12.5" font-weight="600" text-anchor="middle" font-family="sans-serif">'+esc(txt)+'</text>';
-  }
-  out+='</svg>';
-  return out;
-}
-function svgChart(src){
-  const lines=String(src).split('\n').map(l=>l.trim()).filter(Boolean);
-  const items=[];
-  for(const l of lines){
-    const m=l.match(/^(.+?)\s*[:=]\s*(-?\d+(?:\.\d+)?)$/);
-    if(m)items.push({label:m[1].trim(),v:parseFloat(m[2])});
-  }
-  if(items.length<2)return null;
-  const css=getComputedStyle(document.documentElement);
-  const acc=css.getPropertyValue('--acc').trim()||'#fab283';
-  const acc2=css.getPropertyValue('--acc2').trim()||'#38bdf8';
-  const fg=css.getPropertyValue('--fg').trim()||'#eee';
-  const mut=css.getPropertyValue('--mut').trim()||'#999';
-  const W=Math.max(280,items.length*64),H=180,P=28;
-  const max=Math.max(...items.map(x=>x.v),0.001);
-  const bw=Math.min(40,(W-P*2)/items.length-12);
-  let out='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" style="max-width:100%;height:auto">';
-  out+='<line x1="'+P+'" y1="'+(H-P)+'" x2="'+(W-P)+'" y2="'+(H-P)+'" stroke="'+esc(mut)+'" stroke-width="1"/>';
-  items.forEach((it,i)=>{
-    const x=P+((W-P*2)/items.length)*(i+0.5)-bw/2;
-    const hgt=Math.max(2,(it.v/max)*(H-P*2-14));
-    out+='<rect x="'+x+'" y="'+(H-P-hgt)+'" width="'+bw+'" height="'+hgt+'" rx="5" fill="'+esc(i%2?acc2:acc)+'" opacity="0.9"/>';
-    out+='<text x="'+(x+bw/2)+'" y="'+(H-P-hgt-5)+'" fill="'+esc(fg)+'" font-size="11" text-anchor="middle" font-weight="700">'+esc(String(it.v))+'</text>';
-    const lb=it.label.length>9?it.label.slice(0,8)+'…':it.label;
-    out+='<text x="'+(x+bw/2)+'" y="'+(H-P+14)+'" fill="'+esc(mut)+'" font-size="10.5" text-anchor="middle">'+esc(lb)+'</text>';
-  });
-  out+='</svg>';
-  return out;
-}
-O.renderDiagrams=el=>{
-  el.querySelectorAll('.codeblock').forEach(wrap=>{
-    if(wrap.dataset.diagram)return;
-    const bar=wrap.querySelector('.code-bar span');
-    const lang=(bar?bar.textContent:'').toLowerCase();
-    if(lang!=='mermaid'&&lang!=='chart'&&lang!=='flowchart')return;
-    const code=wrap.querySelector('code');if(!code)return;
-    const src=code.textContent;
-    let svg=null;
-    try{
-      if(lang==='chart')svg=svgChart(src);
-      else{const g=parseFlow(src);if(g)svg=svgFlow(g)}
-    }catch(_){}
-    if(!svg)return;
-    wrap.dataset.diagram='1';
-    const box=h('div',{class:'diagram-box',html:svg});
-    const toggle=h('button',{class:'btn sm diagram-src-btn'},O.icon('code'),O.tr('Source','Исходник'));
-    let showSrc=false;
-    toggle.onclick=()=>{showSrc=!showSrc;wrap.querySelector('pre').style.display=showSrc?'':'none';box.style.display=showSrc?'none':''};
-    wrap.querySelector('pre').style.display='none';
-    wrap.append(box);
-    wrap.querySelector('.code-bar').append(toggle);
+  el.querySelectorAll('pre > code.language-viz, pre > code.language-svg').forEach(code=>{
+    try{code.parentElement.replaceWith(O.chatViz(code.className.includes('language-svg')?'svg':'viz',code.textContent))}catch(_){}   // не вышло — остаётся обычный блок кода
   });
 };
-// ---- 13: session media ribbon ----
-O.sessionMedia=sid=>{
-  const out=[];
-  for(const m of O.msgs(sid||S.sid).list){
-    for(const p of m.parts||[]){
-      if(p.type==='file'&&p.url){
-        const mime=String(p.mime||'');
-        if(mime.startsWith('image/')||mime.startsWith('video/')||/\.(png|jpe?g|webp|gif|mp4|webm)$/i.test(p.url))
-          out.push({url:p.url,mime,filename:p.filename||'media',mid:m.info.id,at:(m.info.time&&m.info.time.created)||0});
-      }
-      if(p.type==='text'&&p.text){
-        const re=/!\[[^\]]*\]\(([^)\s]+)\)/g;let mm;
-        while((mm=re.exec(p.text)))out.push({url:mm[1],mime:'image/*',filename:O.basename(mm[1]),mid:m.info.id,at:(m.info.time&&m.info.time.created)||0});
-        const re2=/(?:^|\s)((?:\/root|\/sdcard)[^\s"'<>]*\.(?:png|jpe?g|webp|gif|mp4|webm))/gi;
-        while((mm=re2.exec(p.text))){
-          const url=O.mediaUrl?O.mediaUrl(mm[1]):mm[1];
-          out.push({url,mime:/mp4|webm/i.test(mm[1])?'video/*':'image/*',filename:O.basename(mm[1]),mid:m.info.id,at:(m.info.time&&m.info.time.created)||0});
-        }
-      }
-    }
-  }
-  const seen=new Set();
-  return out.filter(x=>{if(seen.has(x.url))return false;seen.add(x.url);return true});
-};
-O.openSessionRibbon=()=>{
-  if(!S.sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const items=O.sessionMedia(S.sid);
-  const body=h('div');
-  if(!items.length){body.append(h('div',{class:'note'},O.tr('No media in this session yet. Generated images and attachments appear here.','В этой сессии пока нет медиа. Сгенерированные картинки и вложения появятся здесь.')))}
-  else{
-    const strip=h('div',{class:'media-ribbon'});
-    items.forEach(it=>{
-      const cell=/video/.test(it.mime)||/\.(mp4|webm)$/i.test(it.url)
-        ?h('video',{src:it.url,preload:'metadata',muted:true})
-        :h('img',{src:it.url,loading:'lazy'});
-      strip.append(h('button',{class:'ribbon-cell',title:it.filename,onclick:()=>{s.close();O.jumpToMsg&&O.jumpToMsg(it.mid);setTimeout(()=>openViewer(it),350)}},cell,h('span',{class:'ribbon-name'},it.filename)));
-    });
-    body.append(h('div',{class:'note'},O.tr('Tap a tile to jump to its message','Тап по плитке — прыжок к сообщению')),strip);
-  }
-  const s=O.sheet(O.tr('Session media','Медиа сессии'),body,{full:true});
-  function openViewer(it){
-    const v=h('div',{class:'ribbon-viewer'},
-      /video/.test(it.mime)||/\.(mp4|webm)$/i.test(it.url)?h('video',{src:it.url,controls:true,autoplay:true}):h('img',{src:it.url}));
-    O.sheet(it.filename,v,{full:true});
-  }
-};
-// ---- shared: ask the current model in a throwaway session (no chat pollution) ----
-async function sideAsk(prompt,timeoutMs){
-  if(!S.model)throw new Error(O.tr('No model selected','Модель не выбрана'));
-  const ses=await api('POST','/session',{title:'OCM side task'},{dir:false});
-  // FIX: side tasks must never fire "task completed" notifications — mark the session silent
-  try{if(window.OC&&OC.silentSession)OC.silentSession(ses.id)}catch(_){}
-  try{
-    await api('POST','/session/'+ses.id+'/prompt_async',{messageID:O.mid(),model:S.model,parts:[{type:'text',text:prompt}]},{timeout:30000,dir:false});
-    const deadline=Date.now()+(timeoutMs||90000);
-    while(Date.now()<deadline){
-      await new Promise(r=>setTimeout(r,1200));
-      const st=await api('GET','/session/status',null,{timeout:5000,dir:false}).catch(()=>null);
-      const t0=st&&st[ses.id],t=typeof t0==='string'?t0:(t0&&t0.type);
-      if(!t||t==='idle'||t==='error')break;
-    }
-    const arr=await api('GET','/session/'+ses.id+'/message',null,{timeout:20000,dir:false});
-    let txt='';
-    for(const mm of arr||[])if(mm.info&&mm.info.role==='assistant'){const t2=(mm.parts||[]).filter(p=>p.type==='text').map(p=>p.text).join('\n');if(t2.trim())txt=t2}
-    return txt.trim();
-  }finally{try{await api('DELETE','/session/'+ses.id)}catch(_){}}
+
+/* ---------- реакции ---------- */
+const QUICK=['👍','❤️','😂','😮','😢','🙏'];
+const MORE=['🔥','🎉','👏','🤔','😍','😎','💯','✅','❌','👀','🤝','🥲'];
+const LIRY=['happy','laughing','in-love','thumbs-up','clapping','thinking','surprised','crying','angry','facepalm','celebration','thank-you'];
+const mine=()=>O.store.get('react.'+S.sid,{})||{};
+const reactEl=v=>v.startsWith('e:')?h('img',{src:'emoji/'+v.slice(2)+'.webp',alt:O.EMO[v.slice(2)]||''}):document.createTextNode(v);
+const REACT_RE=/\[react\s*:\s*([^\]\n]{1,16})\]/i;
+function liryReaction(mid){
+  const list=O.visibleMsgs(S.sid),i=list.findIndex(m=>m.info.id===mid);
+  for(let k=i+1;i>=0&&k<list.length&&list[k].info.role!=='user';k++)
+    for(const p of list[k].parts){const m=p.type==='text'&&!p.synthetic&&REACT_RE.exec(p.text||'');
+      if(m){const v=m[1].trim();if(v.length<=8||/^e:[a-z-]+$/.test(v))return v}}
+  return '';
 }
-O.sideAsk=sideAsk;
-// ---- 15: AI stage titles for command packs ----
-const stageTitles=O.store.get('stageTitles',{});
-let stageBusy=false;
-O.stageTitleFor=(key,parts)=>{
-  if(stageTitles[key])return stageTitles[key];
-  if(stageBusy||!S.model||!O.store.get('aiStageTitles',true))return null;
-  const sig=parts.map(p=>p.id).join(',');
-  if(O._stageAsked===sig)return null;
-  const done=parts.every(p=>!p.state||p.state.status==='completed'||p.state.status==='error');
-  if(!done||parts.length<2)return null;
-  O._stageAsked=sig;stageBusy=true;
-  const desc=parts.slice(0,12).map(p=>{
-    const i=(p.state&&p.state.input)||{};
-    return(p.tool||p.type)+': '+String(i.description||i.command||i.filePath||i.pattern||i.query||'').slice(0,100);
-  }).join('\n');
-  sideAsk('Придумай ОЧЕНЬ короткий заголовок этапа работы агента (2-4 слова, по-русски, без кавычек и точки). Только заголовок, ничего больше. Команды этапа:\n'+desc,45000)
-    .then(t=>{
-      t=t.split('\n')[0].replace(/^["'«»]+|["'«»]+$/g,'').trim().slice(0,60);
-      if(t){stageTitles[key]=t;
-        const cut=Object.keys(stageTitles);if(cut.length>400)cut.slice(0,100).forEach(k=>delete stageTitles[k]);
-        O.store.set('stageTitles',stageTitles);
-        bus.emit('stageTitle',key);}
-    }).catch(()=>{O._stageAsked=null}).finally(()=>{stageBusy=false});
-  return null;
-};
-// FIX (audit #11): a completed AI stage title used to trigger a FULL renderAll with forced
-// bottom-scroll — readers above got yanked down after every pack. Update just that pack's head.
-bus.on('stageTitle',key=>{
-  const g=document.querySelector('.cmd-group[data-gkey="'+(window.CSS&&CSS.escape?CSS.escape(key):key)+'"]');
-  if(g&&g._parts&&g._info){
-    const m=O.msgs(g._info.sessionID).idx.get(g._mid);
-    if(m){g._sig='';bus.emit('part',g._info.sessionID,m)}
+O.reactPaint=(el,m)=>{
+  const user=m.info.role==='user';
+  const v=mine()[m.info.id]||(user?liryReaction(m.info.id):'');
+  let chip=el.querySelector(':scope > .m-react');
+  if(v){
+    if(!chip){chip=h('div',{class:'m-react'});el.insertBefore(chip,el.lastChild)}
+    if(chip.dataset.v!==v){chip.dataset.v=v;chip.textContent='';chip.append(reactEl(v))}
+  }else if(chip)chip.remove();
+  if(!user){                                        // реакция Лири живёт в её ответе, а показывается на сообщении пользователя
+    let prev=el.previousElementSibling;
+    while(prev&&!prev.classList.contains('user'))prev=prev.previousElementSibling;
+    if(prev){const um=O.visibleMsgs(S.sid).find(x=>x.info.id===prev.dataset.id);if(um)O.reactPaint(prev,um)}
   }
-});
-// ---- 32: long-session summary with expand ----
-O.openSessionSummary=async()=>{
-  if(!S.sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const sid=S.sid;
-  const list=O.visibleMsgs(sid);
-  if(list.length<10)return O.toast(O.tr('Session is short — no summary needed','Сессия короткая — саммари не нужно'),2200);
-  const cached=O.store.get('summary.'+sid,null);
-  const body=h('div');
-  const out=h('div',{class:'card',style:{padding:'12px',whiteSpace:'pre-wrap',fontSize:'13.5px',lineHeight:'1.55'}});
-  body.append(h('div',{class:'note'},O.tr('AI summary of the whole session. The original messages stay untouched.','ИИ-саммари всей сессии. Оригинальные сообщения не меняются.')),out);
-  const expand=h('button',{class:'btn wide',style:{marginTop:'10px'}},O.icon('list'),O.tr('Expand original (jump to start)','Развернуть оригинал (к началу)'));
-  expand.onclick=()=>{s.close();const first=list[0];O.jumpToMsg&&O.jumpToMsg(first.info.id)};
-  body.append(expand);
-  const s=O.sheet(O.tr('Session summary','Саммари сессии'),body,{full:true});
-  const sig=list.length+':'+(list[list.length-1].info.id||'');
-  if(cached&&cached.sig===sig){out.textContent=cached.text;return}
-  out.textContent=O.tr('Summarizing…','Сжимаю в саммари…');
-  const digest=list.slice(0,120).map(m=>{
-    const t=(m.parts||[]).filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.text).join(' ').replace(/\s+/g,' ').slice(0,220);
-    return(m.info.role==='user'?'Ю: ':'А: ')+t;
-  }).join('\n');
-  try{
-    const txt=await sideAsk('Сожми диалог в саммари (по-русски, 6-10 пунктов): главные задачи, что сделано, ключевые решения, что осталось. Только пункты, без вступлений.\n\n'+digest,120000);
-    if(!txt){out.textContent=O.tr('(no answer)','(нет ответа)');return}
-    out.textContent=txt;
-    O.store.set('summary.'+sid,{sig,text:txt,at:Date.now()});
-  }catch(e){out.textContent=e.message||String(e)}
 };
-// ---- 48: AI table of contents with anchors ----
-O.openAiToc=async()=>{
-  if(!S.sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const sid=S.sid;
-  const list=O.visibleMsgs(sid).filter(m=>m.info.role==='user');
-  if(!list.length)return O.toast(O.tr('No prompts yet','Запросов пока нет'),2000);
-  const body=h('div');
-  const s=O.sheet(O.tr('AI outline','ИИ-оглавление'),body,{full:true});
-  const cached=O.store.get('aitoc.'+sid,null);
-  const sig=list.length+':'+list[list.length-1].info.id;
-  const render=sections=>{
-    body.textContent='';
-    sections.forEach(sec=>{
-      body.append(h('div',{class:'grp'},sec.title));
-      (sec.items||[]).forEach(it=>{
-        const m=list.find(x=>x.info.id===it.id)||list[it.idx];
-        if(!m)return;
-        body.append(h('button',{class:'settings-row',onclick:()=>{s.close();O.jumpToMsg&&O.jumpToMsg(m.info.id)}},
-          h('div',{class:'settings-row-icon'},O.icon('chat')),
-          h('div',{class:'settings-row-text'},h('b',{style:{whiteSpace:'normal'}},it.label),h('span',null,new Date(m.info.time.created).toLocaleTimeString().slice(0,5)))));
-      });
-    });
-    const regen=h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{O.store.remove('aitoc.'+sid);s.close();setTimeout(()=>O.openAiToc(),200)}},O.icon('refresh'),O.tr('Regenerate','Пересобрать'));
-    body.append(regen);
+let queued=[];
+function react(el,m,v,text){
+  const all=mine();
+  if(all[m.info.id]===v)delete all[m.info.id];
+  else{all[m.info.id]=v;if(m.info.role==='assistant')queued.push({sid:S.sid,v:v.startsWith('e:')?(O.EMO[v.slice(2)]||v):v,q:text.replace(/\s+/g,' ').slice(0,80)})}
+  O.store.set('react.'+S.sid,all);O.reactPaint(el,m);O.haptic&&O.haptic();
+}
+
+/* ---------- режимы и добавка к системной подсказке ---------- */
+const modes=()=>({school:!!O.store.get('modeSchool',false),viz:!!O.store.get('modeViz',false)});
+O.chatModes=modes;
+O.setChatMode=(k,v)=>{O.store.set(k==='school'?'modeSchool':'modeViz',!!v);paintBar()};
+O.chatSystem=()=>{
+  const out=[],m=modes();
+  if(m.school)out.push('School mode is on: teach like a patient tutor. Explain step by step in simple words with one example, show structure with a ```viz block when it helps, and finish with one short check question followed by [choices: …] with 2-4 answers.');
+  if(m.viz)out.push('Visualization mode is on: whenever the topic has structure, a process, a comparison or numbers, include a ```viz block (or a ```svg drawing with a viewBox) that shows it, plus a short text.');
+  const q=queued.filter(x=>x.sid===S.sid);queued=queued.filter(x=>x.sid!==S.sid);
+  if(q.length)out.push('Since your last reply the user reacted to your messages: '+q.map(x=>x.v+' to "'+x.q+'"').join('; ')+'. Take it into account; mention it only if it feels natural.');
+  return out.join(' ');
+};
+
+/* ---------- панель над полем ввода: цитата и включённые режимы ---------- */
+let quote='',bar=null;
+function paintBar(){
+  const comp=document.getElementById('composer');if(!comp)return;
+  if(!bar||!bar.isConnected){bar=h('div',{class:'x-bar'});comp.prepend(bar)}
+  bar.textContent='';
+  const chip=(icon,label,off,cls)=>h('div',{class:'x-chip '+(cls||'')},O.icon(icon),h('span',null,label),h('button',{'aria-label':'Убрать',onclick:off},O.icon('x')));
+  if(quote)bar.append(chip('undo',quote,()=>{quote='';paintBar()},'quote'));
+  const m=modes();
+  if(m.school)bar.append(chip('bulb',tr('School','Школа'),()=>O.setChatMode('school',false)));
+  if(m.viz)bar.append(chip('sparkles',tr('Visuals','Визуализация'),()=>O.setChatMode('viz',false)));
+  bar.classList.toggle('hide',!bar.firstChild);
+}
+O.chatBar=paintBar;
+O.setQuote=t=>{quote=String(t||'').replace(/\s+/g,' ').trim().slice(0,140);paintBar();const ta=document.querySelector('#composer textarea');if(ta&&quote)ta.focus()};
+O.takeQuote=text=>{if(!quote)return text;const q=quote;quote='';paintBar();return'> '+q+'\n\n'+text};
+
+// цитата в своём сообщении показывается отдельным блоком
+const userText=O.renderUserText;
+O.renderUserText=(el,text)=>{
+  const m=/^> ([^\n]*)\n\n([\s\S]*)$/.exec(text||'');
+  if(!m)return userText(el,text);
+  const body=h('div');userText(body,m[2]);
+  el.textContent='';el.append(h('div',{class:'reply-quote'},m[1]),body);
+};
+
+/* ---------- озвучить сообщение ---------- */
+let reading=null;
+function stopRead(){reading=null;try{window.OC&&OC.ttsStop&&OC.ttsStop()}catch(_){}try{window.speechSynthesis&&speechSynthesis.cancel()}catch(_){}}
+function readAloud(text){
+  stopRead();
+  const clean=O.voiceText?O.voiceText.speechText(text):text;
+  const parts=(clean.match(/[^.!?…\n]+[.!?…]*/g)||[]).map(x=>x.trim()).filter(Boolean);
+  if(!parts.length)return O.toast(tr('Nothing to read','Здесь нечего читать вслух'));
+  const job=reading={},speed=Number(O.store.get('voiceSpeed',1))||1;
+  O.toast(tr('Reading aloud… tap the message to stop','Читаю вслух. Остановить — в меню сообщения'),2500);
+  if(window.OC&&OC.ttsSpeak){
+    try{OC.ttsPrepare&&OC.ttsPrepare()}catch(_){}
+    let tries=0;
+    const push=i=>{
+      if(reading!==job||i>=parts.length)return;
+      if(OC.ttsSpeak(parts[i],speed)===-1){if(++tries<40)setTimeout(()=>push(i),500);else O.toast(tr('Voice is not ready','Голос ещё не загрузился'));return}
+      push(i+1);
+    };
+    push(0);
+  }else if(window.speechSynthesis)parts.forEach(p=>{const u=new SpeechSynthesisUtterance(p);u.lang='ru-RU';speechSynthesis.speak(u)});
+}
+
+/* ---------- избранное ---------- */
+const favs=()=>O.store.get('fav',[])||[];
+const isFav=mid=>favs().some(f=>f.mid===mid);
+function toggleFav(m,text){
+  let list=favs();
+  if(isFav(m.info.id)){list=list.filter(f=>f.mid!==m.info.id);O.toast(tr('Removed','Убрано из избранного'))}
+  else{const ses=S.sessions.find(x=>x.id===S.sid);list.unshift({sid:S.sid,mid:m.info.id,title:(ses&&ses.title)||'',role:m.info.role,text:text.slice(0,4000),at:Date.now()});O.toast(tr('Saved','Добавлено в избранное'))}
+  O.store.set('fav',list.slice(0,200));
+}
+O.openFavorites=()=>{
+  const box=h('div',{class:'fav-list'});
+  const sh=O.sheet(tr('Favorites','Избранное'),box,{});
+  const draw=()=>{
+    box.textContent='';const list=favs();
+    if(!list.length)return box.append(h('p',{class:'mut fav-empty'},tr('Tap a message and choose “Save”.','Нажмите на сообщение и выберите «В избранное».')));
+    for(const f of list)box.append(h('div',{class:'fav-card'},
+      h('div',{class:'fav-head'},h('b',null,f.role==='user'?tr('You','Вы'):'Лири'),h('span',null,(f.title?f.title+' · ':'')+new Date(f.at).toLocaleDateString('ru-RU',{day:'numeric',month:'short'}))),
+      h('div',{class:'fav-text'},f.text),
+      h('div',{class:'fav-acts'},
+        h('button',{class:'btn sm',onclick:()=>O.native.copy(f.text)},O.icon('copy'),tr('Copy','Копировать')),
+        S.sessions.some(x=>x.id===f.sid)?h('button',{class:'btn sm',onclick:()=>{sh.close();O.openSession(f.sid)}},O.icon('chat'),tr('Open chat','К чату')):null,
+        h('button',{class:'btn sm',onclick:()=>{O.store.set('fav',favs().filter(x=>x.mid!==f.mid));draw()}},O.icon('trash')))));
   };
-  if(cached&&cached.sig===sig){render(cached.sections);return}
-  body.append(h('div',{class:'note'},O.icon('refresh'),O.tr('AI is grouping your prompts into sections…','ИИ группирует запросы в разделы…')));
-  const digest=list.slice(0,80).map((m,i)=>{
-    const t=(m.parts||[]).filter(p=>p.type==='text').map(p=>p.text).join(' ').replace(/\s+/g,' ').slice(0,140);
-    return i+'|'+t;
-  }).join('\n');
-  try{
-    const raw=await sideAsk('Сгруппируй запросы пользователя в 3-7 тематических разделов. Ответь ТОЛЬКО JSON массивом: [{"title":"Название раздела","items":[{"idx":0,"label":"короткое описание запроса (до 60 символов)"}]}]. idx — номер строки из списка. Каждый запрос ровно в одном разделе. Список (idx|текст):\n'+digest,120000);
-    const jm=raw.match(/\[[\s\S]*\]/);
-    if(!jm)throw new Error('bad json');
-    const sections=JSON.parse(jm[0]).filter(x=>x&&x.title&&Array.isArray(x.items)).slice(0,10);
-    if(!sections.length)throw new Error('empty');
-    O.store.set('aitoc.'+sid,{sig,sections,at:Date.now()});
-    render(sections);
-  }catch(e){
-    body.textContent='';
-    body.append(h('div',{class:'note'},O.tr('AI outline failed — showing the plain outline','ИИ-оглавление не удалось — обычное оглавление')));
-    list.forEach((m,i)=>{
-      const t=(m.parts||[]).filter(p=>p.type==='text').map(p=>p.text).join(' ').replace(/\s+/g,' ').slice(0,90);
-      body.append(h('button',{class:'settings-row',onclick:()=>{s.close();O.jumpToMsg&&O.jumpToMsg(m.info.id)}},
-        h('div',{class:'settings-row-icon'},h('b',{style:{fontSize:'12px'}},String(i+1))),
-        h('div',{class:'settings-row-text'},h('b',{style:{whiteSpace:'normal'}},t||O.tr('(attachment)','(вложение)')))));
-    });
-  }
+  draw();
 };
+
+/* ---------- меню сообщения: реакции сверху, действия снизу ---------- */
+let menu=null;
+function closeMenu(){if(!menu)return false;menu.remove();menu=null;return true}
+const back=O.back;O.back=()=>closeMenu()||(back?back():false);
+O.on&&O.on('open',closeMenu);
+// текст без служебных тегов и разметки — для копирования, цитаты и озвучки
+const plain=t=>String(t||'')
+  .replace(/```(viz|svg)[\s\S]*?(```|$)/g,'[схема]')
+  .replace(/\[(?:react|icon|choices|sticker|стикер|e|эмодзи)\s*:[^\]\n]*\]/gi,'')
+  .replace(/\*\*|__/g,'').replace(/^#{1,6}\s+/gm,'')
+  .replace(/\n{3,}/g,'\n\n').trim();
+O.msgMenu=(el,m,a)=>{
+  closeMenu();
+  const user=m.info.role==='user',text=plain(a.text);
+  const rect=(el.querySelector('.m-body')||el).getBoundingClientRect();
+  const item=(icon,label,fn,danger)=>h('button',{class:'mm-it'+(danger?' danger':''),onclick:e=>{e.stopPropagation();closeMenu();fn()}},h('span',null,label),O.icon(icon));
+  const rbtn=v=>h('button',{class:'mm-r'+(mine()[m.info.id]===v?' on':''),onclick:e=>{e.stopPropagation();closeMenu();react(el,m,v,text)}},reactEl(v));
+  const more=h('div',{class:'mm-more hide'},MORE.map(rbtn),LIRY.map(k=>rbtn('e:'+k)));
+  const bar=h('div',{class:'mm-react'},QUICK.map(rbtn),h('button',{class:'mm-r plus','aria-label':'Ещё реакции',onclick:e=>{e.stopPropagation();more.classList.toggle('hide');place()}},O.icon('plus')));
+  const extra=h('div',{class:'mm-extra hide'},
+    a.retry?item(user?'edit':'refresh',user?tr('Edit and resend','Изменить и отправить'):tr('Ask again','Повторить запрос'),a.retry):null,
+    a.revert?item('undo',tr('Undo from here','Отменить отсюда'),a.revert,true):null,
+    a.fork?item('branch',tr('Branch from here','Новая ветка отсюда'),a.fork):null,
+    a.exportMd?item('doc',tr('Export chat','Экспорт чата'),a.exportMd):null);
+  const card=h('div',{class:'mm-card'},
+    item('undo',tr('Reply','Ответить'),()=>O.setQuote(text)),
+    item('copy',tr('Copy','Копировать'),()=>O.native.copy(text)),
+    item('edit',tr('Select text','Выделить'),()=>O.sheet(tr('Select text','Выделить текст'),h('div',{class:'mm-select'},text),{})),
+    item('share',tr('Share','Поделиться'),()=>O.native.share(text)),
+    reading?item('stop',tr('Stop reading','Остановить озвучку'),stopRead):item('wave',tr('Read aloud','Озвучить'),()=>readAloud(text)),
+    item('check',isFav(m.info.id)?tr('Remove from saved','Убрать из избранного'):tr('Save','В избранное'),()=>toggleFav(m,text)),
+    h('button',{class:'mm-it',onclick:e=>{e.stopPropagation();extra.classList.toggle('hide');place()}},h('span',null,tr('More','Ещё')),O.icon('chevD')),
+    extra,
+    a.info?h('div',{class:'mm-info'},a.info):null);
+  const peek=h('div',{class:'mm-msg'+(user?' user':'')},text.slice(0,400)||tr('Attachment','Вложение'));
+  const col=h('div',{class:'mm-col'+(user?' right':'')},bar,more,peek,card);
+  menu=h('div',{class:'mm',onclick:e=>{if(e.target===menu||e.target===col)closeMenu()}},col);
+  document.body.append(menu);
+  function place(){
+    const vh=window.innerHeight,h0=col.offsetHeight,top=Math.max(12,Math.min(rect.top-bar.offsetHeight-10,vh-h0-12));
+    col.style.top=top+'px';
+  }
+  place();
+};
+})();
+
+/* ---------- черновик: у каждого чата свой недописанный текст ---------- */
+(()=>{
+const O=window.OCM,S=O.S,key=()=>'draft.'+(S.sid||'new');
+const box=()=>document.querySelector('#composer textarea');
+let last=key();
+document.addEventListener('input',e=>{if(e.target.matches&&e.target.matches('#composer textarea')){last=key();O.store.set(last,e.target.value.slice(0,4000))}});
+O.bus.on('send',()=>{O.store.set(key(),'');O.store.set(last,'')});
+O.bus.on('open',()=>{
+  const ta=box(),k=key();if(!ta||k===last){last=k;return}
+  const mine=O.store.get(k,'')||'',other=ta.value&&ta.value===O.store.get(last,'');
+  last=k;
+  if(other||(!ta.value&&mine)){ta.value=mine;ta.dispatchEvent(new Event('input',{bubbles:true}))}
+});
 })();

@@ -106,7 +106,7 @@ docker run --platform linux/arm64 --name ocroot --dns 1.1.1.1 --dns 8.8.8.8 -v "
   done
   [ "$apt_ok" = "1" ] || { echo "ERROR: apt index unreachable after retries"; exit 1; }
   apt-get install -y --no-install-recommends ca-certificates curl git ripgrep openssh-client \
-    python3 nodejs npm unzip zip less nano procps
+    python3 nodejs npm unzip zip less nano procps libgomp1
   install -m755 /oc/opencode /usr/local/bin/opencode
   install -m755 /oc/browse /usr/local/bin/browse
   /usr/local/bin/browse --help >/dev/null

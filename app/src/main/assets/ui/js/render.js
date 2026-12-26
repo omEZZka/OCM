@@ -1,7 +1,7 @@
 (function(){
 const O=window.OCM,h=O.h;
 
-// ---- Image lightbox & media cards (work alongside the fork's .thumb elements) ----
+// ---- Unified Grayscale Media Viewer & Photo Attachment Cards ----
 O.openImageLightbox=(src,caption,filename)=>{
   const resolved=(O.resolveMediaUrl?O.resolveMediaUrl(src):src)||src;
   const fname=filename||(caption&&!/\s{3,}/.test(caption)?caption:'')||'opencode_image.png';
@@ -49,7 +49,7 @@ O.openImageLightbox=(src,caption,filename)=>{
 
 O.on('media_saved',d=>{
   if(!d)return;
-  if(d.ok)O.toast(O.tr('Saved to Downloads/OpenCode: ','Сохранено в Загрузки/OpenCode: ')+(d.name||''),2400);
+  if(d.ok)O.toast(O.tr('Saved to Downloads/Liry Code: ','Сохранено в Загрузки/Liry Code: ')+(d.name||''),2400);
   else O.toast(O.tr('Save failed: ','Ошибка сохранения: ')+(d.error||''),3000);
 });
 
@@ -60,6 +60,40 @@ O.renderMediaCard=opts=>{
   const caption=String(opts.caption||'').trim();
   const fname=String(opts.filename||'').trim()||O.basename(rawSrc.split('?')[0])||'image.png';
   const compact=Boolean(opts.compact);
+
+  // Фото от человека оформляется как карточка сгенерированной картинки ИИ:
+  // большое скруглённое фото, действия плотной пилюлей поверх угла, подпись под фото.
+  if(opts.userPhoto){
+    const open=()=>O.openImageLightbox(img.src||src,caption||O.tr('Image','Изображение'),fname);
+    const img=h('img',{class:'ig-img',src,alt:caption||fname,loading:'lazy',onclick:open,
+      onload:()=>{if(img.naturalWidth&&img.naturalHeight){
+        const r=img.naturalWidth/img.naturalHeight;
+        card.style.aspectRatio=img.naturalWidth+' / '+img.naturalHeight;
+        // очень высокое фото не растягивает ленту: высота как у ИИ-карточки, ширина по пропорциям
+        card.style.width='min(280px,100%,'+Math.round(420*r)+'px)';
+        cap.style.width=card.style.width;
+      }}});
+    const card=h('div',{class:'ig-card ig-done ig-user-card'},img);
+    const act=(icon,label,fn)=>h('button',{type:'button','aria-label':label,title:label,onclick:e=>{e.stopPropagation();fn()}},O.icon(icon));
+    card.append(h('div',{class:'ig-acts'},
+      act('maximize',O.tr('Open','Открыть'),open),
+      act('download',O.tr('Download','Скачать'),()=>{if(O.native&&O.native.saveImage)O.native.saveImage(img.src||src,fname)}),
+      act('share',O.tr('Share','Поделиться'),()=>{if(O.native&&O.native.shareImage)O.native.shareImage(img.src||src,fname)})));
+    img.addEventListener('error',()=>{
+      if(img._retried||!/^(https?:)/i.test(rawSrc)||!O.native||!O.native.cacheMedia){
+        card.textContent='';
+        card.append(h('div',{class:'ig-fail'},h('span',null,O.tr('Preview unavailable','Предпросмотр недоступен'))));
+        return;
+      }
+      img._retried=true;
+      O.native.cacheMedia(rawSrc,fname).then(r=>{
+        if(r&&r.ok&&r.url){img.src=r.url}
+        else{card.textContent='';card.append(h('div',{class:'ig-fail'},h('span',null,O.tr('Image failed to load','Не удалось загрузить фото'))))}
+      });
+    });
+    const cap=h('div',{class:'ig-user-cap',title:caption||fname},caption||fname);
+    return h('div',{class:'ig-user-photo'},card,cap);
+  }
 
   const img=h('img',{
     class:'ocm-media-img',
@@ -84,7 +118,7 @@ O.renderMediaCard=opts=>{
     });
   });
 
-  const label=caption||(!/^t2i_\d+/.test(fname)?fname:O.tr('Generated Photo','Сгенерированное фото'));
+  const label=caption||fname;
   const card=h('div',{class:'ocm-media-card'+(compact?' compact':'')},
     stage,
     h('div',{class:'ocm-media-bar'},
@@ -101,56 +135,38 @@ O.renderMediaCard=opts=>{
 };
 
 // ---- markdown ----
-// The parser options and the sanitizer config never change: hoist them out of O.md so a streamed
-// answer does not allocate two option objects per delta.
-const MD_OPTS={gfm:true};
-const PURIFY_CFG={USE_PROFILES:{html:true},FORBID_TAGS:['style','form','textarea','select'],FORBID_ATTR:['onerror','onload'],ADD_TAGS:['button','action','openapp'],ADD_ATTR:['data-action','data-target','data-path','type','target']};
-// Render marked+purify once per distinct source string. Streaming re-renders the same block on
-// every tick, so the cache turns repeated full parses into a Map hit.
-const MD_CACHE=new Map();
-O.md=t=>{
-  const src=t||'';
-  const hit=MD_CACHE.get(src);if(hit!==undefined)return hit;
-  let out;try{out=DOMPurify.sanitize(marked.parse(src,MD_OPTS),PURIFY_CFG)}catch{out='<pre>'+O.esc(src)+'</pre>'}
-  if(MD_CACHE.size>400)MD_CACHE.clear();
-  MD_CACHE.set(src,out);return out;
-};
-O.enhance=(el,opts)=>{
-  const lite=opts&&opts.lite;
-  const shownMedia=new Set();
-  // Wrapping a code block is cheap, highlighting it is not: collect the snippets and highlight
-  // them in small slices so a long answer never blocks a frame (typing, taps, scrolling).
-  const toHl=[];
+O.STICKERS={hi:'Привет!',done:'Готово!',code:'Пишу код',read:'Читаю файлы',run:'Запускаю',bug:'Ищу баг',ask:'Уточни?',oops:'Ой!',plug:'Подключаю',listen:'Слушаю',tell:'Смотри',sleep:'Я уснула…'};
+const stickers=t=>String(t||'')
+  .replace(/\[(?:sticker|стикер)\s*:\s*([a-z]+)\]/gi,(m,k)=>{k=k.toLowerCase();return O.STICKERS[k]?'\n\n<img class="lc-sticker" src="stickers/'+k+'.webp" alt="'+O.STICKERS[k]+'">\n\n':''})
+  .replace(/\[(?:s(?:t(?:i(?:c(?:k(?:e(?:r)?)?)?)?)?)?|стикер)\s*(?::\s*[a-z]*)?$/i,'');
+O.md=t=>{try{t=stickers(t);if(O.chatPre)t=O.chatPre(t);return DOMPurify.sanitize(marked.parse(t,{gfm:true}),{USE_PROFILES:{html:true},FORBID_TAGS:['style','form','textarea','select'],FORBID_ATTR:['onerror','onload'],ADD_TAGS:['button','action','openapp'],ADD_ATTR:['data-action','data-target','data-path','type','target']})}catch{return'<pre>'+O.esc(t)+'</pre>'}};
+O.enhance=el=>{
+  if(O.chatPost)O.chatPost(el);
+  el.querySelectorAll('code').forEach(c=>{if(!c.closest('pre')&&c.textContent.length>26)c.classList.add('long')});   // длинные пути и команды — отдельной строкой
   el.querySelectorAll('pre').forEach(pre=>{if(pre.dataset.e||pre.closest('.codeblock'))return;pre.dataset.e='1';
     const code=pre.querySelector('code');const lang=((code&&code.className.match(/language-([\w+#-]+)/))||[])[1]||'';
-    if(code&&window.hljs&&!lite)toHl.push(code);
-    const wrap=h('div',{class:'codeblock'},h('div',{class:'code-bar'},h('span',null,lang||'текст'),h('button',{class:'ibtn s','data-copy':'1'},O.icon('copy'))));
+    if(code&&window.hljs){try{hljs.highlightElement(code)}catch{}}
+    const LANG={py:'Python',python:'Python',js:'JavaScript',javascript:'JavaScript',ts:'TypeScript',sh:'Терминал',bash:'Терминал',shell:'Терминал',kt:'Kotlin',kotlin:'Kotlin',json:'JSON',html:'HTML',xml:'XML',css:'CSS',java:'Java',c:'C',cpp:'C++',rs:'Rust',go:'Go',sql:'SQL',yaml:'YAML',yml:'YAML',md:'Markdown',diff:'Diff'};
+    const one=!/\n/.test(pre.textContent.replace(/\n+$/,''));
+    const wrap=h('div',{class:'codeblock'+(one?' one':'')},h('div',{class:'code-bar'},h('span',null,LANG[lang.toLowerCase()]||lang||'Текст'),h('button',{class:'ibtn s','data-copy':'1','aria-label':'Копировать'},O.icon('copy'))));
     pre.replaceWith(wrap);wrap.append(pre)});
-  if(toHl.length){
-    const total=toHl.reduce((a,c)=>a+c.textContent.length,0);
-    if(toHl.length<=3&&total<8000){toHl.forEach(c=>{try{hljs.highlightElement(c)}catch{}})}
-    else{
-      let i=0;
-      const step=()=>{const end=Math.min(i+2,toHl.length);for(;i<end;i++){try{hljs.highlightElement(toHl[i])}catch{}}
-        if(i<toHl.length)setTimeout(step,0)};
-      setTimeout(step,0);
-    }
-  }
-  // Mermaid diagrams (```mermaid blocks) render offline once the part is final
-  if(!lite&&O.renderDiagrams)O.renderDiagrams(el);
 
-  // Markdown pictures become photo cards; fork .thumb elements are created in chat.js and
-  // are never touched here, so both renderers coexist.
-  if(!lite)el.querySelectorAll('img').forEach(img=>{
-    if(img.closest('.ocm-media-card')||img.classList.contains('thumb'))return;
+  // Enhance Markdown images (local /root paths, relative files and data URLs) into unified photo cards
+  const shownMedia=new Set();
+  el.querySelectorAll('img').forEach(img=>{
+    if(img.closest('.ocm-media-card')||img.classList.contains('lc-sticker')||img.classList.contains('lc-emo'))return;
     const raw=img.getAttribute('src')||'';
     if(!raw)return;
     shownMedia.add(raw);
     shownMedia.add(O.resolveMediaUrl?O.resolveMediaUrl(raw):raw);
-    const card=O.renderMediaCard({rawSrc:raw,caption:img.getAttribute('alt')||'',filename:O.basename(raw.split('?')[0])});
+    const notImg=O.renderFileCard&&!/^data:image\//i.test(raw)&&!/^https?:/i.test(raw)&&!O.isImagePath(raw);
+    const card=notImg?O.renderFileCard({path:raw}):O.renderMediaCard({rawSrc:raw,caption:img.getAttribute('alt')||'',filename:O.basename(raw.split('?')[0])});
     const parent=img.parentElement;
-    if(parent&&parent.tagName==='P'&&parent.childNodes.length===1)parent.replaceWith(card);
-    else img.replaceWith(card);
+    if(parent&&parent.tagName==='P'&&parent.childNodes.length===1){
+      parent.replaceWith(card);
+    }else{
+      img.replaceWith(card);
+    }
   });
 
   // Connect interactive buttons created in markdown
@@ -193,6 +209,7 @@ O.enhance=(el,opts)=>{
     btn.addEventListener('click',e=>{
       e.preventDefault();
       e.stopPropagation();
+      if(act==='preview'||act==='web_preview')return O.inlinePreview(btn,target);
       O.dispatchAction(act, target);
     });
   });
@@ -212,18 +229,17 @@ O.enhance=(el,opts)=>{
     }
   });
 
-  // Auto-detect project HTML files mentioned in text (like site/index.html or /root/site/index.html)
-  if(lite)return;
+  // Auto-detect project HTML files & generated image file paths mentioned in code spans
   el.querySelectorAll('code').forEach(c=>{
     const txt=c.textContent.trim();
     if(/\b(?:site\/index\.html|\/root\/.*\.html|[a-zA-Z0-9_.-]+\.html)\b/i.test(txt)){
       if(c.nextElementSibling&&c.nextElementSibling.classList.contains('inline-preview-chip'))return;
       const chip=h('button',{class:'inline-preview-chip',title:O.tr('Open in-app preview','Открыть в приложении'),onclick:e=>{
         e.preventDefault();e.stopPropagation();
-        O.openPreview(txt);
-      }      },O.icon('cube'),' Открыть сайт');
+        O.inlinePreview(chip,txt);
+      }},O.icon('cube'),' Открыть сайт');
       c.after(chip);
-    }else if(!c.closest('pre')&&/^(\/[^\s"'<>]+|\.?[a-zA-Z0-9_./-]+\.(?:png|jpe?g|webp|gif|avif))$/i.test(txt)){
+    }else if(!c.closest('pre')&&/^[^\s"'<>]+\.(?:png|jpe?g|webp|gif|bmp|avif)$/i.test(txt)&&(txt.startsWith('/')||/^\.?[a-zA-Z0-9_./-]+$/.test(txt))){
       const resolved=O.resolveMediaUrl?O.resolveMediaUrl(txt):txt;
       if(!shownMedia.has(txt)&&!shownMedia.has(resolved)&&!(c.nextElementSibling&&c.nextElementSibling.classList.contains('ocm-media-card'))){
         shownMedia.add(txt);shownMedia.add(resolved);
@@ -232,66 +248,7 @@ O.enhance=(el,opts)=>{
     }
   });
 };
-// Rendering markdown on every streamed delta is what made the UI freeze: `marked` + DOMPurify +
-// highlight.js reparse the whole answer dozens of times per second while the user is tapping.
-// 2.21 perf: while streaming we render markdown WITHOUT highlight.js (plain escaped code) and with
-// a coarser cadence; the final pass highlights once. getComputedStyle walks are cached per apply.
-O.mdInto=(el,t,opts)=>{
-  const o=opts||{};
-  el._md=el._md||{txt:'',at:0,timer:null,sc:null};
-  const st=el._md;
-  // Never let the rendered text shrink while unfinished: a late snapshot arriving after newer
-  // deltas would otherwise blink the answer backwards.
-  if(!o.final&&st.txt&&typeof t==='string'&&st.txt.length>t.length&&st.txt.startsWith(t))return;
-  const scrollParent=()=>{
-    if(st.sc&&st.sc.isConnected)return st.sc;
-    let n=el.parentNode;
-    while(n&&n!==document.body){
-      if(n.id==='msgs'||n.classList&&n.classList.contains('sh-b')){st.sc=n;return n}
-      const cs=getComputedStyle(n);
-      if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&n.scrollHeight>n.clientHeight){st.sc=n;return n}
-      n=n.parentNode;
-    }
-    return null;
-  };
-  const apply=()=>{
-    // An immediate paint can overtake a queued timer on a busy main thread.
-    if(st.timer!==null)clearTimeout(st.timer);
-    st.timer=null;
-    // nothing new since the last paint: skip markdown, DOMPurify and every layout read
-    if(st.applied===st.txt&&!o.final)return;
-    st.applied=st.txt;
-    st.at=Date.now();
-    const sc=scrollParent();
-    const before=sc?sc.scrollHeight-sc.scrollTop:0;
-    const nearBottom=sc?before<120:true;
-    try{
-      el.innerHTML=O.md(st.txt);
-      // highlight.js on every delta was the main freeze: skip it until the part is final
-      O.enhance(el,{lite:!o.final});
-      if(!o.final)el.classList.add('streaming');else el.classList.remove('streaming');
-    }catch(e){}
-    if(sc&&!nearBottom){
-      const after=sc.scrollHeight-sc.scrollTop;
-      if(after!==before)sc.scrollTop=sc.scrollHeight-before;
-    }
-  };
-  st.txt=t;
-  if(o.final){
-    apply();
-    return;
-  }
-  const now=Date.now();
-  const gap=now-st.at;
-  // Every tick re-parses the whole answer: slow the cadence down for long answers so keystrokes,
-  // taps and scrolling are not queued behind a multi-hundred-millisecond markdown pass.
-  const base=O.fastMode&&O.fastMode()?120:160;
-  const len=st.txt?st.txt.length:0;
-  const cadence=len>12000?base*3:(len>4000?base*2:base);
-  if(gap>=cadence){apply();return}
-  if(st.timer)return; // a render is already scheduled; it will pick up st.txt
-  st.timer=setTimeout(apply,Math.max(0,cadence-gap));
-};
+O.mdInto=(el,t)=>{el.innerHTML=O.md(t);O.enhance(el)};
 
 // ---- diff ----
 O.diffOps=(a,b)=>{const A=a.split('\n'),B=b.split('\n');let s=0;while(s<A.length&&s<B.length&&A[s]===B[s])s++;
@@ -314,20 +271,20 @@ O.unifiedEl=txt=>{const box=h('div',{class:'diff'});String(txt||'').split('\n').
   box.append(h('div',{class:c},l))});return box};
 
 // ---- vibrant modern file icons ----
-const FOLDER_SVG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 7a2 2 0 012-2h4.5l2 2H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#f59e0b"/><path d="M3 9.5h18v6.5a2 2 0 01-2 2H5a2 2 0 01-2-2V9.5z" fill="#fbbf24" opacity="0.95"/></svg>';
-const FOLDER_OPEN_SVG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 6a2 2 0 012-2h4.5l2 2H19a2 2 0 012 2v2H6a2 2 0 00-1.9 1.4L2.5 17.5A2 2 0 002 18V6z" fill="#f59e0b"/><path d="M4.5 19h15.2a2 2 0 001.9-1.4l2.1-7a1.5 1.5 0 00-1.4-1.9H6.1a2 2 0 00-1.9 1.4l-2.3 7.5A1.5 1.5 0 003.3 21h1.2z" fill="#fbbf24"/></svg>';
+const FOLDER_SVG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 7a2 2 0 012-2h4.5l2 2H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="#3f3f46"/><path d="M3 9.5h18v6.5a2 2 0 01-2 2H5a2 2 0 01-2-2V9.5z" fill="#52525b" opacity="0.95"/></svg>';
+const FOLDER_OPEN_SVG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><path d="M3 6a2 2 0 012-2h4.5l2 2H19a2 2 0 012 2v2H6a2 2 0 00-1.9 1.4L2.5 17.5A2 2 0 002 18V6z" fill="#3f3f46"/><path d="M4.5 19h15.2a2 2 0 001.9-1.4l2.1-7a1.5 1.5 0 00-1.4-1.9H6.1a2 2 0 00-1.9 1.4l-2.3 7.5A1.5 1.5 0 003.3 21h1.2z" fill="#71717a"/></svg>';
 
 const RICH_ICONS={
-  html:'<svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 3h16l-1.5 15.5L12 21l-6.5-2.5L4 3z" fill="#ea580c"/><path d="M12 5v14l4.8-1.8 1.1-12.2H12z" fill="#f97316"/><path d="M8 8h8M8 11h8M8 14h5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
-  css:'<svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 3h16l-1.5 15.5L12 21l-6.5-2.5L4 3z" fill="#0284c7"/><path d="M12 5v14l4.8-1.8 1.1-12.2H12z" fill="#38bdf8"/><text x="7" y="15" fill="#fff" font-size="9" font-weight="bold" font-family="monospace">#</text></svg>',
-  js:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#eab308"/><text x="6" y="16.5" fill="#18181b" font-size="11" font-weight="900" font-family="sans-serif">JS</text></svg>',
-  ts:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#2563eb"/><text x="6" y="16.5" fill="#ffffff" font-size="11" font-weight="900" font-family="sans-serif">TS</text></svg>',
-  py:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#1e293b"/><path d="M12 6c-2.5 0-2.3 1.1-2.3 1.1l.02 1.2h2.3v.3H8.3S6 8.3 6 10.8s2 2.4 2 2.4h1.2v-1.2s-.1-1.3 1.3-1.3h2.3s1.2-.1 1.2-1.2V8.3s.2-2.3-2-2.3zm-1.2.7a.5.5 0 110 1 .5.5 0 010-1z" fill="#38bdf8"/><path d="M12 18c2.5 0 2.3-1.1 2.3-1.1l-.02-1.2h-2.3v-.3h3.7s2.3.3 2.3-2.2-2-2.4-2-2.4h-1.2v1.2s.1 1.3-1.3 1.3h-2.3s-1.2.1-1.2 1.2v1.2s-.2 2.3 2 2.3zm1.2-.7a.5.5 0 110-1 .5.5 0 010 1z" fill="#facc15"/></svg>',
-  json:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#15803d"/><text x="6" y="16.5" fill="#ffffff" font-size="11" font-weight="bold" font-family="monospace">{}</text></svg>',
-  md:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#7c3aed"/><text x="5" y="16.5" fill="#ffffff" font-size="10" font-weight="900" font-family="sans-serif">M↓</text></svg>',
-  img:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#059669"/><circle cx="8" cy="8" r="2" fill="#a7f3d0"/><path d="M5 18l5-5 3 3 4-4 4 4v2H5z" fill="#ecfdf5"/></svg>',
-  sh:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#0f172a"/><path d="M7 9l3 3-3 3M12 15h5" stroke="#4ade80" stroke-width="1.8" stroke-linecap="round"/></svg>',
-  git:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#ea580c"/><circle cx="9" cy="15" r="2" fill="#fff"/><circle cx="15" cy="9" r="2" fill="#fff"/><path d="M9 13V9l4-2M15 11v4" stroke="#fff" stroke-width="1.5"/></svg>',
+  html:'<svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 3h16l-1.5 15.5L12 21l-6.5-2.5L4 3z" fill="#3f3f46"/><path d="M12 5v14l4.8-1.8 1.1-12.2H12z" fill="#71717a"/><path d="M8 8h8M8 11h8M8 14h5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  css:'<svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 3h16l-1.5 15.5L12 21l-6.5-2.5L4 3z" fill="#3f3f46"/><path d="M12 5v14l4.8-1.8 1.1-12.2H12z" fill="#a1a1aa"/><text x="7" y="15" fill="#fff" font-size="9" font-weight="bold" font-family="monospace">#</text></svg>',
+  js:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#334155"/><text x="6" y="16.5" fill="#e2e8f0" font-size="11" font-weight="900" font-family="sans-serif">JS</text></svg>',
+  ts:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#3f3f46"/><text x="6" y="16.5" fill="#ffffff" font-size="11" font-weight="900" font-family="sans-serif">TS</text></svg>',
+  py:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#27272a"/><path d="M12 6c-2.5 0-2.3 1.1-2.3 1.1l.02 1.2h2.3v.3H8.3S6 8.3 6 10.8s2 2.4 2 2.4h1.2v-1.2s-.1-1.3 1.3-1.3h2.3s1.2-.1 1.2-1.2V8.3s.2-2.3-2-2.3zm-1.2.7a.5.5 0 110 1 .5.5 0 010-1z" fill="#a1a1aa"/><path d="M12 18c2.5 0 2.3-1.1 2.3-1.1l-.02-1.2h-2.3v-.3h3.7s2.3.3 2.3-2.2-2-2.4-2-2.4h-1.2v1.2s.1 1.3-1.3 1.3h-2.3s-1.2.1-1.2 1.2v1.2s-.2 2.3 2 2.3zm1.2-.7a.5.5 0 110-1 .5.5 0 010 1z" fill="#71717a"/></svg>',
+  json:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#3f3f46"/><text x="6" y="16.5" fill="#ffffff" font-size="11" font-weight="bold" font-family="monospace">{}</text></svg>',
+  md:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#27272a" stroke="#3f3f46" stroke-width="1"/><text x="5" y="16.5" fill="#e2e8f0" font-size="10" font-weight="900" font-family="sans-serif">M↓</text></svg>',
+  img:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#3f3f46"/><circle cx="8" cy="8" r="2" fill="#a1a1aa"/><path d="M5 18l5-5 3 3 4-4 4 4v2H5z" fill="#e4e4e7"/></svg>',
+  sh:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#0f172a"/><path d="M7 9l3 3-3 3M12 15h5" stroke="#a1a1aa" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  git:'<svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="#334155"/><circle cx="9" cy="15" r="2" fill="#e2e8f0"/><circle cx="15" cy="9" r="2" fill="#e2e8f0"/><path d="M9 13V9l4-2M15 11v4" stroke="#a1a1aa" stroke-width="1.5"/></svg>',
   doc:'<svg viewBox="0 0 24 24" width="18" height="18" fill="none"><rect x="4" y="3" width="16" height="18" rx="3" fill="#27272a"/><path d="M8 8h8M8 12h8M8 16h5" stroke="#a1a1aa" stroke-width="1.5" stroke-linecap="round"/></svg>'
 };
 
@@ -369,58 +326,5 @@ O.codeLines=(text,lang)=>{let html;try{html=lang&&hljs.getLanguage(lang)?hljs.hi
 O.codeView=(text,path)=>{const lines=text.split('\n');const big=lines.length>4000;const use=big?lines.slice(0,4000).join('\n'):text;
   const hl=O.codeLines(use,big?null:O.langOf(path));const box=h('div',{class:'code-view'});
   const fr=document.createDocumentFragment();hl.forEach((l,i)=>{const row=h('div',{class:'ln'},h('i',null,i+1),h('span',{html:l||' '}));fr.append(row)});box.append(fr);
-  if(big)box.append(h('div',{class:'mut s',style:{padding:'8px 12px'}},'Показаны первые 4000 строк'));
-  // Minimap: a thin column on the right showing the file's shape (indentation + non-empty lines).
-  // It doubles as a scrollbar — tapping a spot jumps to that part of the file.
-  // FIX (audit #12): codeView is called BEFORE insertion into the DOM, so parentNode was always
-  // null and the whole minimap was silently discarded. Build the wrapper unconditionally.
-  let ret=box;
-  if(hl.length>60){
-    const wrap=h('div',{style:{position:'relative',display:'flex',flex:1,minHeight:0,overflow:'hidden'}});
-    wrap.append(box);ret=wrap;
-    const map=h('div',{style:{flex:'0 0 46px',position:'relative',overflow:'hidden',background:'var(--bg2)',borderLeft:'1px solid var(--line)',cursor:'pointer'}});
-    const canvas=h('canvas',{style:{width:'100%',height:'100%',display:'block'}});
-    map.append(canvas);
-    wrap.append(map);
-    const paintMap=()=>{
-      const dpr=Math.min(2,window.devicePixelRatio||1);
-      canvas.width=46*dpr;canvas.height=Math.max(1,map.clientHeight)*dpr;
-      const g=canvas.getContext('2d');g.scale(dpr,dpr);
-      g.clearRect(0,0,46,map.clientHeight);
-      const n=hl.length, step=map.clientHeight/n;
-      const accent=getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()||'#fab283';
-      g.fillStyle=accent;
-      for(let i=0;i<n;i++){
-        const line=hl[i].replace(/<[^>]*>/g,'');
-        if(!line.trim())continue;
-        const indent=(line.match(/^\s*/)||[''])[0].length;
-        const x=4+Math.min(26,indent*1.1);
-        const w=Math.min(34-x,(line.trim().length/6)|0)||2;
-        g.globalAlpha=0.55;
-        g.fillRect(x,i*step,Math.max(1,w),Math.max(0.7,step));
-      }
-      // viewport indicator
-      const total=box.scrollHeight||1;
-      const top=(box.scrollTop/total)*map.clientHeight;
-      const hgt=Math.max(8,(box.clientHeight/total)*map.clientHeight);
-      g.globalAlpha=0.16;g.fillStyle='#fff';g.fillRect(0,top,46,hgt);
-    };
-    const ro=new ResizeObserver(()=>{if(!map.isConnected){ro.disconnect();return}paintMap()});ro.observe(map);
-    requestAnimationFrame(paintMap);
-    map.addEventListener('click',e=>{
-      const rect=map.getBoundingClientRect();
-      const pct=(e.clientY-rect.top)/rect.height;
-      box.scrollTop=pct*(box.scrollHeight-box.clientHeight);
-    });
-    map.addEventListener('pointermove',e=>{
-      if(e.buttons!==1)return;
-      const rect=map.getBoundingClientRect();
-      const pct=(e.clientY-rect.top)/rect.height;
-      box.scrollTop=pct*(box.scrollHeight-box.clientHeight);
-    });
-    // repaint the viewport marker while scrolling (throttled: it is only decoration)
-    const onScroll=()=>{if(map._t)return;map._t=requestAnimationFrame(()=>{map._t=0;paintMap()})};
-    box.addEventListener('scroll',onScroll,{passive:true});
-  }
-  return ret};
+  if(big)box.append(h('div',{class:'mut s',style:{padding:'8px 12px'}},'Показаны первые 4000 строк'));return box};
 })();

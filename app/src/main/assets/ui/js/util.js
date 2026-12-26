@@ -16,6 +16,12 @@ O.esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 // tab table at load time) called O.tr while it was still undefined, which threw during script
 // evaluation and silently left those modules half-defined.
 O.tr=(en,ru)=>(O.store.get('lang','ru')==='en'?en:ru);
+// Error journal: script errors, rejected promises and failed server calls, with file:line and the request path.
+O.errLog=[];
+O.logErr=(kind,msg,at,stack)=>{O.errLog.push({t:Date.now(),kind,msg:String(msg).slice(0,300),at:at||'',stack:String(stack||'').split('\n').slice(0,6).join('\n')});if(O.errLog.length>60)O.errLog.shift()};
+addEventListener('error',e=>O.logErr('error',e.message,(e.filename||'').replace(/^.*\/ui\//,'')+':'+e.lineno+':'+e.colno,e.error&&e.error.stack));
+addEventListener('unhandledrejection',e=>{const r=e.reason;O.logErr('promise',(r&&r.message)||r,'',r&&r.stack)});
+O.errReport=()=>O.errLog.map(x=>new Date(x.t).toISOString()+' ['+x.kind+'] '+x.msg+(x.at?'  @ '+x.at:'')+(x.stack?'\n'+x.stack:'')).join('\n\n');
 O.basename=p=>String(p||'').replace(/\/+$/,'').split('/').pop();
 O.dirname=p=>{p=String(p||'').replace(/\/+$/,'');const i=p.lastIndexOf('/');return i<0?'.':i===0?'/':p.slice(0,i)};
 O.ext=p=>{const b=O.basename(p).toLowerCase();const i=b.lastIndexOf('.');return i>0?b.slice(i+1):(i===0?b.slice(1):'')};
@@ -155,6 +161,13 @@ O.sheet=(title,body,opts)=>{opts=opts||{};
   const back=h('div',{class:'sh-back',onclick:()=>api.close()});
   api.root=h('div',{class:'sh-root'},back,box);
   api.box=box;api.body=box.querySelector('.sh-b');
+  // scrolled content fades into the sheet color under the header instead of being cut by a hard line
+  const syncSheetFade=()=>{
+    box.classList.toggle('scrolled',api.body.scrollTop>2);
+    box.classList.toggle('has-below',(api.body.scrollHeight-api.body.scrollTop-api.body.clientHeight)>6);
+  };
+  api.body.addEventListener('scroll',syncSheetFade,{passive:true});
+  setTimeout(syncSheetFade,60);
   document.body.append(api.root);stack.push(api);
 
   // ---- finger-tracking drag to dismiss (bottom sheets and the left drawer) ----

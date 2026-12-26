@@ -52,6 +52,7 @@ class OpenCodeService : Service() {
         var attempt = 0
         while (!stopping && attempt < 4) {
             val t0 = SystemClock.elapsedRealtime()
+            Runtime.stopActiveServer()
             val port = Runtime.stablePort(this)
             val pw = Runtime.stablePassword(this)
             // two failed starts in a row -> retry without the seccomp fast path (slower, but works on odd kernels)
@@ -62,7 +63,7 @@ class OpenCodeService : Service() {
             try { ProxyShim.start(this, uid) } catch (_: Exception) {}
             if (stopping) return
             ServerState.phase = "starting"
-            val p = try { Runtime.startServer(this, uid, port, pw, noSeccomp) } catch (e: Exception) {
+            val p = try { Runtime.startServer(this, uid, port, pw, noSeccomp, plain = attempt >= 1) } catch (e: Exception) {
                 ServerState.error = e.message ?: e.toString(); break
             }
             proc = p
@@ -78,14 +79,12 @@ class OpenCodeService : Service() {
                 ServerState.phase = "ready"
                 Notifier.updateRuntime(this, "Работает")
                 WidgetUpdater.idle(this)
-                ServerTileService.sync(this)
                 startWatcher(port, pw)
                 startShimWatchdog(uid)
                 p.waitFor()
                 if (stopping) return
                 ServerState.ready = false
                 ServerState.phase = "down"
-                ServerTileService.sync(this)
             } else {
                 if (!p.isAlive) {
                     val code = try { p.exitValue() } catch (_: Exception) { -1 }
@@ -95,7 +94,7 @@ class OpenCodeService : Service() {
                     } catch (_: Exception) { "" }
                     ServerState.error = "OpenCode завершился с ошибкой ($code)" + (if (logTail.isNotEmpty()) ":\n$logTail" else "")
                     // Auto-heal config if startup crashed
-                    Runtime.sanitizeConfig(this, uid, forceReset = (attempt >= 1))
+                    Runtime.sanitizeConfig(this, uid, forceReset = false)
                 }
                 p.destroy()
             }
@@ -117,7 +116,6 @@ class OpenCodeService : Service() {
             try { ProxyShim.stop() } catch (_: Exception) {}
             releaseWake()
             Notifier.updateRuntime(this, "Остановлен: " + (ServerState.error ?: "ошибка запуска").lineSequence().first())
-            ServerTileService.sync(this)
             stopSelf()
         }
     }
@@ -198,6 +196,8 @@ class OpenCodeService : Service() {
     // summaries, TOC, smart search, duels, second opinions) and MM role children. The UI marks
     // them via the 'silent_session' bridge flag; title patterns are a safety net for older UIs.
     private val silentSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    // Сервисные сессии «OCM: …» (проверка связи с ИИ) не должны присылать уведомления.
+    private val hiddenSessions = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val sideTitleRe = Regex("(?i)^(OCM side task|Duel ·|Opinion ·|Child session)")
     companion object {
         private val silentStatic = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -247,10 +247,12 @@ class OpenCodeService : Service() {
         val sid = props.optString("sessionID").ifEmpty { o.optString("sessionID") }
         val permId = props.optString("permissionID").ifEmpty { if (type.startsWith("permission.")) props.optString("id") else "" }
         val qId = props.optString("questionID").ifEmpty { if (type.startsWith("question.")) props.optString("id") else "" }
+        if (sid in hiddenSessions) return
         when {
             type == "session.updated" || type == "session.created" -> {
                 val info = props.optJSONObject("info")
                 if (info != null) {
+                    if (info.optString("title").startsWith("OCM:")) hiddenSessions.add(info.optString("id"))
                     val id = info.optString("id")
                     val parent = info.optString("parentID")
                     if (id.isNotEmpty()) {
@@ -372,7 +374,6 @@ class OpenCodeService : Service() {
         proc?.destroy()
         try { ProxyShim.stop() } catch (_: Exception) {}
         releaseWake()
-        ServerTileService.sync(this)
         super.onDestroy()
     }
 }

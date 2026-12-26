@@ -130,28 +130,25 @@ O.themeVars=t=>{
   return v;
 };
 O.applyTheme=id=>{
+  if(id==='auto')id=O.effectiveTheme?O.effectiveTheme():'opencode';
   const t=O.themeById(id);
-  const root=document.documentElement;
-  root.dataset.theme=t.id;
-  if(t.id==='opencode'){if(styleEl){styleEl.remove();styleEl=null}return}
-  // legacy themes keep their hand-tuned CSS blocks; everything else is driven by variables
-  const legacy=['light','tokyonight','amoled','nord','gruvbox'];
+  const isBase=(t.id==='opencode'||t.id==='light');
+  if(styleEl){styleEl.remove();styleEl=null}
+  if(isBase)return; // базовые темы Liry рисует своим CSS
   if(!styleEl){styleEl=document.createElement('style');styleEl.id='ocm-theme-vars';document.head.append(styleEl)}
   const vars=O.themeVars(t);
   const body=Object.keys(vars).map(k=>k+':'+vars[k]+' !important').join(';');
-  styleEl.textContent=legacy.includes(t.id)
-    ?':root{color-scheme:'+(t.light?'light':'dark')+'}'
-    :'html[data-theme="'+t.id+'"]{'+body+';color-scheme:'+(t.light?'light':'dark')+'}';
+  styleEl.textContent='html[data-theme="'+t.id+'"]{'+body+';color-scheme:'+(t.light?'light':'dark')+'}';
 };
 // ---- picker: preview grid, auto toggle, custom editor ----
 let themeSheet=null;
-O.openThemes=()=>{
+O.openThemeCatalog=()=>{
   if(themeSheet&&!themeSheet._closed)return themeSheet;
-  const auto=O.store.get('themeAuto',false);
+  const auto=S.opts.theme==='auto';
   const body=h('div');
   body.append(O.toggleRow('bulb',O.tr('Auto by system','Авто по системе'),O.tr('Follow Android dark/light setting','Следовать тёмной/светлой теме Android'),auto,v=>{
-    O.store.set('themeAuto',v);
-    if(v&&O.applyAutoTheme)O.applyAutoTheme();else O.saveOpts();
+    if(v)S.opts.theme='auto';else if(S.opts.theme==='auto')S.opts.theme='opencode';
+    delete S.opts.themeUntil;O.saveOpts();
   }));
   const grid=h('div',{class:'theme-grid'});
   const mkCard=t=>{
@@ -161,14 +158,14 @@ O.openThemes=()=>{
       h('i',{style:{background:vars['--acc2']}}),
       h('i',{style:{background:vars['--fg'],opacity:.75}}));
     const card=h('button',{class:'theme-card'+(S.opts.theme===t.id?' on':''),onclick:()=>{
-      S.opts.theme=t.id;O.store.set('themeManual',t.id);O.store.set('themeAuto',false);
+      S.opts.theme=t.id;delete S.opts.themeUntil;O.store.set('themeManual',t.id);O.store.set('themeAuto',false);
       O.saveOpts();
       grid.querySelectorAll('.theme-card').forEach(c=>c.classList.remove('on'));
       card.classList.add('on');
     }},sw,h('b',null,t.name),h('span',{class:'theme-tag'},t.custom?O.tr('custom','своя'):t.tag),
       t.custom?h('span',{class:'theme-edit',title:O.tr('Edit','Править'),onclick:e=>{e.stopPropagation();s.close();setTimeout(()=>O.openThemeEditor(t),200)}},O.icon('edit')):null);
     O.longPress(card,()=>{
-      const items=[{label:O.tr('Apply','Применить'),icon:'check',fn:()=>{S.opts.theme=t.id;O.store.set('themeManual',t.id);O.store.set('themeAuto',false);O.saveOpts();s.close()}}];
+      const items=[{label:O.tr('Apply','Применить'),icon:'check',fn:()=>{S.opts.theme=t.id;delete S.opts.themeUntil;O.store.set('themeManual',t.id);O.store.set('themeAuto',false);O.saveOpts();s.close()}}];
       if(t.custom){
         items.push({label:O.tr('Edit theme','Править тему'),icon:'edit',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(t),200)}});
         items.push({label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(Object.assign({},t,{id:'',name:t.name+' · '+O.tr('copy','копия')})),200)}});
@@ -176,7 +173,7 @@ O.openThemes=()=>{
           if(!(await O.confirm(O.tr('Delete theme?','Удалить тему?'),t.name,O.tr('Delete','Удалить'),true)))return;
           O.store.set(customKey,O.store.get(customKey,[]).filter(x=>x.id!==t.id));
           if(S.opts.theme===t.id){S.opts.theme='opencode';O.saveOpts()}
-          s.close();setTimeout(()=>O.openThemes(),200);
+          s.close();setTimeout(()=>O.openThemeCatalog(),200);
         }});
       }else{
         items.push({label:O.tr('Make a custom copy','Сделать свою копию'),icon:'palette',fn:()=>{s.close();setTimeout(()=>O.openThemeEditor(Object.assign({},t,{id:'',name:t.name+' · '+O.tr('mine','моя'),custom:true})),200)}});
@@ -369,6 +366,6 @@ O.importTheme=async()=>{
 };
 // keep S.opts.theme and the injected variables in sync with every saveOpts call
 const baseSave=O.saveOpts;
-O.saveOpts=()=>{baseSave();try{O.applyTheme(S.opts.theme)}catch(_){}};
-setTimeout(()=>{try{O.applyTheme(S.opts.theme)}catch(_){}},0);
+O.saveOpts=()=>{baseSave();try{O.applyTheme(O.effectiveTheme?O.effectiveTheme():S.opts.theme)}catch(_){}};
+setTimeout(()=>{try{O.applyTheme(O.effectiveTheme?O.effectiveTheme():S.opts.theme)}catch(_){}},300);
 })();

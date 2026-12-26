@@ -1,0 +1,42 @@
+/* lg2 — слой компоновки поверх liquid glass.
+   Правит места, где элементы налезали друг на друга или не помещались на 360–420 px.
+   Грузится последним; новых !important только там, где их уже ставит glass.css. */
+
+/* 1. Лента сообщений: аватар Liry с пилюлей свисает под шапку, первое сообщение не должно уходить под неё */
+#msgs { padding-top: 30px !important; }
+.pane > .pane-h, #pane-news .news-head { padding-top: 22px; }
+
+/* 2. Композер в два ряда: сверху чипы агента и модели, снизу «+» слева и действия справа.
+      Раньше всё стояло в одну строку, и чипы сжимались до «B.» и «Bi…» */
+.cbar-row { display: flex !important; flex-wrap: wrap; align-items: center; gap: 8px !important; }
+.cbar-left, .cbar-right { display: contents !important; }
+.cbar-row::before { content: ''; order: 3; flex: 0 0 100%; height: 0; }
+.cbar-row .agent-pill { order: 1; flex: 0 0 auto; max-width: 42%; }
+.cbar-row .model-pill { order: 2; flex: 1 1 0; min-width: 0; justify-content: space-between; }
+.cbar-row .agent-pill span, .cbar-row .model-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: none !important; }
+.cbar-row .attach-btn { order: 4; }
+.cbar-row .mic-btn { order: 5; margin-left: auto; }
+.cbar-row .vc-entry { order: 6; }
+.cbar-row #send { order: 7; }
+
+/* 3. Шапка: аватар по центру, тап по кнопкам не промахивается мимо */
+#top.liry-top { position: relative; z-index: 20; }
+#top .top-menu-btn, #top .top-right-pill { align-self: start; margin-top: 2px; }
+
+/* 4. Лента новостей: карточки-стёкла вместо плоского списка */
+#pane-news .news-card {
+  background: var(--gl-surface-2); border: 1px solid var(--gl-line);
+  border-radius: 24px; box-shadow: var(--gl-shadow);
+  -webkit-backdrop-filter: var(--gl-blur); backdrop-filter: var(--gl-blur);
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* 5. Голосовой шар: светлое стекло с холодным оттенком вместо тусклого серого графита */
+html[data-theme="light"] .vc {
+  --vc-orb: 150, 182, 232;
+  --vc-orb-hi: 246, 250, 255;
+  --vc-orb-lo: 74, 104, 178;
+}
+

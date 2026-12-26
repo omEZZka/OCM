@@ -3,263 +3,167 @@ const O=window.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
 let built=false,tab='chat',sideTab='term',T={},P={},B={},SP={},SB={};
 const wide=()=>innerWidth>=820;
 
+O.tr=(en,ru)=>(O.store.get('lang','ru')==='en'?en:ru);
+
+// Стеклянная навигация: 5 вкладок как в эталоне — Чат, Лента, Файлы, Терминал, Меню.
+const NAV=[
+  ['chat','chat',()=>O.tr('Chat','Чат')],
+  ['news','news',()=>O.tr('Feed','Лента')],
+  ['files','folder',()=>O.tr('Files','Файлы')],
+  ['term','terminal',()=>O.tr('Terminal','Терминал')],
+  ['changes','branch',()=>O.tr('Changes','Изменения')],
+  ['browser','browser',()=>O.tr('Browser','Браузер')]
+];
+
 function build(){
   if(built)return;built=true;
   const app=O.$('#app');
 
-  // Compact header: hamburger + tokens on the left, session title + ⋮ menu on the right.
-  T.menu=h('button',{class:'top-menu-btn',onclick:()=>O.openSessions()},O.icon('menu'));
-  // 79: the two most recent chats are one tap away, without opening the drawer.
-  O.longPress(T.menu,()=>{
-    const rec=O.recentSessions?O.recentSessions():[];
-    if(!rec.length)return;
-    const target=rec.find(x=>x.id!==S.sid)||rec[0];
-    O.openSession(target.id);
-  },500);
-  const BOLT_SVG='<svg viewBox="0 0 24 24" width="13" height="13" fill="#71717a" style="display:inline-block;vertical-align:middle;margin-right:3px;"><path d="M13 2L3 14h7v8l11-13h-8l1-7z"/></svg>';
-  T.tokensVal=h('span',{class:'top-tokens-val'},'0 tok');
-  T.tokens=h('button',{class:'top-tokens-btn',style:{display:'none'},title:O.tr('Session Tokens / Context','Токены сессии / Контекст'),onclick:()=>O.openTokensModal()},h('span',{class:'tok-bolt',html:BOLT_SVG}),T.tokensVal);
-  // Zen IP rotation chip (OpenCode free-tier models only): manual rotate on tap.
-  T.zenIp=h('button',{class:'top-zen-btn hide',title:O.tr('Rotate IP for Zen models','Сменить IP для моделей Zen'),onclick:async()=>{
-    if(O.rotateZenIp){await O.rotateZenIp();return}
-    try{const r=await api('POST','/instance/rotate-ip',{});O.toast(r.ok?O.tr('IP rotated','IP сменён'):O.tr('Rotate failed','Не удалось сменить IP'),2000)}catch(e){O.toast(e.message,3000)}
-  }},O.icon('zen','zen-ic'));
-  const topLeft=h('div',{class:'top-left-box'},T.menu,T.tokens,T.zenIp);
-  T.title=h('button',{class:'top-title',title:O.tr('Sessions','Сессии'),onclick:()=>O.openSessions()},h('span',{class:'top-title-txt'},O.tr('OpenCode','OpenCode')),h('span',{class:'top-title-dot hide'}));
-  O.longPress(T.title,()=>{
-    const s=S.sid&&S.sessions.find(x=>x.id===S.sid);if(!s)return;
-    O.actions(O.sessionTitle(s),[
-      {label:O.tr('Rename','Переименовать'),icon:'edit',fn:()=>{O.ask(O.tr('Rename session','Переименование сессии'),null,O.sessionTitle(s)).then(v=>{if(v)api('PATCH','/session/'+s.id,{title:v}).catch(e=>O.toast(e.message))})}},
-      {label:O.tr('Duplicate','Дублировать'),icon:'copy',fn:async()=>{try{if(O.forkSession){await O.forkSession(s.id,{});return}const r=await api('POST','/session/'+s.id+'/fork',{});if(O.noteFork)O.noteFork(r.id,s.id);await O.loadSessions();O.openSession(r.id);O.toast(O.tr('Session duplicated','Сессия дублирована'),1500)}catch(e){O.toast(e.message)}}},
-      {label:O.tr('Branches','Ветки диалога'),icon:'branch',fn:()=>O.openBranchTree&&O.openBranchTree()},
-      {label:O.tr('Jailbreaks for this chat','Джейлбрейки этого чата'),sub:(O.sessionJbIds&&O.sessionJbIds(s.id))?O.tr('session-only set active','свой набор активен'):O.tr('follows global set','следует глобальному'),icon:'shield',fn:()=>O.openSessionJailbreaks&&O.openSessionJailbreaks(s.id)},
-      {label:O.tr('Fork from here','Форк отсюда'),icon:'branch',fn:async()=>{try{const m=O.visibleMsgs(s.id).filter(x=>x.info.role==='user');if(!m.length)return O.toast(O.tr('No user messages to fork from','Нет сообщений для форка'));const last=m[m.length-1];if(O.forkSession){await O.forkSession(s.id,{messageID:last.info.id});return}const r=await api('POST','/session/'+s.id+'/fork',{messageID:last.info.id});if(O.noteFork)O.noteFork(r.id,s.id);await O.loadSessions();O.openSession(r.id);O.toast(O.tr('Forked from message','Форк от сообщения'),1500)}catch(e){O.toast(e.message)}}},
-      {label:s.share?O.tr('Stop sharing','Отключить шаринг'):O.tr('Share','Поделиться'),icon:'share',fn:async()=>{try{if(s.share){await api('DELETE','/session/'+s.id+'/share');O.toast(O.tr('Sharing stopped','Шаринг остановлен'))}else{const r=await api('POST','/session/'+s.id+'/share',{});if(r.share){O.native.copy(r.share.url);O.native.share(r.share.url);O.toast(O.tr('Link copied','Ссылка скопирована'),1500)}}}catch(e){O.toast(e.message)}}},
-      {label:O.tr('Delete','Удалить'),icon:'trash',danger:true,fn:async()=>{if(await O.confirm(O.tr('Delete session?','Удалить сессию?'),O.sessionTitle(s),O.tr('Delete','Удалить'),true))try{await api('DELETE','/session/'+s.id);if(O.forgetSession)O.forgetSession(s.id);S.sessions=S.sessions.filter(y=>y.id!==s.id);if(S.sid===s.id)O.openSession(S.sessions[0]&&S.sessions[0].id||null);bus.emit('sessions')}catch(e){O.toast(e.message)}}}
-    ]);
-  });
-  T.more=h('button',{class:'top-status-btn',title:O.tr('Menu','Меню'),onclick:()=>topMenu()},O.icon('dots'));
-  const topRight=h('div',{class:'top-right-box'},T.title,T.more);
-  const top=h('div',{id:'top'},topLeft,topRight);
-  // Agent pulse in the header (06): the title dot breathes while the agent works.
-  bus.on('status',()=>{const d=T.title&&T.title.querySelector('.top-title-dot');if(d){const st=S.status[S.sid];d.classList.toggle('busy-pulse',!!st&&st.type!=='idle')}});
+  // Шапка: стеклянные капсулы — меню слева, Лира по центру (liry.js), голос+ещё справа.
+  T.menu=h('button',{class:'top-menu-btn','aria-label':O.tr('Menu','Меню'),onclick:()=>O.openSessions()},O.icon('menu'));
+  const topLeft=h('div',{class:'top-left-box'},T.menu);
+  // скрытый слот для совместимости: liry.js ищет .top-status-btn
+  T.status=h('span',{class:'top-status-btn',style:{display:'none'},'aria-hidden':'true'});
+  T.voice=h('button',{class:'pill-ibtn','aria-label':O.tr('Voice mode','Голосовой режим'),title:O.tr('Voice mode','Голосовой режим'),onclick:()=>O.openVoiceChat&&O.openVoiceChat()},O.icon('wave'));
+  T.more=h('button',{class:'pill-ibtn','aria-label':O.tr('More','Ещё'),title:O.tr('More','Ещё'),onclick:openMore},O.icon('dots'));
+  const topRight=h('div',{class:'top-right-pill'},T.voice,h('span',{class:'pill-sep'}),T.more);
+  const top=h('div',{id:'top',class:'liry-top'},topLeft,h('div',{class:'liry-slot','aria-hidden':'true'}),topRight);
 
   T.banner=h('div',{id:'banner',class:'hide'});
 
-  // Panes
+  // Панели: файлы, чат, лента новостей, боковая (терминал/изменения).
   P.files=h('div',{id:'pane-files',class:'pane'});
-  P.browser=h('div',{id:'pane-browser',class:'pane'});
   P.chat=h('div',{id:'pane-chat',class:'pane'});
+  P.browser=h('div',{id:'pane-browser',class:'pane'});
+  P.news=h('div',{id:'pane-news',class:'pane'});
   P.side=h('div',{id:'pane-side',class:'pane'});
 
-  SP.term=h('div',{class:'side-pane show'});
+  SP.term=h('div',{class:'side-pane'});
   SP.changes=h('div',{class:'side-pane'});
-  SB.term=h('button',{class:'on',onclick:()=>O.setTab('term')},O.tr('Terminal','Терминал'));
+  SB.term=h('button',{onclick:()=>O.setTab('term')},O.tr('Terminal','Терминал'));
   SB.changes=h('button',{onclick:()=>O.setTab('changes')},O.tr('Changes','Изменения'));
   P.side.append(h('div',{id:'side-tabs'},SB.term,SB.changes),SP.term,SP.changes);
 
-  const main=h('div',{id:'main'},P.files,P.browser,P.chat,P.side);
+  const main=h('div',{id:'main'},P.files,P.browser,P.chat,P.news,P.side);
 
-  // Bottom bar: user-configurable tabs (Settings → Bottom bar), ⋮ menu always last.
-  const bottomBar=h('div',{id:'bottom-bar'});
-  const NAV_DEFS=[
-    ['chat','chat',()=>O.tr('Chat','Чат'),()=>O.setTab('chat')],
-    ['term','terminal',()=>O.tr('Terminal','Терминал'),()=>O.setTab('term')],
-    ['browser','globe',()=>O.tr('Browser','Браузер'),()=>O.setTab('browser')],
-    ['files','folder',()=>O.tr('Files','Файлы'),()=>O.setTab('files')],
-    ['changes','branch',()=>O.tr('Changes','Изменения'),()=>O.setTab('changes')],
-    ['search','search',()=>O.tr('Search','Поиск'),()=>O.openGlobalSearch()],
-    ['memory','memory',()=>O.tr('Memory','Память'),()=>toggleMemory()],
-    ['projects','folder',()=>O.tr('Projects','Проекты'),()=>O.openSessions()],
-    ['sessions','list',()=>O.tr('Sessions','Сессии'),()=>O.openSessions()],
-    ['voice','mic',()=>O.tr('Voice','Голос'),()=>O.onMicChoice&&O.onMicChoice()],
-    ['clarify','bulb',()=>O.tr('Clarify','Уточнить'),()=>{
-      const draft=O.$('#composer textarea');
-      O.askAsideOpen&&O.askAsideOpen(draft&&draft.value||'');
-      if(draft&&draft.value){draft.value='';draft.dispatchEvent(new Event('input'))}
-    }]
-  ];
-  O.navTabs=()=>{
-    const v=O.store.get('navTabs',['chat','files','clarify']);
-    if(!Array.isArray(v)||!v.length)return['chat','files','clarify'];
-    const known=v.filter(x=>NAV_DEFS.some(d=>d[0]===x));
-    return known.length?known:['chat','files','clarify'];
-  };
-  const buildBottom=()=>{
-    bottomBar.textContent='';B={};
-    O.navTabs().forEach(id=>{
-      const d=NAV_DEFS.find(x=>x[0]===id);if(!d)return;
-      B[id]=h('button',{class:'bottom-pill',onclick:d[3]},O.icon(d[1]),h('span',null,d[2]()));
-      if(id==='memory')B.memory.classList.toggle('active',O.store.get('memory',true)!==false);
-      bottomBar.append(B[id]);
-    });
-    B.more=h('button',{class:'bottom-pill',onclick:()=>bottomMenu()},O.icon('dots'),h('span',null,O.tr('Menu','Меню')));
-    bottomBar.append(B.more);
-    layout();
-  };
-  O.rebuildBottomBar=buildBottom;
-  buildBottom();
-  O.openNavSettings=()=>{
-    const body=h('div');
-    const s=O.sheet(O.tr('Bottom bar','Нижний бар'),body,{hud:true});
-    const draw=()=>{
-      body.textContent='';
-      body.append(h('div',{class:'note'},O.tr('Pick up to 4 tabs. The ⋮ menu is always there. Order = tap order below.','Выберите до 4 вкладок. Меню ⋮ всегда на месте. Порядок — по нажатию ниже.')));
-      const cur=O.navTabs();
-      cur.forEach((id,i)=>{
-        const d=NAV_DEFS.find(x=>x[0]===id);if(!d)return;
-        body.append(h('div',{class:'settings-row'},
-          h('div',{class:'settings-row-icon'},O.icon(d[1])),
-          h('div',{class:'settings-row-text'},h('b',null,d[2]())),
-          h('button',{class:'ibtn s',disabled:i===0,onclick:()=>{const l=O.navTabs();[l[i-1],l[i]]=[l[i],l[i-1]];O.store.set('navTabs',l);buildBottom();draw()}},O.icon('up')),
-          h('button',{class:'ibtn s',disabled:i===cur.length-1,onclick:()=>{const l=O.navTabs();[l[i+1],l[i]]=[l[i],l[i+1]];O.store.set('navTabs',l);buildBottom();draw()}},O.icon('down')),
-          h('button',{class:'ibtn s',disabled:cur.length<=1,onclick:()=>{O.store.set('navTabs',cur.filter(x=>x!==id));buildBottom();draw()}},O.icon('x'))));
-      });
-      NAV_DEFS.filter(d=>!cur.includes(d[0])).forEach(d=>{
-        body.append(O.listRow(d[1],d[2](),O.tr('Add','Добавить'),O.icon('plus'),()=>{
-          const l=O.navTabs();
-          if(l.length>=4)return O.toast(O.tr('Maximum 4 tabs','Максимум 4 вкладки'),2000);
-          l.push(d[0]);O.store.set('navTabs',l);buildBottom();draw();
-        }));
-      });
-    };
-    draw();
-  };
+  // Нижняя стеклянная панель-навигация: активная вкладка — чистый тёмный круг (без WebGL-капли, она давала артефакт-«полумесяц»).
+  B.tabs={};
+  const glassTabs=h('div',{class:'glass-tabs'});
+  O.mountTabs(glassTabs);
+  NAV.forEach(([id,ic,label])=>{
+    const b=h('button',{class:'glass-tab','aria-label':label(),title:label(),onclick:()=>openTab(id)},
+      O.tabIcon(id),h('span',{class:'tab-dot'}),h('span',{class:'tab-badge'}));
+    B.tabs[id]=b;glassTabs.append(b);
+  });
+  const bottomBar=h('div',{id:'bottom-bar'},glassTabs);
 
-  app.append(top,T.banner,main,bottomBar);
-  // focus mode exit affordance (visible only in focus mode)
-  const fx=h('button',{class:'focus-exit',title:O.tr('Exit focus mode','Выйти из фокуса'),onclick:()=>O.setFocusMode(false)},O.icon('x'));
-  document.body.append(fx);
+  // Живой фон: серая матовая масса в правом нижнем углу, видна только пока агент работает (html[data-busy=1])
+  const aur=h('div',{class:'aur','aria-hidden':'true'},h('i'),h('i'),h('i')),mat=h('div',{class:'mat','aria-hidden':'true'});
+  app.append(aur,mat,top,T.banner,main,bottomBar);
 
   O.filesInit(P.files);
   O.chatInit(P.chat);
+  O.newsInit(P.news);
   O.termInit(SP.term);
   O.changesInit(SP.changes);
-
-  // Horizontal swipe on the chat: left -> Files, right -> Sessions drawer
-  if(O.swipe&&P.chat){
-    O.swipe(P.chat,d=>{
-      if(wide())return;
-      if(d==='left')O.setTab('files');
-      else if(d==='right')O.openSessions();
-    },{fromLeft:0.24,fromRight:0.12,top:0.75});
-    O.swipe(P.files,d=>{
-      if(wide())return;
-      if(d==='right')O.setTab('chat');
-    },{fromLeft:0.24,top:0.75});
-  }
+  O.openFileManager=O.openFileManager||(dir=>{O.setTab('files');if(O.toast)O.toast(O.tr('Downloads: ','Загрузки: ')+(dir||'/sdcard/Download'),2600)});
 
   addEventListener('resize',O.debounce(layout,100));
-  const topDeb=O.debounce(updateTop,120);
-  ['open','session','sessions','msg','vcs','dir','meta','diff','status','idle'].forEach(e=>bus.on(e,topDeb));
-  bus.on('mm',O.debounce(updateTop,60));
+  ['open','session','sessions','status','msg','vcs','dir','meta','diff'].forEach(e=>bus.on(e,O.debounce(updateTop,120)));
   bus.on('conn',updateBanner);
-  bus.on('status',O.debounce(updateBanner,400));
-  bus.on('statuspanel',O.debounce(refreshStatus,120));
-  window.addEventListener('online',()=>{S.offline=false;updateBanner();updateTop()});
-  window.addEventListener('offline',()=>{S.offline=true;updateBanner();updateTop()});
+  bus.on('statuspanel',refreshStatus);
   layout();
   updateTop();
+}
+
+function openTab(id){
+  if(id==='menu'){O.playSfx('tab');O.openSessions();return}
+  if(O.getTab()===id)return;
+  O.playSfx('tab');
+  O.setTab(id);
+}
+
+function openMore(){
+  O.playSfx('tab');
+  const items=[];
+  items.push({icon:'server',label:O.tr('Server & MCP status','Статус сервера и MCP'),sub:O.tr('Core, providers, MCP servers','Ядро, провайдеры, MCP-серверы'),fn:()=>O.openStatus()});
+  items.push({icon:'folder',label:O.tr('Projects','Проекты'),sub:O.tr('New project, agent studio','Новый проект, студия агентов'),fn:()=>O.openProjects()});
+  items.push({icon:'cpu',label:O.tr('Session tokens','Токены сессии'),sub:O.tr('Context usage of this chat','Заполненность контекста чата'),fn:()=>O.openTokensModal()});
+  if(O.openConnectors)items.push({icon:'plug',label:O.tr('Connectors','Коннекторы'),sub:O.tr('GitHub, Magnific, Meshy and more','GitHub, Magnific, Meshy и другие сервисы'),fn:()=>O.openConnectors()});
+  if(O.openThemes)items.push({icon:'palette',label:O.tr('Appearance','Оформление'),sub:O.tr('Theme and accent','Тема и акцент'),fn:()=>O.openThemes()});
+  if(O.openThemeCatalog)items.push({icon:'palette',label:O.tr('Theme catalogue','Каталог тем'),sub:'1100+',fn:()=>O.openThemeCatalog()});
+  if(O.openGraphs)items.push({icon:'branch',label:O.tr('Project graph','Граф проекта'),sub:O.tr('Scenarios and connections','Сценарии и связи'),fn:()=>O.openGraphs()});
+  if(O.openRemoteBuilds)items.push({icon:'cloud',label:O.tr('Remote builds','Удалённая сборка'),sub:O.tr('CI tokens: GitHub, GitLab…','Токены CI: GitHub, GitLab…'),fn:()=>O.openRemoteBuilds()});
+  items.push({icon:'branch',label:O.tr('Changes','Изменения'),sub:O.tr('Session diff and git status','Диффы сессии и статус git'),fn:()=>O.setTab('changes')});
+  items.push({icon:'browser',label:O.tr('Browser','Браузер'),sub:O.tr('Tabs, history, agent takeover','Вкладки, история, перехват агентом'),fn:()=>O.setTab('browser')});
+  if(O.openApiProbe)items.push({icon:'wave',label:O.tr('API probe','Прозвон по API'),sub:O.tr('Speed and first token of models','Скорость и первый токен у моделей'),fn:()=>O.openApiProbe()});
+  items.push({icon:'sliders',label:O.tr('Settings','Настройки'),fn:()=>O.openSettings()});
+  O.actions(O.tr('More','Ещё'),items);
+}
+
+function syncTabs(){
+  if(!B.tabs)return;
+  NAV.forEach(([id])=>{
+    const on=(id===tab);
+    const was=B.tabs[id].classList.contains('active');
+    B.tabs[id].classList.toggle('active',on);
+    if(was&&!on){const b=B.tabs[id];b.classList.add('leaving');setTimeout(()=>b.classList.remove('leaving'),420)}
+  });
 }
 
 function layout(){
   const app=O.$('#app');
   const w=wide()&&tab!=='browser';
-  if(tab==='browser'&&!P.browser.firstChild)O.browserInit(P.browser);
+  if(tab==='browser'&&O.browserInit&&!P.browser.firstChild)O.browserInit(P.browser);
   app.dataset.mode=w?'wide':'narrow';
+  P.browser.classList.toggle('show',tab==='browser');
   P.files.classList.toggle('show',!w&&tab==='files');
-  P.browser.classList.toggle('show',!w&&tab==='browser');
   P.chat.classList.toggle('show',!w&&tab==='chat');
+  P.news.classList.toggle('show',!w&&tab==='news');
   P.side.classList.toggle('show',!w&&(tab==='term'||tab==='changes'));
   SP.term.classList.toggle('show',sideTab==='term');
   SP.changes.classList.toggle('show',sideTab==='changes');
   SB.term.classList.toggle('on',sideTab==='term');
   SB.changes.classList.toggle('on',sideTab==='changes');
-  for(const k in B){
-    if(k==='more')continue;
-    if(k==='memory')B[k].classList.toggle('active',O.store.get('memory',true)!==false);
-    else B[k].classList.toggle('active',tab===k);
-  }
+  if(B.tabs)B.tabs.chat.classList.toggle('active',tab==='chat');
+  syncTabs();
+  if(O.moveLens)O.moveLens();
+  if(O.termShown)O.termShown();
 }
-
-function toggleMemory(){
-  const v=!O.store.get('memory',true);
-  O.store.set('memory',v);
-  if(B.memory)B.memory.classList.toggle('active',v);
-  O.toast(v?(O.tr('Memory on: project map and rules are generated','Память включена: карта проекта и правила создаются')):(O.tr('Memory off: project map generation stopped','Память выключена: карта проекта больше не создаётся')),2000);
-}
-
-function bottomMenu(){
-  const memOn=O.store.get('memory',true);
-  // Session-only jailbreaks: the effective set lives in store.js (sessionJailbreaks), so this
-  // menu entry is just the entry point — nothing is ever written to the shared AGENTS.md.
-  const jbOwn=O.sessionJbIds&&O.sessionJbIds(S.sid);
-  const jbCount=jbOwn?jbOwn.size:(O.getActiveJailbreakIds?O.getActiveJailbreakIds().size:0);
-  O.actions(O.tr('Menu','Меню'),[
-    {label:O.tr('Jailbreaks for this chat','Джейлбрейки этого чата'),
-      sub:!S.sid?O.tr('open a chat first','сначала откройте чат')
-        :(jbOwn?(O.tr('session-only set: ','свой набор: ')+jbCount):(O.tr('follows global: ','следует глобальному: ')+jbCount))+' · '+O.tr('this session only','только эта сессия'),
-      icon:'shield',fn:()=>{
-        if(!S.sid)return O.toast(O.tr('Open a chat first','Сначала откройте чат'),1800);
-        O.openSessionJailbreaks&&O.openSessionJailbreaks(S.sid);
-      }},
-    {label:O.tr('Changes','Изменения'),icon:'branch',fn:()=>O.setTab('changes')},
-    {label:O.tr('Browser','Браузер'),sub:O.tr('Tabs, history, agent takeover','Вкладки, история, перехват агентом'),icon:'globe',fn:()=>O.setTab('browser')},
-    {label:O.tr('API probe','Прозвон по API'),sub:O.tr('Speed & first token of many models','Скорость и первый токен у моделей'),icon:'wave',fn:()=>O.openApiProbe&&O.openApiProbe()},
-    {label:O.tr('Bottom bar…','Нижний бар…'),sub:O.tr('Choose your tabs','Выбрать свои вкладки'),icon:'sliders',fn:()=>O.openNavSettings()},
-    {label:memOn?O.tr('Memory: on','Память: вкл'):O.tr('Memory: off','Память: выкл'),sub:O.tr('Project map and rules generation','Создание карты проекта и правил'),icon:'memory',fn:toggleMemory},
-    {label:O.tr('Sessions','Сессии'),icon:'list',fn:()=>O.openSessions()},
-    {label:O.tr('Settings','Настройки'),icon:'sliders',fn:()=>O.openSettings()}
-  ]);
-}
-
-function topMenu(){
-  const mmA=O.mmActive&&O.mmActive();
-  O.actions(O.tr('Session menu','Меню сессии'),[
-    {label:O.tr('Token statistics','Статистика токенов'),sub:O.fmtK(O.calcSessionTokens(S.sid).total)+' tok',icon:'zap',fn:()=>O.openTokensModal()},
-    {label:O.tr('Server & MCP status','Статус сервера и MCP'),icon:'server',fn:()=>O.openStatus()},
-    {label:mmA?(O.tr('Multimodal: ','Мультимодальный: ')+mmA.name):O.tr('Multimodal agents','Мультимодальные агенты'),icon:'bot',fn:()=>O.openMultimodalPicker()},
-    {label:O.tr('Models','Модели'),icon:'cpu',fn:()=>O.openModels()},
-    {label:O.tr('New session','Новая сессия'),icon:'plus',fn:()=>O.newSession()},
-    {label:O.tr('Settings','Настройки'),icon:'sliders',fn:()=>O.openSettings()}
-  ]);
-}
-
-O.setFocusMode=on=>{
-  document.documentElement.classList.toggle('focus-mode',!!on);
-  O.store.set('focusMode',!!on);
-  if(on)O.toast(O.tr('Focus mode — tap ✕ to exit','Фокус-режим — нажмите ✕ для выхода'),2500);
-};
-O.focusMode=()=>O.store.get('focusMode',false);
-if(O.store.get('focusMode',false))document.documentElement.classList.add('focus-mode');
 
 O.getTab=()=>tab;
 O.setTab=t=>{
+  if(t!=='news'&&t!=='chat'&&t!=='files'&&t!=='term'&&t!=='changes'&&t!=='browser')return;
   tab=t;
   if(t==='term'||t==='changes')sideTab=t;
   layout();
+  if(t==='chat'&&S.sid&&O.markSessionRead)O.markSessionRead(S.sid);
   if(t==='files')O.refreshFiles(false);
-  if(t==='term')O.termShown&&O.termShown();
   if(t==='changes')O.refreshChanges();
+  if(t==='news'&&O.refreshNews)O.refreshNews();
 };
 
-// A resync can correct any message. Sum directly instead of allocating a session-sized key.
 O.calcSessionTokens=sid=>{
-  sid=sid||S.sid;
-  let input=0,output=0,reasoning=0,cost=0;
-  for(const {info} of O.visibleMsgs(sid)){
-    if(info&&info.tokens){input+=info.tokens.input||0;output+=info.tokens.output||0;reasoning+=info.tokens.reasoning||0}
-    if(info&&typeof info.cost==='number')cost+=info.cost;
+  const msgs=O.visibleMsgs(sid||S.sid);
+  let input=0,output=0,reasoning=0,total=0;
+  for(const m of msgs){
+    const info=m.info;
+    if(info&&info.tokens){
+      input+=(info.tokens.input||0);
+      output+=(info.tokens.output||0);
+      reasoning+=(info.tokens.reasoning||0);
+    }
   }
-  const usage=O.contextUsage(sid);
-  return{input,output,reasoning,total:input+output+reasoning,cost,pct:usage?usage.pct:null,lim:usage?usage.lim:null};
+  total=input+output+reasoning;
+  const usage=O.contextUsage(sid||S.sid);
+  return{input,output,reasoning,total,pct:usage?usage.pct:null,lim:usage?usage.lim:null};
 };
 
 O.openTokensModal=()=>{
   const tok=O.calcSessionTokens(S.sid);
   const card=h('div',{class:'settings-card'},
     h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon amber'},O.icon('cpu')),
+      h('div',{class:'settings-row-icon'},O.icon('cpu')),
       h('div',{class:'settings-row-text'},
         h('b',null,O.tr('Total Tokens in Session','Всего токенов в сессии')),
         h('span',null,tok.total.toLocaleString()+' ('+O.fmtK(tok.total)+')'))),
@@ -269,85 +173,56 @@ O.openTokensModal=()=>{
         h('b',null,O.tr('Prompt Tokens (Input)','Входящие токены (Промпт)')),
         h('span',null,tok.input.toLocaleString()))),
     h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon green'},O.icon('up')),
+      h('div',{class:'settings-row-icon'},O.icon('up')),
       h('div',{class:'settings-row-text'},
         h('b',null,O.tr('Completion Tokens (Output)','Исходящие токены (Генерация)')),
         h('span',null,tok.output.toLocaleString()))),
     tok.reasoning?h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon purple'},O.icon('bulb')),
+      h('div',{class:'settings-row-icon'},O.icon('bulb')),
       h('div',{class:'settings-row-text'},
         h('b',null,O.tr('Reasoning Tokens','Токены размышлений')),
         h('span',null,tok.reasoning.toLocaleString()))):null,
     tok.pct!=null?h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon purple'},O.icon('memory')),
+      h('div',{class:'settings-row-icon'},O.icon('memory')),
       h('div',{class:'settings-row-text'},
         h('b',null,O.tr('Context Window Utilization','Заполненность контекста')),
-        h('span',null,tok.pct+'%'+(tok.lim?' / '+O.fmtK(tok.lim)+' tok':'')))):null,
-    tok.cost>0?h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon green'},O.icon('star')),
-      h('div',{class:'settings-row-text'},
-        h('b',null,O.tr('Session Cost','Стоимость сессии')),
-        h('span',null,'$'+tok.cost.toFixed(4)))):null
+        h('span',null,tok.pct+'%'+(tok.lim?' / '+O.fmtK(tok.lim)+' tok':'')))):null
   );
   O.sheet(O.tr('Token Statistics','Статистика токенов'),card);
 };
 
 function updateTop(){
   if(!built)return;
-  if(T.tokensVal){
-    const tok=O.calcSessionTokens(S.sid);
-    if(T.tokens)T.tokens.style.display='inline-flex';
-    const txt=tok.total>0?(O.fmtK(tok.total)+' tok'):'0 tok';
-    const pct=tok.pct!=null?(' · '+tok.pct+'%'):'';
-    if(T.tokensVal.textContent!==txt+pct)T.tokensVal.textContent=txt+pct;
-  }
-  // Zen IP rotation chip: show only when current model is from OpenCode provider
-  if(T.zenIp){
-    const isZen=S.model&&S.model.providerID==='opencode';
-    T.zenIp.classList.toggle('hide',!isZen);
-  }
-  // Status indicator in the ⋮ menu button if MCP needs attention
+  // Статус MCP: подсветка кнопки «ещё», если что-то требует внимания.
   const v=Object.values(S.mcp||{});
   const hasErr=v.some(x=>x.status==='failed'||x.status==='needs_auth');
   if(T.more)T.more.classList.toggle('active',hasErr);
-  if(T.menu){
-    const anyBusy=(S.sessions||[]).some(x=>O.isSessionBusy&&O.isSessionBusy(x.id));
-    const anyUnread=!anyBusy&&(S.sessions||[]).some(x=>O.hasUnreadMessages&&O.hasUnreadMessages(x.id)>0);
-    T.menu.classList.toggle('has-busy',!!anyBusy);
-    T.menu.classList.toggle('has-unread',!anyBusy&&!!anyUnread);
-  }
-  updateTopTitle();
-}
-
-function updateTopTitle(){
-  if(!T.title)return;
-  const sp=T.title.querySelector('.top-title-txt');
-  if(!sp)return;
-  const s=S.sid&&S.sessions.find(x=>x.id===S.sid);
-  const t=s?O.sessionTitle(s):O.tr('OpenCode','OpenCode');
-  if(sp.textContent!==t)sp.textContent=t;
-  T.title.classList.toggle('empty',!s);
-  const dot=T.title.querySelector('.top-title-dot');
-  if(dot){
-    const st=S.status[S.sid];
-    const busy=!!st&&st.type!=='idle';
-    dot.classList.toggle('hide',!busy);
+  // Бейдж на вкладке «Чат», когда в другой сессии есть непрочитанное.
+  if(B.tabs&&B.tabs.chat){
+    const unreadHere=S.sid?((O.hasUnreadMessages&&O.hasUnreadMessages(S.sid))>0):false;
+    const badge=B.tabs.chat.querySelector('.tab-badge');
+    if(badge)badge.classList.toggle('show',unreadHere);
   }
 }
 
-let bannerState;
+// если сервер долго не поднимается или упал с ошибкой, показываем это прямо в чате: журнал и перезапуск
+let downT=null,stuck=false,bootErr='';
+const restartCore=()=>{stuck=false;bootErr='';clearTimeout(downT);downT=null;updateBanner();try{OC.restartServer()}catch(e){}};
+O.on('boot',d=>{bootErr=String(d.error||'');updateBanner()});
+const serverDown=()=>!S.up&&!(O.native.state()||{}).ready;
 function updateBanner(){
   if(!built)return;
-  const err=(O.native.state&&O.native.state().serverError)||'';
-  const state=err?'error:'+err:S.up?'up':S.offline?'offline':'connecting';
-  if(state===bannerState)return;
-  bannerState=state;
   T.banner.textContent='';
-  if(err){
-    T.banner.append(h('span',null,O.tr('Local server failed: ','Локальный сервер не запустился: ')+String(err).split('\n')[0]));
-    // a failed server must offer the one action that fixes it, right where the error is shown
-    T.banner.append(h('button',{class:'btn sm',style:{marginLeft:'8px'},onclick:()=>{O.runDiagnostics?O.runDiagnostics():O.openCompat&&O.openCompat()}},O.tr('Diagnose','Диагностика')),
-      h('button',{class:'btn sm',style:{marginLeft:'6px'},onclick:()=>{try{OC.restartServer()}catch(_){}}},O.tr('Restart','Перезапуск')));
+  if(!serverDown()){stuck=false;bootErr='';clearTimeout(downT);downT=null}
+  else if(!downT)downT=setTimeout(()=>{stuck=true;updateBanner()},25000);
+  T.banner.classList.toggle('stuck',!!(stuck||bootErr)&&serverDown());
+  if((stuck||bootErr)&&serverDown()){
+    let tail='';try{tail=(bootErr||OC.readLog()||'').trim().split('\n').filter(Boolean).pop()||''}catch(e){}
+    T.banner.append(h('b',null,O.tr('The local server does not start','Локальный сервер не запускается')),
+      tail?h('small',{class:'mono'},tail.slice(0,160)):null,
+      h('div',{class:'bn-acts'},
+        h('button',{class:'btn sm',onclick:()=>O.openServerLog()},O.tr('Log','Журнал')),
+        h('button',{class:'btn sm pri',onclick:restartCore},O.tr('Restart','Перезапустить'))));
     T.banner.classList.remove('hide');
   }else if(S.offline&&!S.up){
     T.banner.append(O.icon('wifiOff'),h('span',null,O.tr('No connection — showing cached chats','Нет соединения — показаны кэшированные чаты')));
@@ -362,31 +237,28 @@ function updateBanner(){
 
 async function refreshStatus(){
   try{
-    const dir=S.dir;
-    const m=await api('GET','/mcp',null,{cache:true,ttl:0});
-    if(S.dir!==dir)return;
+    const m=await api('GET','/mcp');
     S.mcp=m;
     updateTop();
   }catch{}
 }
 
 O.enter=async opt=>{
+  if(window.OC?.ttsSelect)OC.ttsSelect(O.store.get("voice","irina"));
+  // женский офлайн-голос грузим заранее, чтобы он был готов к первому голосовому ответу
+  if(window.OC?.ttsPrepare&&O.store.get("voice","irina")==="irina"&&!O._ttsWarm){O._ttsWarm=1;setTimeout(()=>{try{OC.ttsPrepare()}catch(e){}},5000)}
   build();
   O.saveOpts();
-  S.offline=!!(opt&&opt.offline);
   S.up=false;
   updateBanner();
   OC.sseStart();
-  if(O.checkAccount)O.checkAccount();
   await O.setDir(O.store.get('dir','/root'));
-  if(O.migrateData)try{await O.migrateData()}catch(_){}
   updateBanner();
   updateTop();
   refreshStatus();
   O.iconsReady.then(()=>{O.refreshFiles(false)});
-  // (61) first-run tour, once
-  if(!O.store.get('tourSeen',false)&&O.openTour)setTimeout(()=>{try{O.openTour()}catch(_){}},1200);
-  if(O.initAppLock)try{O.initAppLock()}catch(_){}
+  if(!O.store.get("desktopSeen"))O.desktopTeaser();
+  O.refreshShared();
 };
 
 O.reconnect=async()=>{
@@ -417,7 +289,6 @@ O.on('share',d=>{
     const apply=()=>{
       O.setTab('chat');
       if(d.text&&O.insertText)O.insertText(d.text);
-      // shared images/PDFs become normal attachments in the composer
       if(Array.isArray(d.files)&&d.files.length&&O.chatAttach){
         O.chatAttach(d.files);
         O.toast(O.tr('Attached files: ','Вложено файлов: ')+d.files.length,2000);
@@ -425,7 +296,6 @@ O.on('share',d=>{
         O.toast(O.tr('Shared text inserted','Текст из другого приложения вставлен'),1800);
       }
     };
-    // Let the user pick the destination chat instead of always the active one.
     const ses=(S.sessions||[]).slice(0,8);
     if(ses.length>1){
       O.actions(O.tr('Share to…','Поделиться в…'),[
@@ -439,54 +309,82 @@ O.on('share',d=>{
   go();
 });
 
+O.on('widget_action',d=>{
+  if(!d||!d.action)return;
+  if(d.action==='open_chat'){
+    O.setTab('chat');
+    if(d.session){
+      (async()=>{for(let i=0;i<15&&!S.up;i++)await new Promise(r=>setTimeout(r,1000));
+        try{await O.openSession(d.session)}catch(_){}
+        try{O.chat&&O.chat.focus&&O.chat.focus()}catch(_){}})();
+    }else setTimeout(()=>{try{O.chat&&O.chat.focus&&O.chat.focus()}catch(_){}},150);
+    return;
+  }
+  if(d.action==='status'){O.setTab('chat');return}
+  if(d.action==='mm_reply'){
+    try{
+      const qid=OC.mmReplyQid&&OC.mmReplyQid();
+      const text=OC.mmReplyText&&OC.mmReplyText();
+      if(qid&&O.mmPendingAsks&&O.mmPendingAsks[qid]){O.mmPendingAsks[qid](text||'');delete O.mmPendingAsks[qid]}
+    }catch(_){}
+    return;
+  }
+  if(d.action==='abort_all'){
+    (async()=>{
+      const ids=Object.keys(S.status).filter(k=>S.status[k]&&S.status[k].type!=='idle');
+      if(S.sid&&(!S.status[S.sid]||S.status[S.sid].type==='idle'))ids.push(S.sid);
+      for(const id of [...new Set(ids)]){try{await O.api('POST','/session/'+id+'/abort',{})}catch(_){}}
+      O.toast(O.tr('Stopped','Остановлено'),1500);
+    })();
+    return;
+  }
+});
+
 const baseBack=O.back;
 O.back=()=>{
   if(baseBack())return true;
-  if(built&&(!wide()||tab==='browser')&&tab!=='chat'){
+  if(built&&!wide()&&tab!=='chat'){
     O.setTab('chat');
     return true;
   }
   return false;
 };
 
-function initKeyboardShortcuts(){
-  document.addEventListener('keydown',e=>{
-    if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.isContentEditable)){
-      if(!(e.ctrlKey||e.metaKey))return;
-    }
-    const k=(e.key||'').toLowerCase();
-    if((e.ctrlKey||e.metaKey)){
-      if(k==='enter'){
-        e.preventDefault();
-        const sb=O.$('#send');
-        if(sb&&!sb.disabled)O.chat.focus(),setTimeout(()=>sb.click(),0);
-      }else if(k==='k'){
-        e.preventDefault();
-        ta=O.$('#composer textarea');
-        if(ta){ta.value='/';ta.dispatchEvent(new Event('input'));ta.focus()}
-      }else if(k==='m'){
-        e.preventDefault();O.openModels();
-      }else if(k==='t'&&e.shiftKey){
-        e.preventDefault();O.newSession();
-      }else if(k==='s'&&e.shiftKey){
-        e.preventDefault();O.openSessions();
-      }else if(k==='/'){
-        e.preventDefault();S.opts.thinking=!S.opts.thinking;O.saveOpts();O.chat.renderAll();
-      }
-    }else if(k==='escape'){
-      if(O.back())e.preventDefault();
-    }
-  });
-}
-document.addEventListener('DOMContentLoaded',()=>{
-  O.saveOpts();
-  // Native handshake (audit K4): tell Kotlin the event sink exists so buffered notification
-  // intents are delivered now, not lost to a fixed timer.
-  try{if(window.OC&&OC.uiHandshake)OC.uiHandshake()}catch(_){}
-  O.bootRun();
-  initKeyboardShortcuts();
-});
 
+// Звуки только в важных местах: вход в голосовой чат, начало записи, ошибка. Нажатия кнопок беззвучны.
+// Мягкие двухнотные чимы, тихие. Родные звуки Google-распознавателя глушатся на нативной стороне.
+O.playSfx=kind=>{
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return;
+    const ctx=O._sfxCtx||(O._sfxCtx=new AC());
+    if(ctx.state==='suspended')ctx.resume().catch(()=>{});
+    const now=ctx.currentTime+0.01;
+    // [freq Hz, delay s, duration s, peak gain]
+    const NOTES={
+      'voice-open': [[659.25,0,0.30,0.042],[880.00,0.09,0.46,0.038]],   // E5 -> A5, rising
+      'voice-start':[[587.33,0,0.22,0.038],[880.00,0.07,0.32,0.034]],   // D5 -> A5, short rising
+      'error':      [[392.00,0,0.28,0.036],[311.13,0.10,0.46,0.034]],   // G4 -> Eb4
+      'unlock':     [[880.00,0,0.14,0.032],[1108.73,0.09,0.18,0.030],[1318.51,0.18,0.42,0.030]] // A5-C#6-E6: админка
+    };
+    const notes=NOTES[kind];
+    if(!notes)return;
+    notes.forEach(([freq,delay,dur,vol])=>{
+      const t0=now+delay,g=ctx.createGain();
+      g.gain.setValueAtTime(0,t0);
+      g.gain.linearRampToValueAtTime(vol,t0+0.022);                    // soft attack, no click
+      g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);              // smooth tail
+      g.connect(ctx.destination);
+      [[freq,1],[freq*2,0.16]].forEach(([f,mul])=>{                    // fundamental + light harmonic
+        const o=ctx.createOscillator(),og=ctx.createGain();
+        o.type='sine';o.frequency.setValueAtTime(f,t0);
+        og.gain.setValueAtTime(mul,t0);
+        o.connect(og);og.connect(g);
+        o.start(t0);o.stop(t0+dur+0.05);
+      });
+    });
+  }catch(_){}
+};
 
 O.playChime=kind=>{
   try{if(window.OC&&window.OC.testSound){window.OC.testSound(kind);return}}catch(e){}
@@ -503,7 +401,7 @@ O.playChime=kind=>{
       osc.type='sine';
       osc.frequency.setValueAtTime(freq,now+delay);
       gain.gain.setValueAtTime(0.0001,now+delay);
-      gain.gain.exponentialRampToValueAtTime(0.18,now+delay+0.015);
+      gain.gain.exponentialRampToValueAtTime(0.045,now+delay+0.04);
       gain.gain.exponentialRampToValueAtTime(0.0001,now+delay+dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -514,4 +412,39 @@ O.playChime=kind=>{
 };
 
 addEventListener('unhandledrejection',e=>console.error(e.reason));
+function initKeyboardShortcuts(){
+  document.addEventListener('keydown',e=>{
+    if(e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.target.isContentEditable)){
+      if(!(e.ctrlKey||e.metaKey))return;
+    }
+    const k=(e.key||'').toLowerCase();
+    if(e.ctrlKey||e.metaKey){
+      if(k==='enter'){
+        e.preventDefault();
+        const sb=O.$('#send');
+        if(sb&&!sb.disabled){try{O.chat.focus()}catch(_){};setTimeout(()=>sb.click(),0)}
+      }else if(k==='k'){
+        e.preventDefault();
+        const ta=O.$('#composer textarea');
+        if(ta){ta.value='/';ta.dispatchEvent(new Event('input'));ta.focus()}
+      }else if(k==='m'){
+        e.preventDefault();O.openModels();
+      }else if(k==='t'&&e.shiftKey){
+        e.preventDefault();O.newSession();
+      }else if(k==='s'&&e.shiftKey){
+        e.preventDefault();O.openSessions();
+      }else if(k==='/'){
+        e.preventDefault();S.opts.thinking=!S.opts.thinking;O.saveOpts();if(O.chat&&O.chat.renderAll)O.chat.renderAll();
+      }
+    }else if(k==='escape'){
+      if(O.back())e.preventDefault();
+    }
+  });
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  O.saveOpts();
+  try{if(window.OC&&OC.uiHandshake)OC.uiHandshake()}catch(_){}
+  O.bootRun();
+  initKeyboardShortcuts();
+});
 })();

@@ -1,0 +1,385 @@
+/* Плоский стиль: без стекла, размытия и тяжёлых анимаций. Последний слой, главнее остальных. */
+html:root[data-theme="light"]{
+  --lc-bg:#fff !important;--bg:#fff !important;--gl-bg:#fff !important;--gl-bg2:#fff !important;
+  --lc-t:#111114 !important;--lc-m:#6b6b73 !important;--fg:#111114 !important;--mut:#6b6b73 !important;
+  --lc-g:#f1f1f3 !important;--lc-gb:transparent !important;--lc-panel:#fff !important;--sheet:#fff !important;--lc-cd:#f6f6f8 !important;
+  --lc-av:#fff !important;--lc-user:#e6e8f0 !important;--lc-ln:rgba(17,17,20,.09) !important;--lc-ch:rgba(17,17,20,.06) !important;
+  --lc-scrim:rgba(15,15,20,.3) !important;--card:#f6f6f8 !important;--bg-card:#f6f6f8 !important;--card-hover:#efeff2 !important;--dock-bg:#f1f1f3 !important;
+  --gl-surface:#f1f1f3 !important;--gl-surface-2:#f6f6f8 !important;
+  --fx-btn:#eeeef0;--fx-bubble:#f1f1f3;--fx-idle:#9a9aa2;
+}
+html:root[data-theme="opencode"]{
+  --lc-bg:#050505 !important;--bg:#050505 !important;--gl-bg:#050505 !important;--gl-bg2:#050505 !important;
+  --lc-t:#f5f5f5 !important;--lc-m:#98989f !important;--fg:#f5f5f5 !important;--mut:#98989f !important;
+  --lc-g:#1f1f20 !important;--lc-gb:transparent !important;--lc-panel:#141415 !important;--sheet:#141415 !important;--lc-cd:#1b1b1d !important;
+  --lc-av:#1f1f20 !important;--lc-user:#25262c !important;--lc-ln:rgba(255,255,255,.1) !important;--lc-ch:rgba(255,255,255,.08) !important;
+  --lc-scrim:rgba(0,0,0,.6) !important;--card:#1b1b1d !important;--bg-card:#1b1b1d !important;--card-hover:#252528 !important;--dock-bg:#1f1f20 !important;
+  --gl-surface:#1f1f20 !important;--gl-surface-2:#1b1b1d !important;
+  --fx-btn:#2c2c2e;--fx-bubble:#1f1f20;--fx-idle:#77777d;
+}
+html:root[data-theme]{--lc-gs:0 0 #0000 !important;--lc-sh:transparent !important;--lc-sh1:0 0 #0000 !important;--lc-sh2:0 0 #0000 !important;--gl-blur:none !important;--gl-blur-strong:none !important}
+
+/* никакого размытия и живого фона — это главные причины лагов */
+html:root[data-theme] *,html:root[data-theme] *::before,html:root[data-theme] *::after{-webkit-backdrop-filter:none !important;backdrop-filter:none !important}
+html:root[data-theme] :is(.aur,.mat,.lc-rail){display:none !important}
+html:root[data-theme] #app{background:var(--bg) !important}
+
+/* ---------- шапка: сообщения уходят под мягкую тень ---------- */
+html:root[data-theme] #top.liry-top{position:absolute;left:0;right:0;top:0;z-index:6;min-height:0 !important;height:calc(112px + var(--sai-t));pointer-events:none;background:transparent !important}
+html:root[data-theme] #top.liry-top::before{content:'';position:absolute;left:0;right:0;top:0;bottom:-22px;background:linear-gradient(180deg,var(--bg) 0,var(--bg) 52%,transparent 100%);z-index:-1}
+html:root[data-theme] #top.liry-top>*{pointer-events:auto}
+html:root[data-theme] #top :is(.top-menu-btn,.top-right-pill){background:var(--fx-btn) !important;border:0 !important;box-shadow:none !important}
+html:root[data-theme] #top .pill-sep{display:none}
+html:root[data-theme] .liry-slot{top:calc(10px + var(--sai-t)) !important}
+html:root[data-theme] .liry-ring{width:72px;height:72px;border:0 !important;background:#fff !important;box-shadow:0 0 0 1px var(--lc-ln) !important}
+html:root[data-theme] .liry-pill{background:var(--fx-btn) !important;border:2px solid var(--bg) !important;box-shadow:none !important;margin-top:-14px !important;padding:3px 12px !important}
+html:root[data-theme] .liry[data-state="idle"] .liry-pill::before,html:root[data-theme] .liry[data-state="idle"] .liry-status{display:none !important}
+html:root[data-theme] .liry[data-state="idle"] .liry-pill{gap:0}
+html:root[data-theme] #msgs{padding:calc(122px + var(--sai-t)) 14px 18px !important}
+html:root[data-theme] :is(#pane-files,#pane-side){padding-top:calc(116px + var(--sai-t)) !important}
+html:root[data-theme] #pane-news{padding-top:calc(108px + var(--sai-t)) !important}
+html:root[data-theme] #banner{position:absolute;left:0;right:0;top:calc(112px + var(--sai-t));z-index:5}
+html:root[data-theme] #banner.stuck{margin:0 16px !important;background:var(--fx-bubble) !important}
+
+/* ---------- пузыри сообщений ---------- */
+html:root[data-theme] .msg{margin:0 0 10px !important}
+html:root[data-theme] .msg.user .m-body{background:var(--lc-user) !important;border-radius:22px !important;max-width:84%;padding:11px 16px !important}
+html:root[data-theme] .msg.assistant .m-body{padding:0 !important;max-width:100%}
+html:root[data-theme] .msg.assistant .part.p-text,html:root[data-theme] .msg.assistant .p-text{width:fit-content;max-width:90%;background:var(--fx-bubble);border-radius:22px;padding:11px 16px;font-size:16px;line-height:1.5;margin:0 0 6px}
+html:root[data-theme] .msg.assistant .p-text>:last-child{margin-bottom:0 !important}
+html:root[data-theme] .msg.assistant .p-text:empty{display:none}
+html:root[data-theme] .msg.assistant .p-text:has(pre){width:100%;max-width:100%}
+html:root[data-theme] .p-text pre,html:root[data-theme] .codeblock{background:var(--bg) !important;border-radius:14px !important}
+html:root[data-theme] .msg{transition:opacity .22s ease,transform .22s ease}
+html:root[data-theme] .msg.away{opacity:0;transform:scale(.96)}
+
+/* ---------- поле ввода: текст сверху, под ним + , агент, модель, микрофон, отправка ---------- */
+html:root[data-theme] #composer{padding:0 12px 6px !important;background:transparent !important;border:0 !important}
+html:root[data-theme] #composer .cbox{display:flex !important;flex-direction:column;align-items:stretch;background:var(--fx-bubble) !important;border:0 !important;box-shadow:none !important;border-radius:26px !important;padding:6px 8px 8px !important}
+html:root[data-theme] #composer .cbox>:is(.nokey,.atts){padding:4px 8px}
+html:root[data-theme] #composer .cbox textarea{flex:none !important;width:100% !important;min-width:0;min-height:42px;margin:0 !important;padding:10px 10px 6px !important;background:transparent !important;border:0 !important;font-size:16px;line-height:22px}
+html:root[data-theme] #composer .cbar-row{display:flex !important;align-items:center;gap:6px;padding:0 !important;margin:0 !important}
+html:root[data-theme] #composer .cbar-left{display:flex !important;align-items:center;gap:6px;flex:1;min-width:0}
+html:root[data-theme] #composer .cbar-right{display:flex !important;align-items:center;gap:4px;flex:none}
+html:root[data-theme] #composer .cbar-left .hud-pill{height:34px;min-width:0;max-width:none;padding:0 9px 0 12px;border:0 !important;border-radius:999px;background:var(--bg) !important;box-shadow:none !important;color:var(--lc-t);font:550 13px var(--lc-font);display:flex;align-items:center;gap:3px;flex:0 1 auto}
+html:root[data-theme] #composer .cbar-left .hud-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+html:root[data-theme] #composer .cbar-left .hud-pill .ic{width:13px;height:13px;flex:none;opacity:.55}
+html:root[data-theme] #composer :is(.attach-btn,.mic-btn,#send){width:40px !important;height:40px !important;min-width:40px;border-radius:50% !important;border:0 !important;box-shadow:none !important;display:grid;place-items:center;padding:0;flex:none}
+html:root[data-theme] #composer .attach-btn{order:-1 !important;background:var(--bg) !important;color:var(--lc-t) !important}
+html:root[data-theme] #composer :is(.attach-btn,.mic-btn,#send,.hud-pill):focus{outline:none !important}
+html:root[data-theme] #composer .mic-btn{background:transparent !important;color:var(--lc-t) !important}
+html:root[data-theme] #composer #send{transition:transform .18s cubic-bezier(.2,1.5,.4,1),background .18s}
+html:root[data-theme] #composer #send:active{transform:scale(.86)}
+
+/* ---------- нижняя панель: плоские значки ---------- */
+html:root[data-theme] #bottom-bar{padding:0 12px calc(var(--sai-b) + 6px) !important;background:var(--bg) !important;border:0 !important}
+html:root[data-theme] .glass-tabs{height:52px;background:transparent !important;border:0 !important;box-shadow:none !important;padding:0 !important}
+html:root[data-theme] .glass-tabs .nav-lens{display:none !important}
+html:root[data-theme] .glass-tab,html:root[data-theme] .glass-tab.active{background:transparent !important;box-shadow:none !important;transform:none !important;color:var(--fx-idle) !important;transition:color .15s !important}
+html:root[data-theme] .glass-tab.active{color:var(--lc-t) !important}
+html:root[data-theme] .glass-tab .ic{width:26px;height:26px}
+html:root[data-theme] .glass-tab.active .ic{stroke-width:2.5}
+
+/* ---------- лента: плоский список с тонкими разделителями ---------- */
+html:root[data-theme] .news-list{gap:0;padding:6px 18px 90px}
+html:root[data-theme] #pane-news .news-card{background:transparent !important;border:0 !important;border-bottom:1px solid var(--lc-ln) !important;border-radius:0 !important;box-shadow:none !important;padding:16px 0 !important}
+html:root[data-theme] .news-meta{padding:0 !important}
+html:root[data-theme] .news-body{padding:8px 0 0 !important}
+html:root[data-theme] .news-cover{border-radius:18px !important;margin-bottom:12px}
+html:root[data-theme] .news-title-post{font-size:17px}
+html:root[data-theme] .news-head h1,html:root[data-theme] .news-head h2{font-size:32px;letter-spacing:-.02em}
+html:root[data-theme] .news-menu{background:var(--lc-panel) !important;border:1px solid var(--lc-ln) !important;box-shadow:0 8px 24px rgba(0,0,0,.14) !important}
+
+/* ---------- окна: плоские скруглённые карточки, кнопки-пилюли ---------- */
+html:root[data-theme] :is(.sheet,.lc-sheet,#pop,.voice-modal-card){background:var(--lc-panel) !important;border:0 !important;box-shadow:0 -2px 24px rgba(0,0,0,.14) !important}
+html:root[data-theme] .sheet:is(.page,.full){box-shadow:none !important}
+html:root[data-theme] :is(.lcs-grp,.settings-card,.conn-card,.conn-settings-card,.group-card,.pj-card,.pj-tile){background:var(--card) !important;border:0 !important;box-shadow:none !important;animation:none !important}
+html:root[data-theme] :is(.lcs-back,.sh-back,.tsub button:not(.ibtn),#keys button,.cmdline input){border:0 !important;box-shadow:none !important}
+html:root[data-theme] :is(.lcs-back,.tsub button:not(.ibtn):not(.on):not(.active),#keys button,.cmdline input){background:var(--fx-btn) !important}
+html:root[data-theme] .sheet .btn{border-radius:999px;box-shadow:none}
+html:root[data-theme] :is(input,textarea,select):not(#composer textarea):not(.lcd-q){box-shadow:none}
+html:root[data-theme] #toast{background:#1c1c1f !important;color:#fff !important;border:0 !important;border-radius:24px !important;box-shadow:0 6px 18px rgba(0,0,0,.2) !important;font-size:13.5px}
+html:root[data-theme="opencode"] #toast{background:#2e2e33 !important;color:#fff !important}
+
+/* ---------- боковое меню во всю высоту, чат отъезжает вправо ---------- */
+html:root[data-theme] .sheet.drawer{left:0 !important;top:0 !important;bottom:0 !important;height:auto !important;max-height:none !important;width:min(330px,80vw) !important;border-radius:0 !important;background:var(--bg) !important;box-shadow:none !important}
+html:root[data-theme] .sheet.drawer .sh-b{padding:calc(var(--sai-t) + 14px) 0 0 !important;overflow:hidden;display:flex;flex-direction:column;height:100%;box-sizing:border-box}
+html:root[data-theme] .sheet.drawer :is(.sh-h,.sh-grab){display:none !important}
+html:root[data-theme] #app{transition:transform .22s cubic-bezier(.2,.8,.25,1),border-radius .22s}
+html:root[data-theme] #app.pushed{transform:translateX(min(330px,80vw));border-radius:36px;overflow:hidden;box-shadow:0 0 0 1px var(--lc-ln)}
+html:root[data-theme] .sh-root:has(.sheet.drawer) .sh-bg,html:root[data-theme] .sh-root:has(.sheet.drawer) .sh-back-bg{background:transparent !important}
+.lcd{display:flex;flex-direction:column;height:100%;min-height:0}
+.lcd-scroll{flex:1;min-height:0;overflow-y:auto;padding:0 12px 16px;overscroll-behavior:contain}
+.lcd-brand{font:700 34px/1.1 var(--lc-font);letter-spacing:-.02em;margin:6px 8px 18px}
+.lcd-h{margin:14px 8px 4px;font:600 12px var(--lc-font);letter-spacing:.08em;color:var(--lc-m);text-transform:uppercase}
+.lcd-sep{height:1px;background:var(--lc-ln);margin:10px 8px}
+.lcd-foot{display:flex;align-items:center;gap:10px;padding:10px 14px calc(12px + var(--sai-b));flex:none}
+html:root[data-theme] .lcd-foot .lcd-plus{width:48px;height:48px;border-radius:50% !important;border:0 !important;background:var(--fx-btn) !important;color:var(--lc-t) !important;box-shadow:none !important;display:grid;place-items:center;padding:0;flex:none}
+html:root[data-theme] .lcd-foot .lcd-srch{flex:1;min-width:0;height:48px;border-radius:999px;background:var(--fx-btn) !important;border:0 !important;display:flex;align-items:center;gap:10px;padding:0 16px;margin:0}
+html:root[data-theme] .lcd-foot .lcd-q{flex:1;min-width:0;width:100%;background:transparent !important;border:0 !important;margin:0;padding:0;color:var(--lc-t);font:500 15px var(--lc-font);outline:none}
+html:root[data-theme] .lcd-prof{display:flex;align-items:center;gap:12px;margin:0 12px 6px;padding:6px 8px;background:transparent !important;border:0 !important;box-shadow:none !important;flex:none}
+html:root[data-theme] button.lcd-it{width:100%;display:flex;align-items:center;gap:14px;min-height:46px;padding:0 12px;margin:0;border:0;border-radius:999px;background:transparent !important;box-shadow:none !important;color:var(--lc-t);font:550 16px var(--lc-font);text-align:left;animation:none !important}
+html:root[data-theme] button.lcd-it.on{background:var(--fx-bubble) !important}
+html:root[data-theme] button.lcd-it:active{background:var(--fx-btn) !important}
+html:root[data-theme] .lcd-it .lcd-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lcd .lcd-list{flex:none;overflow:visible;margin:0;padding:0}
+.lcd .lcd-dl{margin:12px 12px 4px;font-size:11px}
+
+/* доводка после рендеров */
+html:root[data-theme] .msg.assistant .part.p-text,html:root[data-theme] .msg.assistant .p-text{background:var(--fx-bubble) !important;border-radius:22px !important;padding:11px 16px !important}
+html:root[data-theme] .model-row{padding:12px 14px !important;box-sizing:border-box;width:100%}
+html:root[data-theme] .hud-dock-card{background:var(--fx-bubble) !important;border:0 !important;box-shadow:none !important}
+html:root[data-theme] .hud-dock-footer button{white-space:nowrap;border:0 !important;border-radius:999px !important;font-size:13.5px !important;padding:0 10px !important}
+html:root[data-theme] .hud-dock-footer :is(.btn-dock-skip,.btn-dock-deny){background:var(--bg) !important}
+html:root[data-theme] .sh-root:has(.sheet.drawer) .sh-back{background:rgba(0,0,0,.06) !important}
+html:root[data-theme] .msg.assistant .p-text .codeblock pre{border:0 !important;box-shadow:none !important}
+html:root[data-theme] .msg.away{opacity:0 !important;transform:scale(.96) !important}
+html:root[data-theme] .msg.user.away{transform-origin:100% 100%}
+html:root[data-theme] .p-text img.lc-sticker{display:block;width:132px;height:132px;margin:2px 0;border:0;border-radius:0;background:transparent;box-shadow:none;pointer-events:none}
+html:root[data-theme] .msg.assistant .p-text:has(>p>img.lc-sticker:only-child):not(:has(>:nth-child(2))){background:transparent !important;padding:0 !important}
+
+/* ---------- значки вкладок: входят заливкой и своей анимацией, на выходе «сдуваются» ---------- */
+.ti svg{width:100%;height:100%;overflow:visible}
+.ti .sh{fill:currentColor;fill-opacity:0;transition:fill-opacity .22s ease}
+.ti .dt{fill:currentColor;stroke:none;transition:fill .2s}
+.ti .ln{transition:stroke .2s}
+.glass-tab.active .ti .sh{fill-opacity:1}
+html:root[data-theme] .glass-tab.active .ti :is(.ln){stroke:var(--bg)}
+html:root[data-theme] .glass-tab.active .ti .dt{fill:var(--bg)}
+.ti,.ti svg *{transform-box:view-box;transform-origin:12px 12px}
+.glass-tab.active .ti svg{animation:tiIn .46s cubic-bezier(.22,1.5,.36,1)}
+.glass-tab.leaving .ti svg{animation:tiOut .34s ease}
+@keyframes tiIn{0%{transform:scale(.72)}55%{transform:scale(1.16)}100%{transform:scale(1)}}
+@keyframes tiOut{0%{transform:scale(1)}40%{transform:scale(.8) translateY(1px)}100%{transform:scale(1)}}
+.glass-tab.active .ti-chat .dt{animation:tiDot .6s ease .12s}
+.glass-tab.active .ti-chat .d2{animation-delay:.22s}
+.glass-tab.active .ti-chat .d3{animation-delay:.32s}
+@keyframes tiDot{0%,100%{transform:translateY(0)}40%{transform:translateY(-2.4px)}}
+.glass-tab.active :is(.ti-news .ln,.ti-files .flap,.ti-term .pr){stroke-dasharray:1;animation:tiDraw .34s ease .14s backwards}
+.glass-tab.active .ti-news .l2{animation-delay:.24s}
+.glass-tab.active .ti-news .l3{animation-delay:.34s}
+@keyframes tiDraw{from{stroke-dashoffset:1;opacity:0}to{stroke-dashoffset:0;opacity:1}}
+.glass-tab.active .ti-files .sh{animation:tiFold .46s ease}
+.ti-files .sh{transform-origin:12px 19px !important}
+@keyframes tiFold{0%{transform:skewX(0) scaleY(1)}40%{transform:skewX(-7deg) scaleY(.9)}100%{transform:none}}
+.glass-tab.active .ti-term .cur{animation:tiBlink .9s steps(1,end) .3s 2}
+@keyframes tiBlink{50%{opacity:0}}
+.ti-changes .br{stroke:currentColor}
+.glass-tab.active .ti-changes .br{stroke-dasharray:1;animation:tiDraw .3s ease .06s backwards}
+.glass-tab.active .ti-changes .b2{animation-delay:.2s}
+.ti-changes .n1{transform-origin:6.5px 5.8px !important}.ti-changes .n2{transform-origin:6.5px 18.2px !important}.ti-changes .n3{transform-origin:17.5px 7.8px !important}
+.glass-tab.active .ti-changes .n2{animation:tiNode .34s ease .2s backwards}
+.glass-tab.active .ti-changes .n3{animation:tiNode .34s ease .34s backwards}
+@keyframes tiNode{from{transform:scale(0)}70%{transform:scale(1.3)}to{transform:scale(1)}}
+html:root[data-theme] .glass-tab .ic,html:root[data-theme] .glass-tab.active .ic{stroke-width:1.8;width:27px;height:27px}
+
+/* вход в раздел */
+html:root[data-theme] #main .pane{animation:fxPane .24s cubic-bezier(.2,.8,.25,1)}
+@keyframes fxPane{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* ---------- окно разрешения ---------- */
+html:root[data-theme] #dock .hud-dock-card.perm{background:var(--lc-panel) !important;border:1px solid var(--lc-ln) !important;border-radius:28px !important;box-shadow:0 10px 34px rgba(0,0,0,.12) !important;padding:16px !important;margin:0 0 8px;display:flex;flex-direction:column;gap:12px;animation:fxUp .3s cubic-bezier(.2,1.1,.35,1)}
+@keyframes fxUp{from{opacity:0;transform:translateY(24px) scale(.97)}to{opacity:1;transform:none}}
+.perm-head{display:flex;align-items:center;gap:12px}
+html:root[data-theme] .perm-ic{width:46px;height:46px;border-radius:50%;background:var(--lc-t);color:var(--bg);display:grid;place-items:center;flex:none;position:relative}
+.perm-ic .ic{width:22px;height:22px}
+.perm-ic::after{content:'';position:absolute;inset:0;border-radius:50%;border:2px solid currentColor;color:var(--lc-t);border-color:var(--lc-t);opacity:0;animation:permPing 1.6s ease-out 3}
+@keyframes permPing{0%{transform:scale(1);opacity:.5}70%,100%{transform:scale(1.45);opacity:0}}
+.perm-t{display:flex;flex-direction:column;gap:1px;min-width:0}
+.perm-t b{font:650 17px/1.25 var(--lc-font);color:var(--lc-t)}
+.perm-t span{font-size:13px;color:var(--lc-m)}
+html:root[data-theme] .perm-cmd{background:var(--fx-bubble);color:var(--lc-t);border-radius:18px;padding:12px 14px;font:500 13.5px/1.5 var(--mono,'JetBrains Mono',monospace);white-space:pre-wrap;word-break:break-all;max-height:110px;overflow:auto}
+.perm-cmd.sh::before{content:'$ ';color:var(--lc-m)}
+.perm-diff summary{font-size:13px;color:var(--lc-m);padding:2px 4px}
+html:root[data-theme] .perm button{border:0;box-shadow:none;border-radius:999px;font:600 15px var(--lc-font);display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;transition:transform .14s}
+html:root[data-theme] .perm button:active{transform:scale(.96)}
+html:root[data-theme] .perm .perm-ok{height:50px;background:var(--lc-t);color:var(--bg)}
+.perm-row{display:flex;gap:8px}
+html:root[data-theme] .perm-row button{flex:1;height:44px;background:var(--fx-btn);color:var(--lc-t);font-size:14px}
+html:root[data-theme] .perm-row .perm-no{color:#d93a3a}
+.perm .ic{width:18px;height:18px}
+
+/* ---------- вопрос от агента ---------- */
+html:root[data-theme] #dock .hud-dock-card:not(.perm){background:var(--lc-panel) !important;border:1px solid var(--lc-ln) !important;border-radius:28px !important;box-shadow:0 10px 34px rgba(0,0,0,.12) !important;animation:fxUp .3s cubic-bezier(.2,1.1,.35,1);overflow:hidden}
+html:root[data-theme] #dock :is(.hud-dock-header,.hud-dock-footer){border:0 !important;background:transparent !important}
+html:root[data-theme] .dock-opt-row{border:0 !important;border-radius:18px !important;background:var(--fx-bubble) !important;margin:0 0 6px;box-shadow:inset 0 0 0 0 var(--lc-t);transition:box-shadow .16s}
+html:root[data-theme] .dock-opt-row.on{box-shadow:inset 0 0 0 2px var(--lc-t) !important}
+html:root[data-theme] .dock-custom-inp{border:0 !important;border-radius:999px !important;background:var(--fx-bubble) !important}
+
+/* ---------- код ---------- */
+html:root[data-theme] .msg .codeblock{background:var(--bg) !important;border:0 !important;border-radius:18px !important;box-shadow:none !important;overflow:hidden;margin:8px 0 !important;width:100%}
+html:root[data-theme] .msg .codeblock .code-bar{display:flex;align-items:center;justify-content:space-between;background:transparent !important;border:0 !important;padding:6px 6px 0 14px !important;font:600 12px var(--lc-font);color:var(--lc-m)}
+html:root[data-theme] .msg .codeblock .code-bar button{width:34px;height:34px;border:0 !important;background:transparent !important;box-shadow:none !important}
+html:root[data-theme] .msg .codeblock pre{margin:0 !important;border:0 !important;border-radius:0 !important;background:transparent !important;box-shadow:none !important;padding:4px 14px 12px !important}
+html:root[data-theme] .msg .codeblock.one{display:flex;align-items:center}
+html:root[data-theme] .msg .codeblock.one .code-bar{order:2;padding:0 6px 0 0 !important}
+html:root[data-theme] .msg .codeblock.one .code-bar span{display:none}
+html:root[data-theme] .msg .codeblock.one pre{flex:1;min-width:0;padding:10px 6px 10px 14px !important;overflow-x:auto}
+html:root[data-theme] .msg.assistant .p-text:has(pre){width:100% !important;max-width:100% !important}
+
+/* ---------- меню: переключатель темы ---------- */
+html:root[data-theme] .lcd-foot .lcd-theme{width:48px;height:48px;border-radius:50% !important;border:0 !important;background:var(--fx-btn) !important;color:var(--lc-t) !important;box-shadow:none !important;display:grid;place-items:center;padding:0;flex:none}
+.lcd-foot .lcd-theme .ic{width:22px;height:22px}
+.spin-in{animation:spinIn .45s cubic-bezier(.22,1.4,.36,1)}
+@keyframes spinIn{from{transform:rotate(-120deg) scale(.4);opacity:0}to{transform:none;opacity:1}}
+html:root[data-theme] button.lcd-gear.lcd-it{width:100%;height:auto;border-radius:999px !important;background:transparent !important}
+
+/* ---------- главный экран ---------- */
+html:root[data-theme] #msgs .empty.hub{display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:18px;min-height:100%;height:auto;padding:0 2px 4px;box-sizing:border-box;text-align:left}
+.hub-hello{padding:0 6px;animation:fxUp .4s cubic-bezier(.2,1,.3,1) backwards}
+html:root[data-theme] .hub .hub-title{font:700 30px/1.15 var(--lc-font);letter-spacing:-.02em;color:var(--lc-t);background:none;-webkit-text-fill-color:currentColor;text-align:left;margin:0;animation:none;filter:none;text-shadow:none}
+.hub-sub{font:500 17px var(--lc-font);color:var(--lc-m);margin-top:4px}
+.hub-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+html:root[data-theme] .hub-card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:0;box-shadow:none;border-radius:24px;background:var(--fx-bubble);color:var(--lc-t);padding:14px 14px 13px;animation:fxUp .42s cubic-bezier(.2,1.1,.3,1) backwards;transition:transform .14s;min-width:0}
+html:root[data-theme] .hub-card:active{transform:scale(.95)}
+.hub-ic{width:36px;height:36px;border-radius:50%;background:var(--bg);display:grid;place-items:center;margin-bottom:10px}
+.hub-ic .ic{width:19px;height:19px}
+.hub-card b{font:600 14.5px var(--lc-font)}
+.hub-card>span:last-child{font-size:12.5px;color:var(--lc-m)}
+@media (max-height:600px){.hub-ic{display:none}}
+
+/* ---------- список моделей ---------- */
+html:root[data-theme] .model-row{display:flex !important;align-items:center;gap:12px;padding:11px 12px !important;text-align:left}
+.model-ava{width:40px;height:40px;border-radius:50%;background:var(--bg);display:grid;place-items:center;flex:none;overflow:hidden}
+.model-ava img.brand{width:22px !important;height:22px !important;margin:0 !important;background:transparent !important;padding:0 !important}
+.model-ava img.model-photo{width:100%;height:100%;object-fit:cover;display:block}
+.model-ava b{font:700 16px var(--lc-font);color:var(--lc-t)}
+html:root[data-theme] .model-row .model-row-left{flex:1;min-width:0}
+html:root[data-theme] .model-row .model-row-left>div{flex-wrap:nowrap !important;min-width:0}
+html:root[data-theme] .model-row-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+html:root[data-theme] .model-row .badge-model{flex:none}
+html:root[data-theme] .model-row-sub{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- файлы ---------- */
+html:root[data-theme] #pane-files :is(.files-head,.pane-head){border:0 !important}
+html:root[data-theme] .files-path-bar{border:0 !important;border-radius:999px !important;background:var(--fx-bubble) !important;box-shadow:none !important;margin:4px 14px 8px !important;padding:5px 5px 5px 16px !important}
+html:root[data-theme] .files-path-inp{background:transparent !important;border:0 !important;box-shadow:none !important}
+html:root[data-theme] #pane-files *{border-bottom-color:transparent}
+html:root[data-theme] #pane-files :is(.tree-row,.frow,.file-row){min-height:48px;border-radius:16px;margin:0 8px}
+
+/* ---------- терминал ---------- */
+html:root[data-theme] .tsub button:is(.on,.active){background:var(--lc-t) !important;background-image:none !important;color:var(--bg) !important}
+
+.news-empty img.lc-sticker{display:block;width:150px;height:150px;margin:0 auto 10px}
+html:root[data-theme] #pane-files .pane-h{border:0 !important;padding-left:20px}
+html:root[data-theme] #pane-files .pane-h .t{font:700 26px var(--lc-font);letter-spacing:-.02em}
+html:root[data-theme] #pane-files .pane-h>.ic{display:none}
+html:root[data-theme] #pane-files .modern-tree .li{min-height:50px;border:0 !important;border-radius:18px;margin:0 8px;padding-top:8px;padding-bottom:8px}
+html:root[data-theme] #pane-files .modern-tree .li:active{background:var(--fx-bubble)}
+
+/* ---------- переписка как в мессенджере ---------- */
+html:root[data-theme] .msg.assistant .p-text[data-stk="1"]{background:transparent !important;padding:0 !important;width:100%;max-width:100%;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+html:root[data-theme] .p-text .bub{background:var(--fx-bubble);border-radius:22px;padding:11px 16px;max-width:90%;width:fit-content}
+html:root[data-theme] .p-text .bub:has(pre){width:100%;max-width:100%}
+html:root[data-theme] .p-text .bub>:last-child{margin-bottom:0}
+html:root[data-theme] .p-text[data-stk="1"]>p{margin:0}
+html:root[data-theme] .p-text img.lc-sticker{width:148px;height:148px;animation:stkIn .5s cubic-bezier(.2,1.6,.35,1) backwards;transform-origin:20% 90%}
+@keyframes stkIn{from{opacity:0;transform:scale(.3) rotate(-10deg)}to{opacity:1;transform:none}}
+html:root[data-theme] .m-body[data-time]::after{content:attr(data-time);display:block;font:500 11px var(--lc-font);color:var(--lc-m);opacity:.8;margin:2px 8px 0}
+html:root[data-theme] .msg.user .m-body[data-time]::after{text-align:right;margin:4px -6px -4px}
+html:root[data-theme] .msg.assistant:has(+ .msg.assistant) .m-body::after{display:none}
+html:root[data-theme] .status-line{display:flex;align-items:center;gap:10px;padding:2px 16px 8px;color:var(--lc-m);font:500 13px var(--lc-font);background:transparent}
+html:root[data-theme] .status-line.hide{display:none}
+.typing{display:inline-flex;align-items:center;gap:4px;background:var(--fx-bubble);border-radius:999px;padding:11px 14px}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--lc-m);animation:typing 1.1s ease-in-out infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes typing{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-5px);opacity:1}}
+
+/* ---------- тема по умолчанию: только серое, белое, чёрное (цвет — в подсчёте строк и ошибках) ---------- */
+html:root[data-theme="light"]{--lc-user:#e4e4e7 !important;--lc-ok:#44444a !important}
+html:root[data-theme="opencode"]{--lc-user:#2b2b2d !important;--lc-ok:#d4d4d8 !important}
+html:root[data-theme] :is(.badge-free,.badge-paid,.badge-custom,.badge-promo){color:var(--lc-m) !important;background:var(--bg) !important;border:0 !important}
+html:root[data-theme] .liry-pill::before{background:var(--lc-t) !important;box-shadow:none !important}
+html:root[data-theme] .st-line .st-dot,html:root[data-theme] .st-dot{background:var(--lc-m) !important}
+html:root[data-theme] .perm-row .perm-no{color:var(--lc-m) !important}
+html:root[data-theme] .msg .codeblock pre code,html:root[data-theme] .msg .codeblock pre code *{color:var(--lc-t) !important;background:transparent !important}
+html:root[data-theme] .msg .codeblock pre code :is(.hljs-comment,.hljs-quote){color:var(--lc-m) !important}
+html:root[data-theme] .msg .codeblock pre code :is(.hljs-keyword,.hljs-built_in,.hljs-title){font-weight:700}
+
+/* ---------- шапка без точки-индикатора ---------- */
+html:root[data-theme] .top-menu-btn::after,html:root[data-theme] .top-menu-btn::before{content:none !important;display:none !important}
+
+/* ---------- Лири: ровный круг, ничего не выглядывает и не просвечивает ---------- */
+html:root[data-theme] .liry-ring{padding:0 !important;overflow:hidden !important}
+html:root[data-theme] .liry-ring::before,html:root[data-theme] .liry-inner::after{content:none !important;display:none !important}
+html:root[data-theme] .liry-inner{background:#fff !important;clip-path:circle(50% at 50% 50%);isolation:isolate}
+html:root[data-theme] .liry-layer.liry-video{transition:none}
+
+/* ---------- чипы агента и модели: короткое «Build» не сжимается, длинное имя модели обрезается ---------- */
+html:root[data-theme] #composer .cbar-left .hud-pill.agent-pill{flex:0 0 auto}
+html:root[data-theme] #composer .cbar-left .hud-pill.agent-pill span{overflow:visible;max-width:96px;text-overflow:ellipsis;overflow:hidden}
+html:root[data-theme] #composer .cbar-left .hud-pill.model-pill{flex:0 1 auto;min-width:0}
+
+/* ---------- тост как системный Android: всегда внизу по центру, над композером и нижней навигацией ---------- */
+html:root[data-theme] #toast{position:fixed !important;left:50% !important;right:auto !important;top:auto !important;
+  bottom:calc(178px + var(--sai-b)) !important;z-index:200 !important;pointer-events:none;
+  width:max-content;max-width:calc(100vw - 40px);box-sizing:border-box;padding:12px 18px !important;
+  text-align:center;line-height:1.35;overflow-wrap:anywhere;animation:none !important;
+  opacity:0;transform:translate(-50%,8px);transition:opacity .2s ease,transform .2s ease}
+html:root[data-theme] #toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- ошибка ответа: карточка вместо длинной пилюли ---------- */
+html:root[data-theme] .status-line.is-card{display:block;padding:2px 14px 10px}
+html:root[data-theme] .status-line.is-card.hide{display:none}
+html:root[data-theme] .retry-card{background:var(--card);border-radius:20px;padding:12px 12px 10px;color:var(--lc-t)}
+.rc-head{display:flex;gap:10px;align-items:flex-start}
+.rc-ic{width:30px;height:30px;flex:none;border-radius:50%;background:rgba(214,69,69,.13);color:#d64545;display:grid;place-items:center}
+.rc-ic .ic{width:16px;height:16px}
+.rc-t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rc-t b{font:650 14px var(--lc-font)}
+.rc-t span{font:13px/1.35 var(--lc-font);color:var(--lc-m);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.rc-foot{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px}
+.rc-n{margin-right:auto;display:flex;gap:6px;align-items:center;color:var(--lc-m);font:500 12px var(--lc-font)}
+.rc-n .spin{width:11px;height:11px}
+.is-retry .st-line{display:none !important}
+
+/* ---------- ник ---------- */
+html:root[data-theme] .nick-in{width:100%;box-sizing:border-box;height:50px;padding:0 18px;border-radius:25px;border:0;background:var(--fx-btn);color:var(--lc-t);font:600 17px var(--lc-font);text-align:center}
+html:root[data-theme] .nick-card{padding:14px 16px;display:flex;flex-direction:column;gap:10px;margin-top:10px}
+html:root[data-theme] .status-line.is-card{background:transparent !important;border:0 !important;box-shadow:none !important;border-radius:0 !important;margin:0 !important;width:auto !important;max-width:none !important}
+html:root[data-theme] .status-line.is-card::before,html:root[data-theme] .status-line.is-card::after{content:none !important}
+html:root[data-theme] .retry-card .btn{white-space:nowrap;padding:0 14px;height:34px;min-height:34px;font-size:13px;flex:none;width:auto;margin:0}
+.rc-n{white-space:nowrap}
+html:root[data-theme] #composer .cbar-left .hud-pill.model-pill span{max-width:none}
+
+/* ---------- шапка: круг крупнее, имя по центру, значки по центру кнопок, затухание короче ---------- */
+html:root[data-theme] #top.liry-top{height:calc(118px + var(--sai-t))}
+html:root[data-theme] #top.liry-top::before{bottom:0;background:linear-gradient(180deg,var(--bg) 0,var(--bg) 22%,color-mix(in srgb,var(--bg) 62%,transparent) 62%,transparent 100%)}
+html:root[data-theme] .liry-ring{width:82px;height:82px}
+html:root[data-theme] .liry-pill{left:auto !important;transform:none !important;animation:none !important}
+html:root[data-theme] #top .top-right-pill .pill-ibtn{display:grid !important;place-items:center;padding:0 !important;line-height:0}
+html:root[data-theme] #top .top-menu-btn{display:grid !important;place-items:center;padding:0 !important;line-height:0}
+
+/* ---------- под поле ввода и под профиль в меню всё уходит мягко ---------- */
+html:root[data-theme] #composer{position:relative}
+html:root[data-theme] #composer::before{content:'';position:absolute;left:0;right:0;bottom:100%;height:30px;background:linear-gradient(180deg,transparent,var(--bg));pointer-events:none;z-index:1}
+html:root[data-theme] .lcd-prof{position:relative}
+html:root[data-theme] .lcd-prof::before{content:'';position:absolute;left:-12px;right:-12px;bottom:100%;height:48px;background:linear-gradient(180deg,transparent,var(--sheet) 85%);pointer-events:none}
+.kb-open #bottom-bar .glass-tabs,.kb-open .glass-tabs{display:none !important}
+
+/* ---------- пути и команды в тексте: без рваных рамок ---------- */
+html:root[data-theme] .msg .p-text :not(pre)>code{border:0 !important;background:color-mix(in srgb,var(--lc-t) 9%,transparent) !important;border-radius:6px;padding:1px 5px;font-size:.84em;overflow-wrap:anywhere;word-break:break-word;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+html:root[data-theme] .msg .p-text :not(pre)>code.long{display:block;margin:5px 0;padding:8px 11px;border-radius:12px;line-height:1.45}
+
+/* Plus menu: плотная карточка над композером, единый стиль */
+html:root[data-theme] #composer{position:relative}
+html:root[data-theme] .plus-menu{position:absolute;left:12px;bottom:calc(100% + 10px);z-index:90;max-height:calc(100dvh - 170px);overflow:auto;width:min(320px,calc(100vw - 24px));box-sizing:border-box;padding:8px;border-radius:24px;background:var(--lc-panel);border:1px solid var(--lc-ln);box-shadow:0 18px 44px rgba(0,0,0,.18);opacity:0;transform:translateY(10px) scale(.96);transform-origin:bottom left;transition:opacity .18s ease,transform .22s cubic-bezier(.2,1.4,.4,1)}
+html:root[data-theme] .plus-menu.on{opacity:1;transform:none}
+html:root[data-theme] .plus-row{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;padding:7px 10px;border:0;border-radius:16px;background:transparent;color:var(--lc-t);text-align:left;font-family:var(--lc-font)}
+html:root[data-theme] .plus-row:active{background:var(--lc-cd)}
+html:root[data-theme] .plus-ic{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--lc-cd);color:var(--lc-t)}
+html:root[data-theme] .plus-ic .ic,html:root[data-theme] .plus-ic svg{width:20px;height:20px}
+html:root[data-theme] .plus-txt{display:flex;flex-direction:column;gap:1px;min-width:0}
+html:root[data-theme] .plus-txt b{font-size:15px;font-weight:600}
+html:root[data-theme] .plus-txt i{font-style:normal;font-size:12.5px;color:var(--lc-m);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html:root[data-theme] .plus-sep{height:1px;margin:6px 10px;background:var(--lc-ln)}
+
+/* Photo preview: единый стиль приложения, плотные поверхности, обе темы */
+html:root[data-theme] .ocm-lightbox{background:var(--lc-bg)}
+html:root[data-theme] .ocm-lb-top{gap:10px;padding:12px 14px;border-bottom:1px solid var(--lc-ln);background:var(--lc-panel);color:var(--lc-t)}
+html:root[data-theme] .ocm-lb-top .ibtn{width:40px;height:40px;flex:none;display:grid;place-items:center;border:0;border-radius:50%;background:var(--lc-cd);color:var(--lc-t)}
+html:root[data-theme] .ocm-lb-top .ibtn:active{transform:scale(.92)}
+html:root[data-theme] .ocm-lb-ttl b{font-size:16px;font-weight:650;color:var(--lc-t)}
+html:root[data-theme] .ocm-lb-ttl span{font-size:12.5px;color:var(--lc-m)}
+html:root[data-theme] .ocm-lb-stage{padding:18px;background:var(--lc-bg)}
+html:root[data-theme] .ocm-lb-img{border-radius:22px;box-shadow:0 18px 44px rgba(0,0,0,.16)}
