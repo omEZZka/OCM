@@ -6,7 +6,7 @@ const nickPrompt=()=>{const n=O.nick?O.nick():'';return n?'The user\'s name is '
 const sendAgent=()=>O.voiceChatActive&&S.agent==='build'&&!onDevice()&&S.agents.some(a=>a.name==='liry-voice')?'liry-voice':onDevice()&&S.agent==='build'&&S.agents.some(a=>a.name==='liry-local')?'liry-local':S.agent;
 const selfCheck=()=>!O.voiceChatActive&&O.store.get('selfCheck',true)&&S.agent==='build'?'Self-check is on: after finishing a task that changed files, test the result yourself, fix the bugs you find, then make one round of improvements within the scope of the request before answering.':'';
 const msgEls=new Map(),partEls=new Map(),open=new Set(),timers=new Map();
-let atts=[],pathAtts=[],mentions=[],stick=true,revKey='',trail=[],lastModelKey='',wdNudges=0,attSeq=0;
+let atts=[],pathAtts=[],mentions=[],stick=true,revKey='',trail=[],lastModelKey='',wdNudges=0,attSeq=0,queuedFollowup=null,followupTimer=0;
 O.rel=p=>{p=String(p||'');return S.dir&&p.startsWith(S.dir+'/')?p.slice(S.dir.length+1):p};
 const cur=()=>S.sessions.find(x=>x.id===S.sid)||O.child(S.sid);
 const modelStr=()=>S.model?S.model.providerID+'/'+S.model.modelID:undefined;
@@ -83,7 +83,8 @@ O.chatInit=root=>{
   bus.on('part',(sid,m)=>{if(sid!==S.sid)return;const was=stick;ensureMsg(m);if(busy()||statusEl._k)renderStatus();if(was)scrollEnd()});
   bus.on('msg-removed',(sid,id)=>{const e=msgEls.get(id);if(e){e.remove();msgEls.delete(id)}});
   bus.on('part-removed',(sid,m,pid)=>{const e=partEls.get(pid);if(e){e.remove();partEls.delete(pid)}});
-  bus.on('status',sid=>{if(sid===S.sid){renderStatus();updateSend();refreshStatusLine()}});
+  bus.on('status',sid=>{if(sid===S.sid){renderStatus();updateSend();refreshStatusLine();if(queuedFollowup&&!busy()&&!followupTimer){const q=queuedFollowup;queuedFollowup=null;followupTimer=setTimeout(()=>{followupTimer=0;if(S.sid!==q.sid){queuedFollowup=q;return}if(ta.value.trim()||atts.length||pathAtts.length){q.text=[q.text,ta.value.trim()].filter(Boolean).join('\n\n');q.atts=q.atts.concat(atts);q.paths=q.paths.concat(pathAtts)}ta.value=q.text;atts=q.atts;pathAtts=q.paths;renderAtts();onInput();onSend({followup:true})},80)}}});
+  bus.on('idle',sid=>{if(sid===S.sid&&queuedFollowup&&!followupTimer){const q=queuedFollowup;queuedFollowup=null;followupTimer=setTimeout(()=>{followupTimer=0;if(S.sid!==q.sid){queuedFollowup=q;return}ta.value=[q.text,ta.value.trim()].filter(Boolean).join('\n\n');atts=q.atts.concat(atts);pathAtts=q.paths.concat(pathAtts);renderAtts();onInput();onSend({followup:true})},140)}});
   let game;
   const syncGame=()=>{
     const last=O.visibleMsgs(S.sid).slice().reverse().find(m=>m.info.role==='user');
@@ -157,7 +158,8 @@ function watchFinger(el){
   const end=()=>{touching=false};
   el.addEventListener('touchend',end,{passive:true});el.addEventListener('touchcancel',end,{passive:true});
   el.addEventListener('wheel',e=>{if(e.deltaY<0)stick=false},{passive:true})}
-const scrollEnd=f=>{requestAnimationFrame(()=>{if(!f&&(!stick||touching))return;msgsEl.scrollTop=msgsEl.scrollHeight;if(f){stick=true;jumpEl.classList.add('hide')}if(O.syncMsgFade)O.syncMsgFade()})};
+let scrollFrame=0;
+const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!stick||touching)return;msgsEl.scrollTop=msgsEl.scrollHeight;jumpEl.classList.add('hide');if(O.syncMsgFade)O.syncMsgFade()})};
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
 
 let shownSid=null;
@@ -235,7 +237,7 @@ function showPart(m,p){
   if(m.info.role==='user')return(p.type==='text'&&!p.synthetic&&!p.ignored)||p.type==='file'||p.type==='agent';
   switch(p.type){case'text':case'imagegen':return true;case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'tool':case'file':case'patch':case'retry':case'compaction':return true}return false}
 function syncParts(el,m){
-  const body=el.firstChild,stack=body.querySelector(':scope > .tool-stack');if(stack){for(const t of [...stack.querySelectorAll('.tool-stack-list > .part.tool')])body.insertBefore(t,stack);stack.remove()}
+  const body=el.firstChild,stack=body.querySelector(':scope > .tool-stack');if(stack){for(const t of [...stack.querySelectorAll('.tool-stack-list > .tool-stack-action')])body.insertBefore(t,stack);stack.remove()}
   const keep=new Set();let prev=null;
   for(const p of m.parts){if(!showPart(m,p))continue;keep.add(p.id);
     let pe=partEls.get(p.id);const fresh=!pe;
@@ -248,12 +250,13 @@ function syncParts(el,m){
   updateStatusLine(el,m);O.reactPaint&&O.reactPaint(el,m)}
 function collapseToolStack(body,m){
   if(!body||m.info.role!=='assistant')return;
-  const tools=[...body.children].filter(x=>x.classList.contains('part')&&x.classList.contains('tool'));
+  const tools=[...body.children].filter(x=>x.classList.contains('part')&&(x.classList.contains('tool')||x.classList.contains('think')||x._p&&['agent','file','patch','retry','compaction'].includes(x._p.type)));
   const old=body.querySelector(':scope > .tool-stack');if(old)old.remove();
-  if(tools.length<2)return;
-  const stack=h('div',{class:'tool-stack'}),summary=h('button',{class:'tool-stack-head',onclick:()=>stack.classList.toggle('expanded')},O.icon('terminal'),h('span',{class:'grow'},O.tr('Commands','Команды')+' · '+tools.length),h('span',{class:'tool-stack-state'},tools.some(x=>x.classList.contains('running'))?h('span',{class:'spin'}):O.icon('check','ok')),O.icon('chevR','chev'));
+  if(!tools.length)return;
+  const all=tools.length,expanded=body._toolStackExpanded===true;
+  const stack=h('div',{class:'tool-stack'+(expanded?' expanded':'')}),summary=h('button',{class:'tool-stack-head',onclick:()=>{body._toolStackExpanded=!stack.classList.contains('expanded');stack.classList.toggle('expanded',body._toolStackExpanded)}},O.icon('terminal'),h('span',{class:'grow'},O.tr('Agent actions','Действия агента')+' · '+all),h('span',{class:'tool-stack-state'},tools.some(x=>x.classList.contains('running'))?h('span',{class:'spin'}):O.icon('check','ok')),O.icon('chevR','chev'));
   const list=h('div',{class:'tool-stack-list'});
-  for(const t of tools)list.append(t);
+  for(const t of tools){t.classList.add('tool-stack-action');list.append(t)}
   stack.append(summary,list);
   body.append(stack);
 }
@@ -434,7 +437,7 @@ function renderR(el,b){const p=el._p;const t=p.text||p.reasoning||p.thinking||''
   el.classList.toggle('thinking',run);
   if(el._d&&el._d.firstChild)el._d.firstChild.textContent=run?O.tr('Thinking…','Думает…'):O.tr('Reasoning','Размышления');
   if(b._t===t)return;b._t=t;O.mdInto(b,t)}
-function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{timers.delete(id);fn();if(stick)scrollEnd()},100))}
+function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{timers.delete(id);fn();if(stick)scrollEnd()},32))}
 
 function metaUpdate(el,m){
   const meta=el.lastChild;const i=m.info;meta.textContent='';
@@ -1211,6 +1214,13 @@ function showPending(){hidePending();pendingEl=h('div',{class:'status-line pendi
 async function onSend(opts){
   const voice=Boolean(opts&&opts.voice);
   if(pending)return false;
+  if(busy()&&(ta.value.trim()||atts.length||pathAtts.length)){
+    const q={sid:S.sid,text:ta.value.trim(),atts:atts.slice(),paths:pathAtts.slice()};
+    if(queuedFollowup){q.text=queuedFollowup.text+'\n\n'+q.text;q.atts=queuedFollowup.atts.concat(q.atts);q.paths=queuedFollowup.paths.concat(q.paths)}
+    queuedFollowup=q;clear();updateSend();
+    api('POST','/session/'+S.sid+'/abort',{}).catch(()=>{});
+    O.toast('Останавливаю текущий шаг и передаю новое сообщение Лири',1800);return true;
+  }
   if(!busy()&&!ta.value.trim()&&!atts.length&&!pathAtts.length){
     const box=O.$('#composer .cbox');
     if(box){box.classList.remove('shake');void box.offsetWidth;box.classList.add('shake')}

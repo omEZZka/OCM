@@ -68,7 +68,7 @@ function build(){
   installNavigationGestures(app);
 
   addEventListener('resize',O.debounce(layout,100));
-  ['open','session','sessions','status','msg','vcs','dir','meta','diff'].forEach(e=>bus.on(e,O.debounce(updateTop,120)));
+  ['open','session','sessions','status','msg','vcs','dir','meta','diff'].forEach(e=>bus.on(e,O.debounce(updateTop,40)));
   bus.on('conn',updateBanner);
   bus.on('statuspanel',refreshStatus);
   layout();
@@ -219,6 +219,20 @@ O.openTokensModal=()=>{
         h('span',null,tok.pct+'%'+(tok.lim?' / '+O.fmtK(tok.lim)+' tok':'')))):null
   );
   O.sheet(O.tr('Token Statistics','Статистика токенов'),card);
+};
+
+O.openTokenCenter=()=>{
+  const body=h('div',{class:'token-center'}),sessions=(S.sessions||[]).slice(0,80);
+  const summary=h('div',{class:'token-center-summary'}),rows=h('div',{class:'token-center-list'});
+  let total=0,input=0,output=0,reasoning=0,cache=0;
+  sessions.forEach(s=>{const x=O.calcSessionTokens(s.id);total+=x.total;input+=x.input;output+=x.output;reasoning+=x.reasoning;cache+=x.cache});
+  summary.append(h('div',{class:'token-center-total'},h('span',null,O.tr('Across loaded chats','По загруженным чатам')),h('b',null,O.fmtK(total)+' ток.')),
+    h('div',{class:'token-center-split'},h('span',null,O.tr('Input','Вход'),h('b',null,O.fmtK(input))),h('span',null,O.tr('Output','Выход'),h('b',null,O.fmtK(output))),h('span',null,O.tr('Reasoning','Размышления'),h('b',null,O.fmtK(reasoning))),h('span',null,O.tr('Cache','Кэш'),h('b',null,O.fmtK(cache)))));
+  const head=h('div',{class:'token-center-heading'},O.tr('Chats','Чаты'),h('span',null,O.tr('Tap for details','Нажми для подробностей')));
+  sessions.forEach(s=>{const x=O.calcSessionTokens(s.id),row=h('button',{class:'token-session-row'},h('span',{class:'token-session-info'},h('b',null,O.sessionTitle(s)),h('small',null,O.tr('Input','Вход')+' '+O.fmtK(x.input)+' · '+O.tr('Output','Выход')+' '+O.fmtK(x.output)),x.pct!=null?h('i',{class:'token-progress'},h('em',{style:{width:Math.max(0,Math.min(100,x.pct))+'%'}})):null),h('strong',null,O.fmtK(x.total)+' tok'));
+    row.onclick=async()=>{await O.openSession(s.id);O.openTokensModal()};rows.append(row)});
+  if(!sessions.length)rows.append(h('div',{class:'token-center-empty'},O.tr('No chats loaded yet','Чаты ещё не загружены')));
+  body.append(summary,head,rows);O.sheet(O.tr('Tokens and usage','Токены и расход'),body,{full:true});
 };
 
 function updateTop(){

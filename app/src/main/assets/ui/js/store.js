@@ -357,6 +357,17 @@ O.removeProviderConfig=async pid=>{
   }
   return existed;
 };
+O.removeCustomModel=async(pid,mid)=>{
+  const cfg=O.readCfgObj(),def=cfg.provider&&cfg.provider[pid];
+  if(!def||!def.models||!Object.prototype.hasOwnProperty.call(def.models,mid))throw new Error('Это не отдельная пользовательская модель');
+  delete def.models[mid];
+  if(!Object.keys(def.models).length){await O.removeProviderConfig(pid);return true}
+  const schema=cfg.$schema||'https://opencode.ai/config.json',disk=Object.assign({},cfg);delete disk.$schema;
+  const wr=O.native.cfgWrite(JSON.stringify(disk,null,2));if(!wr||wr.ok===false)throw new Error(wr&&wr.err||'Не удалось сохранить конфигурацию');
+  if(S.up){try{await api('PATCH','/global/config',{$schema:schema,provider:disk.provider},{dir:false,timeout:10000})}catch(e){}}
+  try{await api('POST','/instance/dispose',null)}catch(e){}
+  await O.loadMeta();return true;
+};
 O.customProviderIds=()=>{
   try{
     const prov=O.readCfgObj().provider||{};

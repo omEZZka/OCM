@@ -36,13 +36,20 @@ O.openSessions=()=>{
     tabIt('term','terminal',O.tr('Terminal','Терминал')),
     tabIt('changes','branch',O.tr('Changes','Изменения')),
     h('div',{class:'lcd-sep'}),
-    h('div',{class:'lcd-h'},O.tr('More','Ещё')),
+    h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Tools','Инструменты')),
+    O.openMemory?item('memory',O.tr('Memory','Память'),()=>O.openMemory()):null,
+    O.openTokenCenter?item('cpu',O.tr('Tokens and usage','Токены и расход'),()=>O.openTokenCenter()):null,
+    O.openTokensModal?item('list',O.tr('Current session tokens','Токены текущего чата'),()=>O.openTokensModal()):null,
+    O.openArcade?item('play',O.tr('Games with Liry','Игры с Лири'),()=>O.openArcade()):null,
+    O.openTeam?item('bot',O.tr('Subagent team','Команда субагентов'),()=>O.openTeam()):null,
+    h('div',{class:'lcd-sep'}),
+    h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Workspace','Рабочая область')),
     h('button',{class:'lcd-it lcd-pj',onclick:()=>{s.close();O.openProjects()}},O.icon('folder'),h('span',{class:'lcd-t'},O.tr('Projects','Проекты'))),
     item('plug',O.tr('Connectors','Коннекторы'),()=>O.openConnectors&&O.openConnectors()),
-    h('button',{class:'lcd-it lcd-gear',onclick:()=>{s.close();O.openSettings()}},O.icon('gear'),h('span',{class:'lcd-t'},O.tr('Settings','Настройки'))),
+    item('gear',O.tr('Settings','Настройки'),()=>O.openSettings()),
     h('div',{class:'lcd-sep'}),
-    h('div',{class:'lcd-h'},O.tr('Chats','Чаты')),
-    list);
+    h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Chats','Чаты')),
+     list);
   const foot=h('div',{class:'lcd-foot'},gear,srch,plus);
   const app=O.$('#app');
   s=O.sheet('',h('div',{class:'lcd'},scroll,pc,foot),{drawer:true,bare:true,onClose:()=>app.classList.remove('pushed')});
@@ -88,6 +95,7 @@ O.openSessions=()=>{
   const redraw=()=>{if(s.root.isConnected)draw()};
   bus.on('sessions',redraw);bus.on('status',redraw);bus.on('open',redraw);
 };
+O.openLeftMenu=O.openSessions;
 function sessActions(x){O.actions(O.sessionTitle(x),[
   {label:(O.store.get('pinnedSessions',[]).includes(x.id)?O.tr('Unpin session','Открепить сессию'):O.tr('Pin session','Закрепить сессию')),icon:'pin',fn:()=>{const a=O.store.get('pinnedSessions',[]),n=a.includes(x.id)?a.filter(id=>id!==x.id):[x.id,...a];O.store.set('pinnedSessions',n);bus.emit('sessions')}},
   {label:O.tr('Rename','Переименовать'),icon:'edit',fn:async()=>{const v=await O.ask(O.tr('Rename session','Переименование сессии'),null,O.sessionTitle(x));if(v)try{await api('PATCH','/session/'+x.id,{title:v})}catch(e){O.toast(e.message)}}},
@@ -175,7 +183,7 @@ O.openModels=()=>{
 
     const providerPins=O.store.get('pinnedProviders',[]);
     const provs=[...new Map(all.map(x=>[x.pid,{id:x.pid,name:x.pname||x.pid}])).values()].sort((a,b)=>Number(providerPins.includes(b.id))-Number(providerPins.includes(a.id))||a.name.localeCompare(b.name));
-    providerBar.replaceChildren(h('button',{class:'provider-chip'+(!providerFilter?' on':''),onclick:()=>{providerFilter='';draw()}},O.tr('All','Все')),...provs.map(p=>{let hold=0,long=false;const b=h('button',{class:'provider-chip'+(providerFilter===p.id?' on':''),oncontextmenu:e=>{e.preventDefault();providerActions(p)},onclick:()=>{if(long){long=false;return}providerFilter=providerFilter===p.id?'':p.id;draw()}},providerPins.includes(p.id)?'📌 ':'',p.name);b.addEventListener('pointerdown',()=>{long=false;hold=setTimeout(()=>{long=true;providerActions(p)},480)});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>clearTimeout(hold)));return b}));
+     providerBar.replaceChildren(h('button',{class:'provider-chip'+(!providerFilter?' on':''),onclick:()=>{providerFilter='';draw()}},O.icon('cloud'),O.tr('All','Все')),...provs.map(p=>{let hold=0,long=false;const icon=O.brandIcon(p.id)||O.icon('cloud');const b=h('button',{class:'provider-chip'+(providerFilter===p.id?' on':''),oncontextmenu:e=>{e.preventDefault();providerActions(p)},onclick:()=>{if(long){long=false;return}providerFilter=providerFilter===p.id?'':p.id;draw()}},icon,h('span',null,p.name),providerPins.includes(p.id)?O.icon('pin','pinned'):null);b.addEventListener('pointerdown',()=>{long=false;hold=setTimeout(()=>{long=true;providerActions(p)},480)});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>clearTimeout(hold)));return b}));
     if(providerFilter){const selected=provs.find(p=>p.id===providerFilter);if(selected)providerBar.append(h('button',{class:'provider-refresh',title:O.tr('Refresh models','Обновить модели'),onclick:()=>refreshProviderModels(selected)},O.icon('refresh'),O.tr('Refresh models','Обновить модели')))}
     let items=all.filter(x=>!providerFilter||x.pid===providerFilter);
     const modelPins=O.store.get('pinnedModels',[]);
@@ -259,17 +267,17 @@ O.openModels=()=>{
     });
     listEl.append(groupCard);
   }
-  function modelActions(x){const key=x.pid+'/'+x.mid,a=O.store.get('pinnedModels',[]);O.actions(x.name||x.mid,[{label:a.includes(key)?'Открепить модель':'Закрепить модель',icon:'pin',fn:()=>{O.store.set('pinnedModels',a.includes(key)?a.filter(k=>k!==key):[key,...a]);draw()} }])}
-  function providerActions(p){const a=O.store.get('pinnedProviders',[]);O.actions(p.name,[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}}])}
-  async function refreshProviderModels(p){
-    const btn=providerBar.querySelector('.provider-refresh');if(!btn||btn.disabled)return;
-    btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');
+   function modelActions(x){const key=x.pid+'/'+x.mid,a=O.store.get('pinnedModels',[]),custom=O.customProviderIds().has(x.pid),acts=[{label:a.includes(key)?'Открепить модель':'Закрепить модель',icon:'pin',fn:()=>{O.store.set('pinnedModels',a.includes(key)?a.filter(k=>k!==key):[key,...a]);draw()}}];if(custom)acts.push({label:'Удалить модель',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить модель?',x.name||x.mid,'Удалить',true))return;try{await O.removeCustomModel(x.pid,x.mid);if(S.model&&S.model.providerID===x.pid&&S.model.modelID===x.mid)S.model=null;O.toast('Модель удалена',1400);draw()}catch(e){O.toast(e.message,3000)}}});O.actions(x.name||x.mid,acts)}
+   function providerActions(p){const a=O.store.get('pinnedProviders',[]),acts=[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}},{label:'Обновить модели',icon:'refresh',fn:()=>refreshProviderModels(p)}];if(O.customProviderIds().has(p.id))acts.push({label:'Удалить провайдера',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить провайдера?',p.name,'Удалить',true))return;try{await O.removeProviderConfig(p.id);providerFilter='';O.toast('Провайдер удалён',1400);draw()}catch(e){O.toast(e.message,3000)}}});O.actions(p.name,acts)}
+   async function refreshProviderModels(p){
+    const btn=providerBar.querySelector('.provider-refresh');if(btn&&btn.disabled)return;
+    if(btn){btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true')}
     try{
       try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
       await O.loadMeta();
       O.toast(O.tr('Models refreshed','Модели обновлены'),1800);
     }catch(e){O.toast(O.tr('Could not refresh models','Не удалось обновить модели')+': '+(e.message||e),3000)}
-    finally{if(btn.isConnected){btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy')}}
+    finally{if(btn&&btn.isConnected){btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy')}}
   }
   draw();
   bus.on('meta',()=>{if(s.root.isConnected)draw()});

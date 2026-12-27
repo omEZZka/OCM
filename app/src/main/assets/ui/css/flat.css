@@ -35,8 +35,8 @@ html:root[data-theme] .liry-ring{width:72px;height:72px;border:0 !important;back
 html:root[data-theme] .liry-pill{background:var(--fx-btn) !important;border:2px solid var(--bg) !important;box-shadow:none !important;margin-top:-14px !important;padding:3px 12px !important}
 html:root[data-theme] .liry[data-state="idle"] .liry-pill::before,html:root[data-theme] .liry[data-state="idle"] .liry-status{display:none !important}
 html:root[data-theme] .liry[data-state="idle"] .liry-pill{gap:0}
-html:root[data-theme] #msgs{padding:calc(122px + var(--sai-t)) 14px 18px !important}
-html:root[data-theme] :is(#pane-files,#pane-side){padding-top:calc(116px + var(--sai-t)) !important}
+html:root[data-theme] #msgs{padding:calc(142px + var(--sai-t)) 14px 18px !important}
+html:root[data-theme] :is(#pane-files,#pane-side){padding-top:calc(136px + var(--sai-t)) !important}
 html:root[data-theme] #pane-news{padding-top:calc(108px + var(--sai-t)) !important}
 html:root[data-theme] #banner{position:absolute;left:0;right:0;top:calc(112px + var(--sai-t));z-index:5}
 html:root[data-theme] #banner.stuck{margin:0 16px !important;background:var(--fx-bubble) !important}
@@ -123,7 +123,7 @@ html:root[data-theme] button.lcd-it.on{background:var(--fx-bubble) !important}
 html:root[data-theme] button.lcd-it:active{background:var(--fx-btn) !important}
 html:root[data-theme] .lcd-it .lcd-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lcd .lcd-list{flex:none;overflow:visible;margin:0;padding:0}
-.lcd .lcd-dl{margin:12px 12px 4px;font-size:11px}
+.lcd .lcd-dl{margin:12px 12px 4px;font-size:11px}.lcd-section-title{display:flex;align-items:center;gap:9px;margin:14px 8px 7px;padding:7px 9px;border-radius:10px;background:var(--lc-ch);color:var(--lc-m);font:700 11px/1.2 var(--lc-font);letter-spacing:.09em;text-transform:uppercase}.lcd-section-mark{width:6px;height:6px;border-radius:50%;background:var(--lc-pr);flex:none}.lcd-scroll{padding-top:8px !important;padding-bottom:18px !important}.lcd-scroll .lcd-it{min-height:44px;height:auto;margin:2px 0 !important;padding:10px 13px !important;border-radius:13px !important}.lcd-scroll .lcd-it.on{background:var(--lc-ch) !important;box-shadow:inset 3px 0 var(--lc-pr) !important}.lcd-scroll .lcd-sep{height:1px;margin:12px 8px;background:var(--lc-ln)}.lcd-scroll .lcd-list{padding-bottom:12px !important}.lcd-scroll .lcd-list .lcd-it{background:var(--lc-panel) !important;border:1px solid var(--lc-ln) !important;margin:3px 0 !important}
 
 /* доводка после рендеров */
 html:root[data-theme] .msg.assistant .part.p-text,html:root[data-theme] .msg.assistant .p-text{background:var(--fx-bubble) !important;border-radius:22px !important;padding:11px 16px !important}

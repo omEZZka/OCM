@@ -1765,10 +1765,14 @@ a:hover {
 .tool-stack.expanded .tool-stack-head .chev { transform: rotate(90deg); }
 .tool-stack-list { display: none; border-top: 1px solid var(--line); }
 .tool-stack.expanded .tool-stack-list { display: block; }
-.tool-stack-list > .part.tool { margin: 0; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
-.tool-stack-list > .part.tool:last-child { border-bottom: 0; }
+.tool-stack-list > .tool-stack-action { margin: 0; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
+.tool-stack-list > .tool-stack-action:last-child { border-bottom: 0; }
 .model-providers { display: flex; gap: 7px; overflow-x: auto; padding: 2px 0 9px; scrollbar-width: none; }
-.provider-chip { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 999px; padding: 7px 11px; background: var(--bg2); color: var(--mut); }
+ .provider-chip { flex: 0 0 auto; display:inline-flex; align-items:center; gap:7px; border: 1px solid var(--line); border-radius: 999px; padding: 7px 11px; background: var(--bg2); color: var(--mut); }
+ .provider-chip img { width:16px; height:16px; object-fit:contain; flex:none; }
+ .provider-chip .ic { width:16px; height:16px; flex:none; }
+ .provider-chip .ic svg { width:16px; height:16px; }
+ .provider-chip .pinned { width:13px; height:13px; margin-left:1px; color:var(--acc); }
 .provider-chip.on { color: var(--fg); border-color: var(--acc); background: color-mix(in srgb,var(--acc) 12%,var(--bg2)); }
 .provider-refresh { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; border: 1px solid color-mix(in srgb,var(--acc) 42%,var(--line)); border-radius: 999px; padding: 7px 11px; background: color-mix(in srgb,var(--acc) 10%,var(--bg2)); color: var(--fg); font-size: 12px; white-space: nowrap; transition: background .16s, opacity .16s, transform .16s; }
 .provider-refresh:active { transform: scale(.97); }
