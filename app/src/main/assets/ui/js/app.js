@@ -67,6 +67,7 @@ function build(){
   O.termInit(SP.term);
   O.changesInit(SP.changes);
   O.openFileManager=O.openFileManager||(dir=>{O.setTab('files');if(O.toast)O.toast(O.tr('Downloads: ','Загрузки: ')+(dir||'/sdcard/Download'),2600)});
+  installNavigationGestures(app);
 
   addEventListener('resize',O.debounce(layout,100));
   ['open','session','sessions','status','msg','vcs','dir','meta','diff'].forEach(e=>bus.on(e,O.debounce(updateTop,120)));
@@ -74,6 +75,28 @@ function build(){
   bus.on('statuspanel',refreshStatus);
   layout();
   updateTop();
+}
+
+function installNavigationGestures(app){
+  if(app._navGestures)return; app._navGestures=true;
+  const tabs=['chat','files','term','changes','browser'];
+  let sx=0,sy=0,st=0,tracking=false;
+  const ignored=e=>e.target.closest('input,textarea,button,a,[contenteditable="true"],.sheet,.sh-root,.graph-board,.xterm');
+  app.addEventListener('touchstart',e=>{
+    const t=e.touches[0]; if(!t||ignored(e))return;
+    sx=t.clientX;sy=t.clientY;st=Date.now();tracking=true;
+  },{passive:true});
+  app.addEventListener('touchend',e=>{
+    if(!tracking)return; tracking=false;
+    const t=e.changedTouches[0];if(!t)return;
+    const dx=t.clientX-sx,dy=t.clientY-sy,dt=Date.now()-st;
+    if(dt>850||Math.abs(dx)<68||Math.abs(dx)<Math.abs(dy)*1.45)return;
+    if(sx<30&&dx>0){O.openSessions();return}
+    if(sx>innerWidth-30&&dx<0){if(O.back())return;O.openSessions();return}
+    const current=O.getTab(),i=tabs.indexOf(current);if(i<0)return;
+    const next=dx<0?tabs[Math.min(tabs.length-1,i+1)]:tabs[Math.max(0,i-1)];
+    if(next&&next!==current){O.playSfx&&O.playSfx('tab');O.setTab(next)}
+  },{passive:true});
 }
 
 function openTab(id){

@@ -57,8 +57,11 @@ object Notifier {
         }
     }
 
-    private fun open(c: Context) = PendingIntent.getActivity(
-        c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    private fun open(c: Context, sessionId: String = "") = PendingIntent.getActivity(
+        c, if (sessionId.isEmpty()) 0 else sessionId.hashCode(),
+        Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("widget_action", "open_chat")
+            .putExtra("widget_session", sessionId),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
@@ -92,7 +95,7 @@ object Notifier {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setProgress(total, done, false)
-            .setContentIntent(open(c))
+            .setContentIntent(open(c, sessionId))
         try { NotificationManagerCompat.from(c).notify(9, b.build()) } catch (_: SecurityException) {}
     }
 
@@ -121,9 +124,10 @@ object Notifier {
             .setContentTitle(shownTitle)
             .setContentText(text)
             .setAutoCancel(true)
-            .setContentIntent(open(c))
-        if (kind == ACTION || kind == DONE || kind == QUOTA || kind == IP_ROTATE) {
-            b.addAction(0, "Открыть", open(c))
+            .setContentIntent(open(c, sessionId))
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+        if (sessionId.isNotEmpty() || kind == ACTION || kind == DONE || kind == QUOTA || kind == IP_ROTATE) {
+            b.addAction(0, "Открыть", open(c, sessionId))
         }
         try { NotificationManagerCompat.from(c).notify(id, b.build()) } catch (_: SecurityException) {}
     }

@@ -12,6 +12,12 @@ O.dispatchAction=async function(act,target,data){
     case 'models': return O.openModels();
     case 'local_models': return O.openLocalModels();
     case 'voices': return O.openVoiceSettings();
+    case 'open_chat':
+      O.setTab('chat');
+      if(data&&data.session){
+        try{await O.openSession(data.session)}catch(e){O.toast(e.message)}
+      }
+      break;
     case'new_chat':
       try{
         const r=await O.api('POST','/session',{});

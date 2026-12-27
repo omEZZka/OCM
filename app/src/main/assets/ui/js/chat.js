@@ -252,7 +252,7 @@ function fillPart(el,p,m,fresh){
     if(m.info.role==='user'){el.className='part p-user';if(el._t!==p.text){el._t=p.text;O.renderUserText(el,p.text)}}
     else{el.className='part p-text';const lm=O.visibleMsgs(S.sid).slice(-1)[0];el._anim=busy()&&lm&&lm.info.id===m.info.id;if(fresh)render(el);else sched(p.id,()=>render(el))}break;
   case'reasoning':{el.className='part think';
-    if(!el._d){el._d=h('details',null,h('summary',null,'Размышления'),h('div',{class:'p-text'}));el.append(el._d)}
+    if(!el._d){el._d=h('div',{class:'think-body'},h('b',null,O.tr('Thinking','Размышления')),h('div',{class:'p-text'}));el.append(el._d)}
     const b=el._d.lastChild;if(fresh)renderR(el,b);else sched(p.id,()=>renderR(el,b));break}
   case'tool':{const st=p.state||{};if(st.status==='running'&&p.tool==='bash'&&!el._auto){el._auto=1;open.add(p.id)}else if(st.status!=='running'&&el._auto===1){el._auto=2;open.delete(p.id)}
     if(fresh)fillTool(el,p);else sched(p.id,()=>fillTool(el,el._p));break}
@@ -650,12 +650,15 @@ function extractToolMedia(p){
 }
 function fillTool(el,p){
   el._p=p;el.textContent='';
+  const st=p.state||{},m=toolMeta(p),run=st.status==='running'||st.status==='pending';
+  el.className='part tool '+(st.status||'pending');
+  const head=h('div',{class:'tool-h',role:'button'},O.icon(m.ic),h('span',{class:'t'},m.t),h('span',{class:'sub grow'},m.s||''),run?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok'));
+  el.append(head);
+  const body=toolBody(p);
+  if(body&&body.childNodes.length)el.append(h('div',{class:'tool-b'},body));
   const media=extractToolMedia(p);
-  if(!media.length){el.className='part tool-hidden';return}
-  el.className='part tool-media';
-  const box=h('div',{class:'tool-media-box'});
-  media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));
-  el.append(box)}
+  if(media.length){const box=h('div',{class:'tool-media-box'});media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));el.append(box)}
+}
 function fillToolLegacy(el,p){const st=p.state||{},m=toolMeta(p),isOpen=S.opts.details&&open.has(p.id);
   el.className='part tool '+(st.status||'pending')+(isOpen?' open':'');el.textContent='';el._p=p;
   const stat=st.status==='running'||st.status==='pending'?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok');

@@ -1758,6 +1758,11 @@ a:hover {
 .tool.open .tool-b { display: block; }
 .tool.open .tool-h .chev { transform: rotate(90deg); }
 .tool-h .chev { transition: transform 0.15s; }
+.part.tool .tool-b { display: block; }
+.think-body { padding: 8px 12px 10px; border-left: 2px solid var(--acc); color: var(--mut); }
+.think-body > b { display: block; margin-bottom: 4px; color: var(--fg); font-size: 12px; }
+.liry-tap .liry-ring { animation: liryTap .52s cubic-bezier(.2,.8,.2,1); }
+@keyframes liryTap { 0% { transform: scale(1); } 35% { transform: scale(1.09) rotate(-3deg); } 70% { transform: scale(.97) rotate(2deg); } 100% { transform: scale(1) rotate(0); } }
 .tool.error { border-color: var(--err); }
 .term-pre, .code-pre {
   margin: 0;

@@ -373,7 +373,11 @@ function build() {
   root.dataset.state = 'idle';
   root.setAttribute('role', 'img');
   root.setAttribute('aria-label', 'Liry');
-  root.addEventListener('click', function () { openDetails(); });
+  // Маскот — это живая кнопка анимации. Подробности шага открываются из строки
+  // статуса в чате, поэтому обычное нажатие не уводит пользователя в отдельное окно.
+  root.addEventListener('click', function () {
+    if (typeof O.liryAnimate === 'function') O.liryAnimate();
+  });
   var ring = el('div', 'liry-ring');
   var inner = el('div', 'liry-inner');
   var poster = el('img', 'liry-layer liry-poster');
@@ -405,6 +409,17 @@ function build() {
   root.appendChild(pillEl);
   return root;
 }
+
+O.liryAnimate = function () {
+  if (!root || !root.isConnected) return;
+  var state = root.dataset.state || 'idle';
+  var art = state === 'thinking' ? 'thinking' : state === 'done' ? 'done' : state === 'error' ? 'error' : 'working';
+  showMedia({ kind: 'art', name: art, nonce: Date.now() });
+  root.classList.remove('liry-tap');
+  void root.offsetWidth;
+  root.classList.add('liry-tap');
+  setTimeout(function () { if (root) root.classList.remove('liry-tap'); }, 520);
+};
 
 function still() { return typeof O !== 'undefined' && O.S && O.S.opts && O.S.opts.anim === false; }
 /* Клипы отдаём плееру как blob: сервер ресурсов Android не умеет перемотку, и зацикленный клип замирал на последнем кадре. */
