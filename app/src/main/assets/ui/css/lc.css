@@ -153,6 +153,7 @@ html[data-anim="off"] .w{animation:none;opacity:1;filter:none;transform:none}
 /* серая строка статуса под ответом */
 .st-line{align-self:flex-start;display:flex;align-items:center;gap:8px;margin:6px 0 0 0;font-size:13px;color:var(--lc-m);cursor:pointer;-webkit-tap-highlight-color:transparent;min-height:22px}
 .response-metrics{align-self:flex-start;margin:5px 0 0;padding:0 2px;color:var(--lc-m);font-size:10.5px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.top-right-wrap{position:relative;display:flex;flex-direction:column;align-items:flex-end;min-width:0}.top-right-wrap>.top-right-pill{z-index:1}.top-session-chips{position:absolute;right:0;top:48px;display:flex;align-items:center;gap:5px;white-space:nowrap}.top-session-chips .session-token-chip,.top-session-chips .session-voice-chip{height:27px;min-height:27px;padding:0 8px;font-size:10.5px;border:0;border-radius:999px;background:var(--lc-ch);color:var(--lc-m)}.top-session-chips .session-voice-chip{width:27px;min-width:27px;padding:0;display:grid;place-items:center}.top-session-chips .session-voice-chip .ic{width:14px;height:14px}
 .st-dot{width:6px;height:6px;border-radius:50%;background:var(--lc-m);display:block;flex:none}
 .st-t{font-weight:500}
 .st-d{font-family:var(--lc-mono);font-size:12px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

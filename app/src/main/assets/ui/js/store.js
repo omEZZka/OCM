@@ -529,8 +529,8 @@ O.setDir=async(dir)=>{
 // Как провайдер называется в интерфейсе (id остаются техническими)
 O.provLabel=(id,name)=>({opencode:'Бесплатные','liry-cloud':'Liry Cloud','liry-device':'На телефоне'}[id]||name||id);
 O.sessionTitle=s=>s?(s.title&&!/^(New session|Child session|Новая сессия) - /.test(s.title)?s.title:'Новая сессия'):'Liry Code';
-O.contextUsage=sid=>{const l=O.visibleMsgs(sid);for(let i=l.length-1;i>=0;i--){const x=l[i].info;if(x.role==='assistant'&&x.tokens&&(x.tokens.input||x.tokens.output)){
-   const t=x.tokens,tot=(t.input||0)+(t.output||0)+(t.reasoning||0)+((t.cache&&t.cache.read)||0)+((t.cache&&t.cache.write)||0);
+ O.contextUsage=sid=>{const l=O.visibleMsgs(sid);for(let i=l.length-1;i>=0;i--){const x=l[i].info;if(x.role==='assistant'&&x.tokens&&(x.tokens.input||x.tokens.output)){
+    const t=x.tokens,tot=(t.input||0)+((t.cache&&t.cache.read)||0)+((t.cache&&t.cache.write)||0)+(t.output||0);
    const mi=O.modelInfo(x.providerID,x.modelID),lim=mi&&mi.limit&&mi.limit.context;return{tot,lim:lim||null,pct:lim?Math.round(tot*100/lim):null}}}return null};
 O.replyPermission=async(p,r)=>{
   const tries=[()=>api('POST','/permission/'+p.id+'/reply',{reply:r}),()=>api('POST','/session/'+p.sessionID+'/permissions/'+p.id,{response:r}),()=>api('POST','/api/session/'+p.sessionID+'/permission/'+p.id+'/reply',{reply:r})];

@@ -160,10 +160,7 @@ function watchFinger(el){
   el.addEventListener('touchend',end,{passive:true});el.addEventListener('touchcancel',end,{passive:true});
   el.addEventListener('wheel',e=>{if(e.deltaY<0)stick=false},{passive:true})}
 let scrollFrame=0;
-const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!stick||touching)return;msgsEl.scrollTop=msgsEl.scrollHeight;lastTop=msgsEl.scrollTop;jumpEl.classList.add('hide');if(O.syncMsgFade)O.syncMsgFade();
-  // Streaming Markdown/tools can change height after this frame (images, code layout,
-  // delayed render). Re-pin while following; a manual upward scroll disables stick.
-  requestAnimationFrame(()=>{if(stick&&!touching){msgsEl.scrollTop=msgsEl.scrollHeight;lastTop=msgsEl.scrollTop;if(O.syncMsgFade)O.syncMsgFade()}})})};
+const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!stick||touching)return;msgsEl.scrollTop=msgsEl.scrollHeight;lastTop=msgsEl.scrollTop;jumpEl.classList.add('hide');if(O.syncMsgFade)O.syncMsgFade()})};
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
 
 let shownSid=null;
@@ -461,7 +458,7 @@ function renderR(el,b){const p=el._p;const t=p.text||p.reasoning||p.thinking||''
   el.classList.toggle('thinking',run);
   if(el._d&&el._d.firstChild)el._d.firstChild.textContent=run?O.tr('Thinking…','Думает…'):O.tr('Reasoning','Размышления');
   if(b._t===t)return;b._t=t;O.mdInto(b,t)}
-function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{timers.delete(id);fn();if(stick)scrollEnd()},32))}
+function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{timers.delete(id);fn();if(stick)scrollEnd()},48))}
 
 function metaUpdate(el,m){
   const meta=el.lastChild;const i=m.info;meta.textContent='';
@@ -584,7 +581,7 @@ function updateResponseMetrics(el,m){
   const rate=elapsed>0?out/elapsed:null;
   const actualStamp=end>0?end:(start>0?start:0);
   const actual=actualStamp?new Date(actualStamp).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-  const parts=['Токены ответа: '+out, 'Среднее: '+(rate!=null?rate.toFixed(1)+' ток/с':'— ток/с'), 'Время ответа: '+(elapsed!=null?elapsed.toFixed(1)+' с':'— с'), 'Время: '+actual];
+  const parts=[String(out), rate!=null?rate.toFixed(1):'0', elapsed!=null?elapsed.toFixed(1):'0', actual];
   if(!row){row=h('div',{class:'response-metrics'});body.append(row)}
   row.textContent=parts.join(' | ');
 }

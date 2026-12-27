@@ -21,12 +21,12 @@ function build(){
   // Шапка: стеклянные капсулы — меню слева, Лира по центру (liry.js), голос+ещё справа.
   T.menu=h('button',{class:'top-menu-btn','aria-label':O.tr('Menu','Меню'),onclick:()=>O.openSessions()},O.icon('menu'));
   T.tokens=h('button',{class:'session-token-chip',title:O.tr('Session tokens','Токены сессии'),onclick:()=>O.openTokensModal()});
-  const topLeft=h('div',{class:'top-left-box'},T.menu,T.tokens);
+  const topLeft=h('div',{class:'top-left-box'},T.menu);
   // скрытый слот для совместимости: liry.js ищет .top-status-btn
   T.status=h('span',{class:'top-status-btn',style:{display:'none'},'aria-hidden':'true'});
   T.voice=h('button',{class:'pill-ibtn','aria-label':O.tr('Voice mode','Голосовой режим'),title:O.tr('Voice mode','Голосовой режим'),onclick:()=>O.openVoiceChat&&O.openVoiceChat()},O.icon('wave'));
   T.more=h('button',{class:'pill-ibtn','aria-label':O.tr('More','Ещё'),title:O.tr('More','Ещё'),onclick:openMore},O.icon('dots'));
-  const topRight=h('div',{class:'top-right-pill'},T.voice,h('span',{class:'pill-sep'}),T.more);
+  const topRight=h('div',{class:'top-right-wrap'},h('div',{class:'top-right-pill'},T.more),h('div',{class:'top-session-chips'},T.tokens,T.voice));
   const top=h('div',{id:'top',class:'liry-top'},topLeft,h('div',{class:'liry-slot','aria-hidden':'true'}),topRight);
 
   T.banner=h('div',{id:'banner',class:'hide'});
@@ -246,7 +246,7 @@ function updateTop(){
     const badge=B.tabs.chat.querySelector('.tab-badge');
     if(badge)badge.classList.toggle('show',unreadHere);
   }
-  if(T.tokens){const t=O.calcSessionTokens(S.sid);T.tokens.textContent=O.fmtK(t.total)+' tok';T.tokens.classList.toggle('empty',!t.total)}
+  if(T.tokens){const u=O.contextUsage(S.sid),n=u&&u.tot||0;T.tokens.textContent=O.fmtK(n)+' tok';T.tokens.classList.toggle('empty',!n);T.voice.classList.toggle('session-voice-chip',true)}
 }
 
 // если сервер долго не поднимается или упал с ошибкой, показываем это прямо в чате: журнал и перезапуск

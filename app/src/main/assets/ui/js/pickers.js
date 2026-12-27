@@ -44,24 +44,16 @@ O.openSessions=()=>{
   const tabIt=(id,ic,label)=>item(ic,label,()=>O.setTab&&O.setTab(id));
   const scroll=h('div',{class:'lcd-scroll'},
     h('div',{class:'lcd-brand'},'Liry'),childList,
-    h('div',{class:'lcd-h'},O.tr('Workspace','Рабочая область')),
     O.openMemory?item('memory',O.tr('Memory','Память'),()=>O.openMemory()):null,
     O.openArcade?item('play',O.tr('Mini games','Мини игры'),()=>O.openArcade()):null,
     h('button',{class:'lcd-it lcd-pj',onclick:()=>{s.close();O.openProjects()}},O.icon('folder'),h('span',{class:'lcd-t'},O.tr('Projects','Проекты'))),
     item('gear',O.tr('Settings','Настройки'),()=>O.openSettings()),
     item('plug',O.tr('Connectors','Коннекторы'),()=>O.openConnectors&&O.openConnectors()),
-    tabIt('files','folder',O.tr('Files','Файлы')),
-    tabIt('term','terminal',O.tr('Terminal','Терминал')),
+    item('folder',O.tr('Files','Файлы'),()=>O.setTab&&O.setTab('files')),
+    item('terminal',O.tr('Terminal','Терминал'),()=>O.setTab&&O.setTab('term')),
     h('div',{class:'lcd-sep'}),
     h('div',{class:'lcd-h'},O.tr('Sessions','Сессии')),
-    tabIt('chat','chat',O.tr('Main chat','Главный чат')),
-    O.openTokenCenter?item('cpu',O.tr('Tokens and usage','Токены и расход'),()=>O.openTokenCenter()):null,
-    O.openTokensModal?item('list',O.tr('Current session tokens','Токены текущего чата'),()=>O.openTokensModal()):null,
-    O.openTeam?item('bot',O.tr('Subagent team','Команда субагентов'),()=>O.openTeam()):null,
-    tabIt('changes','branch',O.tr('Changes','Изменения')),
-    h('div',{class:'lcd-sep'}),
-    h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Chats','Чаты')),
-     list);
+    list);
   const foot=h('div',{class:'lcd-foot'},gear,srch,plus);
   const app=O.$('#app');
   s=O.sheet('',h('div',{class:'lcd'},scroll,pc,foot),{drawer:true,bare:true,onClose:()=>app.classList.remove('pushed')});
