@@ -98,7 +98,8 @@ O.chatInit=root=>{
   bus.on('open',()=>{game?.remove();game=null;syncGame()});
   bus.on('perm',renderDock);bus.on('todo',sid=>{if(sid===S.sid)renderTodos()});
   bus.on('session',()=>{const k=revisionKey();if(k!==revKey)renderAll();else renderRevert()});
-  bus.on('sessions',()=>{renderRevert()});
+  bus.on('sessions',()=>{renderRevert();const hub=msgsEl&&msgsEl.querySelector('.empty.hub');if(hub)renderHubChildren(hub)});
+  bus.on('session',()=>{const hub=msgsEl&&msgsEl.querySelector('.empty.hub');if(hub)renderHubChildren(hub)});
   let lastAct=Date.now(),stuckEl=null;
   const clearStuck=()=>{if(stuckEl){stuckEl.remove();stuckEl=null}};
   ['msg','part','status','perm','todo','session','sessions','meta'].forEach(n=>bus.on(n,()=>{lastAct=Date.now();clearStuck()}));
@@ -159,7 +160,10 @@ function watchFinger(el){
   el.addEventListener('touchend',end,{passive:true});el.addEventListener('touchcancel',end,{passive:true});
   el.addEventListener('wheel',e=>{if(e.deltaY<0)stick=false},{passive:true})}
 let scrollFrame=0;
-const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!stick||touching)return;msgsEl.scrollTop=msgsEl.scrollHeight;jumpEl.classList.add('hide');if(O.syncMsgFade)O.syncMsgFade()})};
+const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!stick||touching)return;msgsEl.scrollTop=msgsEl.scrollHeight;lastTop=msgsEl.scrollTop;jumpEl.classList.add('hide');if(O.syncMsgFade)O.syncMsgFade();
+  // Streaming Markdown/tools can change height after this frame (images, code layout,
+  // delayed render). Re-pin while following; a manual upward scroll disables stick.
+  requestAnimationFrame(()=>{if(stick&&!touching){msgsEl.scrollTop=msgsEl.scrollHeight;lastTop=msgsEl.scrollTop;if(O.syncMsgFade)O.syncMsgFade()}})})};
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
 
 let shownSid=null;
@@ -181,10 +185,28 @@ function showEmpty(){
   const cards=IDEAS.slice(0,4).map((idea,i)=>{
     const card=h('button',{class:'hub-card',style:{animationDelay:(80+i*60)+'ms'},onclick:()=>put(card._idea[3]+'')});
     paintIdea(card,idea);return card});
-  msgsEl.append(h('div',{class:'empty hub'},
+  const hub=h('div',{class:'empty hub'},
     h('div',{class:'hub-hello'},h('div',{class:'hub-title'},hello+name),h('div',{class:'hub-sub'},O.tr('What shall we build?','Что сделаем?'))),
-    h('div',{class:'hub-grid'},cards)));
+    h('div',{class:'hub-grid'},cards));
+  msgsEl.append(hub);
+  renderHubChildren(hub);
   rotateIdeas(cards)}
+function renderHubChildren(hub){
+  if(!hub||!hub.isConnected)return;
+  const old=hub.querySelector('.hub-children');if(old)old.remove();
+  const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid);
+  if(!children.length)return;
+  const poster=(window.OCM_LIRY_ASSETS&&window.OCM_LIRY_ASSETS.poster)||'';
+  const list=h('div',{class:'hub-children'},h('div',{class:'hub-child-label'},O.tr('Subagent sessions','Сессии субагентов')));
+  children.sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0)).forEach(x=>{
+    const model=x.model&&x.model.modelID||x.modelID||x.agent||O.tr('Subagent','Субагент');
+    list.append(h('button',{class:'hub-child',onclick:()=>openChild(x.id)},
+      poster?h('img',{class:'hub-child-ava',src:poster,alt:'',draggable:false}):h('span',{class:'hub-child-ava'},O.icon('bot')),
+      h('span',{class:'hub-child-info'},h('b',null,x.title||x.name||O.tr('Subagent session','Сессия субагента')),h('span',null,model)),
+      O.icon('chevR','chev')));
+  });
+  const grid=hub.querySelector('.hub-grid');hub.insertBefore(list,grid||null);
+}
 // идеи проектов на главном: раз в 15 секунд карточки мигают и предлагают другое
 const IDEAS=[
   ['plus','Новый проект','С идеи','Создай новый проект: '],
@@ -250,11 +272,13 @@ function syncParts(el,m){
   updateStatusLine(el,m);O.reactPaint&&O.reactPaint(el,m)}
 function collapseToolStack(body,m){
   if(!body||m.info.role!=='assistant')return;
+  const wasExpanded=body._toolStackExpanded===true;
   const tools=[...body.children].filter(x=>x.classList.contains('part')&&(x.classList.contains('tool')||x.classList.contains('think')||x._p&&['agent','file','patch','retry','compaction'].includes(x._p.type)));
   const old=body.querySelector(':scope > .tool-stack');if(old)old.remove();
   if(!tools.length)return;
-  const all=tools.length,expanded=body._toolStackExpanded===true;
-  const stack=h('div',{class:'tool-stack'+(expanded?' expanded':'')}),summary=h('button',{class:'tool-stack-head',onclick:()=>{body._toolStackExpanded=!stack.classList.contains('expanded');stack.classList.toggle('expanded',body._toolStackExpanded)}},O.icon('terminal'),h('span',{class:'grow'},O.tr('Agent actions','Действия агента')+' · '+all),h('span',{class:'tool-stack-state'},tools.some(x=>x.classList.contains('running'))?h('span',{class:'spin'}):O.icon('check','ok')),O.icon('chevR','chev'));
+  const all=tools.length,expanded=wasExpanded,running=tools.filter(x=>x.classList.contains('running')||x.classList.contains('pending')).length,errors=tools.filter(x=>x.classList.contains('error')).length,done=tools.filter(x=>x.classList.contains('done')||x.classList.contains('completed')).length;
+  const state=running?('В работе · '+running):errors?('Ошибок · '+errors):done?('Готово · '+done):'Действия';
+  const stack=h('div',{class:'tool-stack'+(expanded?' expanded':'')+(errors?' has-error':'')+(running?' is-running':'')}),summary=h('button',{class:'tool-stack-head',onclick:()=>{body._toolStackExpanded=!stack.classList.contains('expanded');stack.classList.toggle('expanded',body._toolStackExpanded)}},O.icon('terminal'),h('span',{class:'grow'},O.tr('Agent actions','Действия агента')+' · '+all),h('span',{class:'tool-stack-state'+(errors?' err':running?' active':' ok')},running?h('span',{class:'spin'}):O.icon(errors?'alert':'check')),h('span',{class:'stack-state-text'},state),O.icon('chevR','chev'));
   const list=h('div',{class:'tool-stack-list'});
   for(const t of tools){t.classList.add('tool-stack-action');list.append(t)}
   stack.append(summary,list);
@@ -548,7 +572,22 @@ function updateStatusLine(el,m){
     // st-line всегда последний в теле сообщения
     if(body.lastChild!==st){body.append(st)}
     st.style.setProperty('--blink-at',-(performance.now()%BLINK)+'ms')}
-  turn.msgs.forEach(x=>{const e=msgEls.get(x.info.id);if(e)markEmpty(e)})}
+  turn.msgs.forEach(x=>{const e=msgEls.get(x.info.id);if(e)markEmpty(e)});
+  updateResponseMetrics(el,lastM)}
+function updateResponseMetrics(el,m){
+  if(!el||!m||m.info.role!=='assistant')return;
+  const body=el.firstChild,i=m.info,t=i.tokens||{},out=Number(t.output)||0;
+  let row=body.querySelector(':scope>.response-metrics');
+  if(!out){if(row)row.remove();return}
+  const start=Number(i.time&&i.time.created),end=Number(i.time&&i.time.completed);
+  const elapsed=start>0&&end>=start?(end-start)/1000:null;
+  const rate=elapsed>0?out/elapsed:null;
+  const actualStamp=end>0?end:(start>0?start:0);
+  const actual=actualStamp?new Date(actualStamp).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+  const parts=['Токены ответа: '+out, 'Среднее: '+(rate!=null?rate.toFixed(1)+' ток/с':'— ток/с'), 'Время ответа: '+(elapsed!=null?elapsed.toFixed(1)+' с':'— с'), 'Время: '+actual];
+  if(!row){row=h('div',{class:'response-metrics'});body.append(row)}
+  row.textContent=parts.join(' | ');
+}
 // Шаг без видимого содержимого не должен занимать место в ленте.
 function markEmpty(el){
   const vis=[...el.firstChild.children].some(c=>!c.classList.contains('tool-hidden')&&!c.classList.contains('think'));
@@ -1219,7 +1258,7 @@ async function onSend(opts){
     if(queuedFollowup){q.text=queuedFollowup.text+'\n\n'+q.text;q.atts=queuedFollowup.atts.concat(q.atts);q.paths=queuedFollowup.paths.concat(q.paths)}
     queuedFollowup=q;clear();updateSend();
     api('POST','/session/'+S.sid+'/abort',{}).catch(()=>{});
-    O.toast('Останавливаю текущий шаг и передаю новое сообщение Лири',1800);return true;
+    O.toast('Сообщение поставлено следующим. Останавливаю текущий шаг, затем передам его Лири.',2200);return true;
   }
   if(!busy()&&!ta.value.trim()&&!atts.length&&!pathAtts.length){
     const box=O.$('#composer .cbox');

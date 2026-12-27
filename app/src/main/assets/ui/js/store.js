@@ -210,7 +210,7 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   switch(ev.type){
   case'server.connected':S.up=true;bus.emit('conn');break;
   case'session.created':case'session.updated':{const i=p.info;if(!i)break;
-    if(i.parentID){(S.childSessions=S.childSessions||{})[i.id]=i;break}
+    if(i.parentID){(S.childSessions=S.childSessions||{})[i.id]=i;bus.emit('sessions');if(i.parentID===S.sid)bus.emit('session');break}
     const k=S.sessions.findIndex(x=>x.id===i.id);if(k>=0)S.sessions[k]=i;else S.sessions.unshift(i);
     S.sessions.sort((a,b)=>b.time.updated-a.time.updated);bus.emit('sessions');if(i.id===S.sid)bus.emit('session');break}
   case'session.deleted':{const did=p.info&&p.info.id;S.sessions=S.sessions.filter(x=>x.id!==did);if(did&&S.unread&&S.unread[did]){delete S.unread[did];O.store.set('session_unread',S.unread)}bus.emit('sessions');if(did===S.sid){S.sid=null;bus.emit('open',null)}break}
@@ -254,7 +254,19 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
     if(m.info&&m.info.role==='assistant')O.markSessionUnread(p.sessionID,m.info.id);
     bus.emit('part',p.sessionID,m,pt);break}
   case'message.part.removed':{const m=O.msgs(p.sessionID).idx.get(p.messageID);if(m){m.parts=m.parts.filter(x=>x.id!==p.partID);bus.emit('part-removed',p.sessionID,m,p.partID)}break}
-  case'permission.updated':case'permission.asked':{const q=normPerm(p);if(!S.perms.some(x=>x.id===q.id))S.perms.push(q);bus.emit('perm');break}
+  case'permission.updated':case'permission.asked':{
+    const q=normPerm(p);
+    if(O.store.get('allowAllPermissions',false)&&isCommandPermission(q)){
+      if(!S.autoAllowPending)S.autoAllowPending=new Set();
+      if(!S.autoAllowPending.has(q.id)){
+        S.autoAllowPending.add(q.id);
+        O.replyPermission(q,'always').catch(()=>{
+          if(!S.perms.some(x=>x.id===q.id))S.perms.push(q);
+          bus.emit('perm');
+        }).finally(()=>S.autoAllowPending.delete(q.id));
+      }
+    }else if(!S.perms.some(x=>x.id===q.id))S.perms.push(q);
+    bus.emit('perm');break}
   case'permission.replied':{const id=p.permissionID||p.requestID||p.id;S.perms=S.perms.filter(x=>x.id!==id);bus.emit('perm');break}
   case'question.asked':{if(!S.questions.some(x=>x.id===p.id))S.questions.push(p);bus.emit('perm');break}
   case'question.replied':case'question.rejected':{const id=p.requestID||p.id;S.questions=S.questions.filter(x=>x.id!==id);bus.emit('perm');break}
@@ -264,6 +276,7 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   case'mcp.tools.changed':case'lsp.updated':bus.emit('statuspanel');break;
   case'pty.exited':case'pty.deleted':bus.emit('pty',p);break}};
 const normPerm=p=>({id:p.id,sessionID:p.sessionID,title:p.title||p.permission||p.type||'Разрешение',patterns:[].concat(p.patterns||p.pattern||[]),metadata:p.metadata||{},tool:p.tool,raw:p});
+const isCommandPermission=p=>/^(?:bash|shell|command)$/i.test(String(p&&((p.raw&&p.raw.permission)||p.permission||p.tool||p.title)||''));
 
 // Brief SSE drops (app frozen in background for a second) must not flash the reconnect banner:
 // delay it, cancel when the stream comes back.
@@ -522,7 +535,16 @@ O.contextUsage=sid=>{const l=O.visibleMsgs(sid);for(let i=l.length-1;i>=0;i--){c
 O.replyPermission=async(p,r)=>{
   const tries=[()=>api('POST','/permission/'+p.id+'/reply',{reply:r}),()=>api('POST','/session/'+p.sessionID+'/permissions/'+p.id,{response:r}),()=>api('POST','/api/session/'+p.sessionID+'/permission/'+p.id+'/reply',{reply:r})];
   for(const t of tries){try{await t();S.perms=S.perms.filter(x=>x.id!==p.id);bus.emit('perm');return}catch(e){if(e.status!==404&&e.status!==405&&e.status!==400)throw e}}
-  throw new Error('Ответ на разрешение не поддерживается этой версией сервера')};
+   throw new Error('Ответ на разрешение не поддерживается этой версией сервера')};
+ O.allowPendingPermissions=()=>{
+   if(!O.store.get('allowAllPermissions',false))return;
+   if(!S.autoAllowPending)S.autoAllowPending=new Set();
+   S.perms.slice().filter(isCommandPermission).forEach(p=>{
+     if(S.autoAllowPending.has(p.id))return;
+     S.autoAllowPending.add(p.id);
+     O.replyPermission(p,'always').catch(e=>{O.toast(e.message);bus.emit('perm')}).finally(()=>S.autoAllowPending.delete(p.id));
+   });
+ };
 O.saveSessionMsgs=saveMsgs;
 O.resolveMediaUrl=raw=>{
   const s=String(raw||'').trim();

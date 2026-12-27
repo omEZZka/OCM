@@ -159,6 +159,7 @@ O.openLirySettings=()=>{
   const b=h('div'),card=h('div',{class:'settings-card'});
   card.append(
     O.toggleRow('check',O.tr('Self-check','Самопроверка'),O.tr('Liry tests her work and fixes bugs','Лири тестирует свою работу, чинит баги и дорабатывает'),O.store.get('selfCheck',true),v=>O.store.set('selfCheck',v)),
+    O.toggleRow('terminal',O.tr('Allow all commands','Разрешить все команды'),O.tr('Automatically approve terminal and shell commands; file and other access requests remain protected','Автоматически разрешать команды в терминале и shell; запросы доступа к файлам и другим ресурсам останутся защищены'),O.store.get('allowAllPermissions',false),v=>{O.store.set('allowAllPermissions',v);if(v)O.allowPendingPermissions&&O.allowPendingPermissions()}),
     O.toggleRow('star',O.tr('Animations','Анимации интерфейса'),O.tr('Opening windows, text, transitions','Окна, текст, переходы'),S.opts.anim!==false,v=>{S.opts.anim=v;O.saveOpts();O.applyAppearance()}),
     O.toggleRow('wave',O.tr('Live background','Живой фон'),O.tr('Gray mass while the agent works','Серая масса, пока агент работает'),S.opts.aura!==false,v=>{S.opts.aura=v;O.saveOpts();O.applyAppearance()}),
     O.toggleRow('bulb',O.tr('Word reveal','Проявление слов'),O.tr('Words fade in as the answer streams','Слова плавно появляются в ответе'),S.opts.reveal!==false,v=>{S.opts.reveal=v;O.saveOpts()}));
@@ -1545,4 +1546,3 @@ setTimeout(()=>{try{O.syncAllCommunity()}catch(_){}},1000);
 
 
 })();
-

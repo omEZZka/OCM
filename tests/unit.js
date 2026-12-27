@@ -4,6 +4,31 @@ const UI = path.join(__dirname, '..', 'app/src/main/assets/ui/js');
 let n = 0;
 const ok = (name, fn) => { fn(); n++; console.log('ok  ' + name); };
 
+// Chess rules: legal opening moves, en passant, promotion, castling and mate detection.
+globalThis.window = { OCM: {} };
+require(path.join(UI, 'chess.js'));
+const CR = window.OCM.chessRules;
+ok('chess starts with 20 legal moves and rejects moves that expose the king', () => {
+  const b = CR.initial(), r = {wK:true,wQ:true,bK:true,bQ:true};
+  assert.strictEqual(CR.legal(b, true, r, null).length, 20);
+  const pinned = Array.from({length:8}, () => Array(8).fill(''));
+  pinned[7][4]='K'; pinned[6][4]='R'; pinned[0][4]='r'; pinned[0][0]='k';
+  assert(!CR.legal(pinned,true,{wK:false,wQ:false,bK:false,bQ:false},null).some(m=>m.x===4&&m.y===6&&m.tx===3));
+});
+ok('chess rejects king capture, supports all promotions and requires a rook to castle', () => {
+  const r={wK:true,wQ:true,bK:true,bQ:true},b=Array.from({length:8},()=>Array(8).fill(''));b[7][4]='K';b[0][4]='k';b[1][4]='R';
+  assert(!CR.legal(b,true,r,null).some(m=>m.tx===4&&m.ty===0));
+  const p=Array.from({length:8},()=>Array(8).fill(''));p[7][4]='K';p[0][4]='k';p[1][0]='P';
+  assert.deepStrictEqual(CR.legal(p,true,r,null).filter(m=>m.promo).map(m=>m.piece).sort(),['B','N','Q','R']);
+  assert(!CR.legal(p,true,r,null).some(m=>m.castle));
+});
+ok('chess special moves: en passant, promotion and castling', () => {
+  const b=Array.from({length:8},()=>Array(8).fill('')),r={wK:true,wQ:true,bK:true,bQ:true};
+  b[7][4]='K';b[0][4]='k';b[3][4]='P';b[3][3]='p';
+  const ep=CR.legal(b,true,r,[3,2]).find(m=>m.ep);assert(ep);CR.apply(b,ep);assert.strictEqual(b[2][3],'P');assert.strictEqual(b[3][3],'');
+  const p=Array.from({length:8},()=>Array(8).fill(''));p[7][4]='K';p[0][4]='k';p[1][0]='P';const prom=CR.legal(p,true,r,null).find(m=>m.promo);assert(prom);CR.apply(p,prom);assert.strictEqual(p[0][0],'Q');
+  const c=Array.from({length:8},()=>Array(8).fill(''));c[7][4]='K';c[7][7]='R';c[0][4]='k';const castle=CR.legal(c,true,r,null).find(m=>m.castle==='K');assert(castle);CR.apply(c,castle);assert.strictEqual(c[7][6],'K');assert.strictEqual(c[7][5],'R');
+});
 // 1. boot frames: right size, no junk, earth only uses white symbols and spaces
 globalThis.OCM = {};
 require(path.join(UI, 'earthdata.js'));

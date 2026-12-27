@@ -11,7 +11,19 @@
 @font-face{font-family:'JetBrains Mono';font-weight:600;font-display:swap;src:url(../fonts/jetbrains-mono-latin-600-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+2000-206F,U+2212}
 
 /* ---------- токены ---------- */
-.arcade{display:grid;gap:12px;padding:4px 0}.arcade-list{display:grid;gap:6px}.arcade-mascot{font-size:64px;text-align:center;padding:12px}.arcade-note{color:var(--muted,#85858b);font-size:14px;text-align:center;padding:8px}.arcade-board{display:block;width:min(100%,420px);aspect-ratio:1;margin:8px auto;border-radius:16px;background:var(--surface,#f4f4f4);touch-action:none}.arcade-letters{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}.arcade-cloud{text-align:center;font-size:52px;padding:8px}
+.arcade{display:grid;gap:12px;width:100%;max-width:560px;margin:0 auto;padding:4px 0;box-sizing:border-box}
+.chess-game{display:grid;justify-items:center;gap:8px;width:100%;padding:4px 0;box-sizing:border-box}.chess-board{width:min(100%,420px);border-radius:12px;touch-action:manipulation}.chess-controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;width:100%}.chess-status{min-height:1px}
+.tool-stack{border-radius:16px!important;background:var(--lc-g)!important;border-color:var(--lc-ln)!important;box-shadow:0 8px 22px rgba(0,0,0,.06)!important}.tool-stack-head{min-height:44px;padding:10px 13px!important;gap:10px!important;font-size:13px;font-weight:600}.tool-stack-state{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--lc-ch);color:var(--lc-ok)}.tool-stack-state.active{color:var(--lc-pr)}.tool-stack-state.err{color:var(--lc-no);background:color-mix(in srgb,var(--lc-no) 12%,transparent)}.tool-stack.has-error{border-color:color-mix(in srgb,var(--lc-no) 32%,var(--lc-ln))!important}.tool-stack-list{border-color:var(--lc-ln)!important}.tool-stack-list>.tool-stack-action{border-color:var(--lc-ln)!important}.msg.user .m-body{border-radius:22px 22px 7px 22px!important;padding:11px 16px!important;max-width:min(84%,620px)!important;background:var(--lc-user)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.1)!important}.msg.assistant .m-body{max-width:100%;min-width:0}.msg.assistant .p-text{overflow-wrap:anywhere}.msg{animation:lcMsgIn .2s var(--lc-ease) both}@keyframes lcMsgIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.msg{animation:none}}
+.chess-promo{display:flex;justify-content:center;gap:8px;padding:6px}.chess-promo .btn{font-size:26px;min-width:48px;min-height:48px}
+.arcade-list{display:grid;gap:6px}
+.arcade-mascot{font-size:clamp(42px,14vw,64px);text-align:center;padding:8px}
+.arcade-note{color:var(--muted,#85858b);font-size:14px;text-align:center;padding:8px;line-height:1.35}
+.arcade-board{display:block;width:min(100%,420px);height:auto;aspect-ratio:1;margin:8px auto;border-radius:16px;background:var(--surface,#f4f4f4);touch-action:none;box-sizing:border-box}
+.arcade-letters{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+.arcade-cloud{text-align:center;font-size:52px;padding:8px}
+html:root .sheet.full .sh-b:has(.arcade){overflow-y:auto;min-height:0;padding-left:max(12px,var(--sai-l));padding-right:max(12px,var(--sai-r));padding-bottom:max(24px,var(--sai-b))}
+html:root .sheet.full:has(.arcade){width:auto !important;max-width:none !important}
+@media (max-width:420px){.arcade{gap:8px}.arcade .btn.wide{width:100%}.arcade-note{font-size:13px}.arcade-board{margin:4px auto}}
 :root{
   --lc-font:'Onest',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
   --lc-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
@@ -140,6 +152,7 @@ html[data-anim="off"] .w{animation:none;opacity:1;filter:none;transform:none}
 
 /* серая строка статуса под ответом */
 .st-line{align-self:flex-start;display:flex;align-items:center;gap:8px;margin:6px 0 0 0;font-size:13px;color:var(--lc-m);cursor:pointer;-webkit-tap-highlight-color:transparent;min-height:22px}
+.response-metrics{align-self:flex-start;margin:5px 0 0;padding:0 2px;color:var(--lc-m);font-size:10.5px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .st-dot{width:6px;height:6px;border-radius:50%;background:var(--lc-m);display:block;flex:none}
 .st-t{font-weight:500}
 .st-d{font-family:var(--lc-mono);font-size:12px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

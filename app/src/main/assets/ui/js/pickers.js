@@ -17,6 +17,20 @@ O.openSessions=()=>{
     ava.append(h('img',{src,alt:'',draggable:false}))};
   drawAva();
   const nameEl=h('b',null,prof.name||'Liry');
+  const childList=h('div',{class:'lcd-children'});
+  const drawChildren=()=>{
+    childList.textContent='';
+    const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid);
+    if(!children.length){childList.classList.add('hide');return}
+    childList.classList.remove('hide');
+    children.sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0)).forEach(x=>{
+      const avatar=(window.OCM_LIRY_ASSETS&&window.OCM_LIRY_ASSETS.poster)||'';
+      childList.append(h('button',{class:'lcd-child',onclick:()=>{s.close();if(O.setTab)O.setTab('chat');O.openSession(x.id)}},
+        avatar?h('img',{src:avatar,alt:'',draggable:false}):O.icon('bot'),
+        h('span',{class:'lcd-child-text'},h('b',null,x.title||x.name||O.tr('Subagent session','Сессия субагента')),
+          h('span',null,x.model&&x.model.modelID||x.modelID||x.agent||O.tr('Subagent','Субагент')))));
+    });
+  };
   const isDark=()=>O.effectiveTheme()==='opencode';
   const gear=h('button',{class:'lcd-theme','aria-label':O.tr('Theme','Тема'),title:O.tr('Light or dark theme','Светлая или тёмная тема'),onclick:e=>{
     e.stopPropagation();O.setThemeTemp(isDark()?'light':'opencode');paintTheme(true)}});
@@ -29,24 +43,22 @@ O.openSessions=()=>{
   const item=(ic,label,fn,on)=>h('button',{class:'lcd-it'+(on?' on':''),onclick:()=>{s.close();fn()}},O.icon(ic),h('span',{class:'lcd-t'},label));
   const tabIt=(id,ic,label)=>item(ic,label,()=>O.setTab&&O.setTab(id));
   const scroll=h('div',{class:'lcd-scroll'},
-    h('div',{class:'lcd-brand'},'Liry'),
-    h('div',{class:'lcd-h'},O.tr('Tabs','Вкладки')),
-    tabIt('chat','chat',O.tr('Main chat','Главный чат')),
+    h('div',{class:'lcd-brand'},'Liry'),childList,
+    h('div',{class:'lcd-h'},O.tr('Workspace','Рабочая область')),
+    O.openMemory?item('memory',O.tr('Memory','Память'),()=>O.openMemory()):null,
+    O.openArcade?item('play',O.tr('Mini games','Мини игры'),()=>O.openArcade()):null,
+    h('button',{class:'lcd-it lcd-pj',onclick:()=>{s.close();O.openProjects()}},O.icon('folder'),h('span',{class:'lcd-t'},O.tr('Projects','Проекты'))),
+    item('gear',O.tr('Settings','Настройки'),()=>O.openSettings()),
+    item('plug',O.tr('Connectors','Коннекторы'),()=>O.openConnectors&&O.openConnectors()),
     tabIt('files','folder',O.tr('Files','Файлы')),
     tabIt('term','terminal',O.tr('Terminal','Терминал')),
-    tabIt('changes','branch',O.tr('Changes','Изменения')),
     h('div',{class:'lcd-sep'}),
-    h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Tools','Инструменты')),
-    O.openMemory?item('memory',O.tr('Memory','Память'),()=>O.openMemory()):null,
+    h('div',{class:'lcd-h'},O.tr('Sessions','Сессии')),
+    tabIt('chat','chat',O.tr('Main chat','Главный чат')),
     O.openTokenCenter?item('cpu',O.tr('Tokens and usage','Токены и расход'),()=>O.openTokenCenter()):null,
     O.openTokensModal?item('list',O.tr('Current session tokens','Токены текущего чата'),()=>O.openTokensModal()):null,
-    O.openArcade?item('play',O.tr('Games with Liry','Игры с Лири'),()=>O.openArcade()):null,
     O.openTeam?item('bot',O.tr('Subagent team','Команда субагентов'),()=>O.openTeam()):null,
-    h('div',{class:'lcd-sep'}),
-    h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Workspace','Рабочая область')),
-    h('button',{class:'lcd-it lcd-pj',onclick:()=>{s.close();O.openProjects()}},O.icon('folder'),h('span',{class:'lcd-t'},O.tr('Projects','Проекты'))),
-    item('plug',O.tr('Connectors','Коннекторы'),()=>O.openConnectors&&O.openConnectors()),
-    item('gear',O.tr('Settings','Настройки'),()=>O.openSettings()),
+    tabIt('changes','branch',O.tr('Changes','Изменения')),
     h('div',{class:'lcd-sep'}),
     h('div',{class:'lcd-section-title'},h('span',{class:'lcd-section-mark'}),O.tr('Chats','Чаты')),
      list);
@@ -63,6 +75,7 @@ O.openSessions=()=>{
   const GROUPS=[O.tr('TODAY','СЕГОДНЯ'),O.tr('YESTERDAY','ВЧЕРА'),O.tr('EARLIER','РАНЬШЕ')];
   function draw(){
     list.textContent='';
+    drawChildren();
     const f=q.value.trim().toLowerCase();
      const pins=pinned();
     const items=(S.sessions||[]).filter(x=>O.sessionTitle(x).toLowerCase().includes(f)).sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))||(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0));
@@ -93,7 +106,7 @@ O.openSessions=()=>{
     O.api('GET','/session/status').then(st=>{if(st&&typeof st==='object'){S.status={};for(const k in st)S.status[k]=st[k];if(s.root.isConnected)draw()}}).catch(()=>{});
   }
   const redraw=()=>{if(s.root.isConnected)draw()};
-  bus.on('sessions',redraw);bus.on('status',redraw);bus.on('open',redraw);
+  bus.on('sessions',redraw);bus.on('status',redraw);bus.on('open',()=>{draw();drawChildren()});bus.on('session',drawChildren);bus.on('perm',drawChildren);
 };
 O.openLeftMenu=O.openSessions;
 function sessActions(x){O.actions(O.sessionTitle(x),[

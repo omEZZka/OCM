@@ -83,16 +83,15 @@ function installNavigationGestures(app){
   let startTarget=null;
   app.addEventListener('pointerdown',e=>{
     if(e.pointerType==='mouse'||ignored(e))return;
+    if(e.target.closest('.lcd-scroll,.lcd-children'))return;
     sx=e.clientX;sy=e.clientY;st=Date.now();startTarget=e.target;tracking=true;
   },{passive:true});
   app.addEventListener('pointerup',e=>{
     if(!tracking)return;tracking=false;
-    if(startTarget!==e.target)return;
     const t=e;if(!t)return;
     const dx=t.clientX-sx,dy=t.clientY-sy,dt=Date.now()-st;
-    if(dt>850||Math.abs(dx)<68||Math.abs(dx)<Math.abs(dy)*1.45)return;
-    if(sx<30&&dx>0){O.openSessions();return}
-    if(sx>innerWidth-30&&dx<0){if(O.back())return;O.openSessions();return}
+    if(dt>850||Math.abs(dx)<48||Math.abs(dx)<Math.abs(dy)*1.35)return;
+    if(dx>0){O.openSessions();return}
     const current=O.getTab(),i=tabs.indexOf(current);if(i<0)return;
     const next=dx<0?tabs[Math.min(tabs.length-1,i+1)]:tabs[Math.max(0,i-1)];
     if(next&&next!==current){O.playSfx&&O.playSfx('tab');O.setTab(next)}
