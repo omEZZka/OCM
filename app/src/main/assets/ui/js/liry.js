@@ -694,6 +694,12 @@ function behaviourOverride(picked, d, voice, now) {
 function refresh() {
   if (!root || !root.isConnected) return;
   var S = O.S || {};
+  var title = document.querySelector('.liry-session-title');
+  if (title) {
+    var session = (S.sessions || []).find(function (x) { return x.id === S.sid; });
+    title.textContent = O.sessionTitle ? O.sessionTitle(session || null) : (session && session.title || 'Liry Code');
+    title.title = title.textContent;
+  }
   var now = Date.now();
   var d = deriveStatus(S.status, S.sid);
   if (prevBusy === null) { prevBusy = d.busy; prevBusyHere = d.busyHere; }
@@ -767,6 +773,12 @@ function mount(top) {
   if (!root) build();
   top.classList.add('liry-top');
   var slot = top.querySelector('.liry-slot');
+  if (slot && !slot.querySelector('.liry-session-title')) {
+    var title = el('div', 'liry-session-title');
+    title.setAttribute('role', 'heading');
+    title.setAttribute('aria-level', '1');
+    slot.appendChild(title);
+  }
   if (slot) slot.appendChild(root);
   else {
     var statusBtn = top.querySelector('.top-status-btn');

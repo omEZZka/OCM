@@ -112,6 +112,9 @@ function openMore(){
   items.push({icon:'server',label:O.tr('Server & MCP status','Статус сервера и MCP'),sub:O.tr('Core, providers, MCP servers','Ядро, провайдеры, MCP-серверы'),fn:()=>O.openStatus()});
   items.push({icon:'folder',label:O.tr('Projects','Проекты'),sub:O.tr('New project, agent studio','Новый проект, студия агентов'),fn:()=>O.openProjects()});
   items.push({icon:'cpu',label:O.tr('Session tokens','Токены сессии'),sub:O.tr('Context usage of this chat','Заполненность контекста чата'),fn:()=>O.openTokensModal()});
+  if(O.openMemory)items.push({icon:'memory',label:O.tr('Memory','Память'),sub:O.tr('What Liry remembers across chats','Что Лири помнит между чатами'),fn:()=>O.openMemory()});
+  if(O.openTeam)items.push({icon:'bot',label:O.tr('Subagent team','Команда субагентов'),sub:O.tr('Choose how Liry delegates work','Настроить делегирование задач'),fn:()=>O.openTeam()});
+  if(O.openArcade)items.push({icon:'play',label:O.tr('Liry arcade','Игровая комната'),sub:O.tr('Mini-games with Liry','Мини-игры с Лири'),fn:()=>O.openArcade()});
   if(O.openConnectors)items.push({icon:'plug',label:O.tr('Connectors','Коннекторы'),sub:O.tr('GitHub, Magnific, Meshy and more','GitHub, Magnific, Meshy и другие сервисы'),fn:()=>O.openConnectors()});
   if(O.openThemes)items.push({icon:'palette',label:O.tr('Appearance','Оформление'),sub:O.tr('Theme and accent','Тема и акцент'),fn:()=>O.openThemes()});
   // Большой каталог тем убран из основного меню; доступно обычное оформление.
