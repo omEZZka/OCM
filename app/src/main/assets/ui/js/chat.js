@@ -235,7 +235,8 @@ function showPart(m,p){
   if(m.info.role==='user')return(p.type==='text'&&!p.synthetic&&!p.ignored)||p.type==='file'||p.type==='agent';
   switch(p.type){case'text':case'imagegen':return true;case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'tool':case'file':case'patch':case'retry':case'compaction':return true}return false}
 function syncParts(el,m){
-  const body=el.firstChild;const keep=new Set();let prev=null;
+  const body=el.firstChild,stack=body.querySelector(':scope > .tool-stack');if(stack){for(const t of [...stack.querySelectorAll('.tool-stack-list > .part.tool')])body.insertBefore(t,stack);stack.remove()}
+  const keep=new Set();let prev=null;
   for(const p of m.parts){if(!showPart(m,p))continue;keep.add(p.id);
     let pe=partEls.get(p.id);const fresh=!pe;
     if(fresh){pe=h('div',{class:'part','data-pid':p.id});partEls.set(p.id,pe)}
@@ -243,7 +244,19 @@ function syncParts(el,m){
     if(pe.parentNode!==body||want!==pe)body.insertBefore(pe,want);
     fillPart(pe,p,m,fresh);prev=pe}
   for(const c of [...body.children]){if(!c.dataset.pid)continue;if(!keep.has(c.dataset.pid)){partEls.delete(c.dataset.pid);c.remove()}}
+  collapseToolStack(body,m);
   updateStatusLine(el,m);O.reactPaint&&O.reactPaint(el,m)}
+function collapseToolStack(body,m){
+  if(!body||m.info.role!=='assistant')return;
+  const tools=[...body.children].filter(x=>x.classList.contains('part')&&x.classList.contains('tool'));
+  const old=body.querySelector(':scope > .tool-stack');if(old)old.remove();
+  if(tools.length<2)return;
+  const stack=h('div',{class:'tool-stack'}),summary=h('button',{class:'tool-stack-head',onclick:()=>stack.classList.toggle('expanded')},O.icon('terminal'),h('span',{class:'grow'},O.tr('Commands','Команды')+' · '+tools.length),h('span',{class:'tool-stack-state'},tools.some(x=>x.classList.contains('running'))?h('span',{class:'spin'}):O.icon('check','ok')),O.icon('chevR','chev'));
+  const list=h('div',{class:'tool-stack-list'});
+  for(const t of tools)list.append(t);
+  stack.append(summary,list);
+  body.append(stack);
+}
 function fillPart(el,p,m,fresh){
   el._p=p;
   switch(p.type){
@@ -652,10 +665,12 @@ function fillTool(el,p){
   el._p=p;el.textContent='';
   const st=p.state||{},m=toolMeta(p),run=st.status==='running'||st.status==='pending';
   el.className='part tool '+(st.status||'pending');
-  const head=h('div',{class:'tool-h',role:'button'},O.icon(m.ic),h('span',{class:'t'},m.t),h('span',{class:'sub grow'},m.s||''),run?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok'));
+  const isOpen=open.has(p.id);
+  el.classList.toggle('open',isOpen);
+  const head=h('button',{class:'tool-h',onclick:()=>{open.has(p.id)?open.delete(p.id):open.add(p.id);fillTool(el,el._p)}},O.icon(m.ic),h('span',{class:'t'},m.t),h('span',{class:'sub grow'},m.s||''),run?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok'),O.icon('chevR','chev'));
   el.append(head);
   const body=toolBody(p);
-  if(body&&body.childNodes.length)el.append(h('div',{class:'tool-b'},body));
+  if(body&&body.childNodes.length&&isOpen)el.append(h('div',{class:'tool-b'},body));
   const media=extractToolMedia(p);
   if(media.length){const box=h('div',{class:'tool-media-box'});media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));el.append(box)}
 }

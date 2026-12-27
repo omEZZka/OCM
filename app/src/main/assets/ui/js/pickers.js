@@ -4,6 +4,7 @@ const search=(ph,fn)=>h('input',{placeholder:ph,oninput:e=>fn(e.target.value.toL
 
 // ---- sessions drawer ----
 O.openSessions=()=>{
+  const pinned=()=>O.store.get('pinnedSessions',[]);
   const list=h('div',{class:'lcd-list'});
   const q=h('input',{class:'lcd-q',type:'text',placeholder:O.tr('Search','Поиск'),autocomplete:'off',oninput:()=>draw()});
   const srch=h('label',{class:'lcd-srch'},O.icon('search'),q);
@@ -31,7 +32,6 @@ O.openSessions=()=>{
     h('div',{class:'lcd-brand'},'Liry'),
     h('div',{class:'lcd-h'},O.tr('Tabs','Вкладки')),
     tabIt('chat','chat',O.tr('Main chat','Главный чат')),
-    tabIt('news','news',O.tr('Feed','Лента')),
     tabIt('files','folder',O.tr('Files','Файлы')),
     tabIt('term','terminal',O.tr('Terminal','Терминал')),
     tabIt('changes','branch',O.tr('Changes','Изменения')),
@@ -57,16 +57,20 @@ O.openSessions=()=>{
   function draw(){
     list.textContent='';
     const f=q.value.trim().toLowerCase();
-    const items=(S.sessions||[]).filter(x=>O.sessionTitle(x).toLowerCase().includes(f)).sort((a,b)=>b.time.updated-a.time.updated);
+     const pins=pinned();
+    const items=(S.sessions||[]).filter(x=>O.sessionTitle(x).toLowerCase().includes(f)).sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))||(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0));
     if(!items.length){list.append(h('div',{class:'lcd-empty'},O.tr('Nothing found','Ничего не найдено')));return}
     let last=-1,k=0;
     items.forEach(x=>{
-      const g=dayKey(x.time.updated);
-      if(g!==last){last=g;list.append(h('div',{class:'lcd-dl'},GROUPS[g]))}
+       const g=dayKey(x.time&&x.time.updated||Date.now()),isPinned=pins.includes(x.id);
+       if(!isPinned&&g!==last){last=g;list.append(h('div',{class:'lcd-dl'},GROUPS[g]))}
+       if(isPinned&&last!==-2){last=-2;list.append(h('div',{class:'lcd-dl'},O.tr('PINNED','ЗАКРЕПЛЁННЫЕ')))}
+       if(!isPinned)last=g;
       const cur=x.id===S.sid,busy=busyCheck(x.id),unread=unreadCheck(x.id);
       const row=h('button',{class:'lcd-it'+(cur?' on':''),style:{'--k':Math.min(k++,12)}},
         busy?h('span',{class:'spin sess-spin'}):O.icon('chat'),
-        h('span',{class:'lcd-t'},O.sessionTitle(x)),
+         h('span',{class:'lcd-t'},O.sessionTitle(x)),
+         isPinned?O.icon('pin','pinned'):null,
         unread>0&&!busy?h('i',{class:'lcd-unread',title:O.tr('New reply','Новый ответ')}):null);
       let timer=0,long=false;
       const start=()=>{long=false;timer=setTimeout(()=>{long=true;if(navigator.vibrate)try{navigator.vibrate(12)}catch(e){}sessActions(x)},480)};
@@ -85,6 +89,7 @@ O.openSessions=()=>{
   bus.on('sessions',redraw);bus.on('status',redraw);bus.on('open',redraw);
 };
 function sessActions(x){O.actions(O.sessionTitle(x),[
+  {label:(O.store.get('pinnedSessions',[]).includes(x.id)?O.tr('Unpin session','Открепить сессию'):O.tr('Pin session','Закрепить сессию')),icon:'pin',fn:()=>{const a=O.store.get('pinnedSessions',[]),n=a.includes(x.id)?a.filter(id=>id!==x.id):[x.id,...a];O.store.set('pinnedSessions',n);bus.emit('sessions')}},
   {label:O.tr('Rename','Переименовать'),icon:'edit',fn:async()=>{const v=await O.ask(O.tr('Rename session','Переименование сессии'),null,O.sessionTitle(x));if(v)try{await api('PATCH','/session/'+x.id,{title:v})}catch(e){O.toast(e.message)}}},
   {label:x.share?O.tr('Stop sharing','Отключить шаринг'):O.tr('Share','Поделиться'),icon:'share',fn:async()=>{try{if(x.share){await api('DELETE','/session/'+x.id+'/share')}else{const r=await api('POST','/session/'+x.id+'/share',{});if(r.share){O.native.copy(r.share.url);O.native.share(r.share.url)}}}catch(e){O.toast(e.message)}}},
   {label:O.tr('Fork','Форк'),icon:'branch',fn:async()=>{try{const r=await api('POST','/session/'+x.id+'/fork',{});await O.loadSessions();O.openSession(r.id)}catch(e){O.toast(e.message)}}},
@@ -93,8 +98,9 @@ function sessActions(x){O.actions(O.sessionTitle(x),[
 // ---- projects + folder browser ----
 O.openProjects=()=>{
   const recent=O.store.get('recent',[]),seen=new Set(),rows=[];
-  const add=(p,sub)=>{if(!p||seen.has(p))return;seen.add(p);rows.push(O.listRow(O.fileIcon(O.basename(p)||'/',true),O.basename(p)||'/',p,p===S.dir?O.icon('check','ok'):null,()=>{s.close();O.setDir(p)}))};
-  add(S.dir);recent.forEach(p=>add(p));(S.projects||[]).forEach(x=>add(x.worktree));add('/root');
+  const pinned=O.store.get('pinnedFolders',[]);
+  const add=(p,sub)=>{if(!p||seen.has(p))return;seen.add(p);const row=O.listRow(O.fileIcon(O.basename(p)||'/',true),O.basename(p)||'/',p,pinned.includes(p)?O.icon('pin','pinned'):p===S.dir?O.icon('check','ok'):null,()=>{s.close();O.setDir(p)});let timer=0,long=false;row.addEventListener('pointerdown',()=>{long=false;timer=setTimeout(()=>{long=true;const a=O.store.get('pinnedFolders',[]);O.actions(p,[{label:a.includes(p)?'Открепить папку':'Закрепить папку',icon:'pin',fn:()=>{O.store.set('pinnedFolders',a.includes(p)?a.filter(x=>x!==p):[p,...a]);s.close();O.openProjects()}}])},480)});['pointerup','pointercancel','pointerleave'].forEach(ev=>row.addEventListener(ev,()=>clearTimeout(timer)));row.addEventListener('click',e=>{if(long){e.preventDefault();e.stopImmediatePropagation();long=false}},true);rows.push(row)};
+  pinned.forEach(p=>add(p));add(S.dir);recent.forEach(p=>add(p));(S.projects||[]).forEach(x=>add(x.worktree));add('/root');
   const s=O.sheet(O.tr('Projects','Проекты'),h('div',null,h('button',{class:'btn pri wide',onclick:()=>{s.close();O.browseDir(S.dir,p=>O.setDir(p))}},O.icon('folder'),O.tr('Open folder','Открыть папку')),h('div',{style:{height:'10px'}}),h('div',{class:'group-card'},rows)),{hud:true})};
 O.browseDir=(start,cb)=>{let path=start||'/root';
   const crumbs=h('div',{class:'mono s mut',style:{wordBreak:'break-all',margin:'6px 2px'}}),list=h('div');
@@ -113,6 +119,8 @@ O.openModels=()=>{
   let onlyFree=O.store.get('onlyFreeModels',false);
   let filterText='';
   const listEl=h('div');
+  let providerFilter='';
+  const providerBar=h('div',{class:'model-providers'});
   const q=search(O.tr('Search models...','Поиск моделей...'),v=>{filterText=v;draw()});
 
   const swRow=h('div',{class:'lc-choice'});
@@ -150,7 +158,7 @@ O.openModels=()=>{
       h('span',{style:{marginLeft:'6px'}},O.tr('Connect more providers','Подключить провайдеров (API ключи)'))),
     h('div',{class:'detached-card-right'},'›'));
 
-  const container=h('div',{class:'lc-models'},swRow,q,listEl,h('div',{class:'mdl-opts'},effortCard,connectCard));
+  const container=h('div',{class:'lc-models'},providerBar,swRow,q,listEl,h('div',{class:'mdl-opts'},effortCard,connectCard));
   const s=O.sheet(O.tr('Model','Модель'),container,{hud:true});
   s.box.classList.add('model-sheet');
 
@@ -165,7 +173,13 @@ O.openModels=()=>{
       return;
     }
 
-    let items=all;
+    const providerPins=O.store.get('pinnedProviders',[]);
+    const provs=[...new Map(all.map(x=>[x.pid,{id:x.pid,name:x.pname||x.pid}])).values()].sort((a,b)=>Number(providerPins.includes(b.id))-Number(providerPins.includes(a.id))||a.name.localeCompare(b.name));
+    providerBar.replaceChildren(h('button',{class:'provider-chip'+(!providerFilter?' on':''),onclick:()=>{providerFilter='';draw()}},O.tr('All','Все')),...provs.map(p=>{let hold=0,long=false;const b=h('button',{class:'provider-chip'+(providerFilter===p.id?' on':''),oncontextmenu:e=>{e.preventDefault();providerActions(p)},onclick:()=>{if(long){long=false;return}providerFilter=providerFilter===p.id?'':p.id;draw()}},providerPins.includes(p.id)?'📌 ':'',p.name);b.addEventListener('pointerdown',()=>{long=false;hold=setTimeout(()=>{long=true;providerActions(p)},480)});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>clearTimeout(hold)));return b}));
+    if(providerFilter){const selected=provs.find(p=>p.id===providerFilter);if(selected)providerBar.append(h('button',{class:'provider-refresh',title:O.tr('Refresh models','Обновить модели'),onclick:()=>refreshProviderModels(selected)},O.icon('refresh'),O.tr('Refresh models','Обновить модели')))}
+    let items=all.filter(x=>!providerFilter||x.pid===providerFilter);
+    const modelPins=O.store.get('pinnedModels',[]);
+    items.sort((a,b)=>Number(modelPins.includes(b.pid+'/'+b.mid))-Number(modelPins.includes(a.pid+'/'+a.mid)));
     if(onlyFree){
       items=items.filter(x=>O.isModelFree(x)||x.isCustom);
     }
@@ -192,6 +206,8 @@ O.openModels=()=>{
     }
     const activeKey=S.model?(S.model.providerID+'/'+S.model.modelID):'';
     items.sort((a,b)=>{
+      const pinA=modelPins.includes(a.pid+'/'+a.mid),pinB=modelPins.includes(b.pid+'/'+b.mid);
+      if(pinA!==pinB)return pinA?-1:1;
       if(promo&&(a===promo)!==(b===promo))return a===promo?-1:1;
       const aOn=(a.pid+'/'+a.mid)===activeKey;
       const bOn=(b.pid+'/'+b.mid)===activeKey;
@@ -221,7 +237,8 @@ O.openModels=()=>{
       }
       const sub=isPromo?O.tr('Image generation','Генерация картинок')+' · '+(x.pname||x.pid):parts.join(' · ');
 
-      const row=h('button',{class:'model-row'+(isSel?' on':'')+(isCust?' model-row-custom':'')+(isPromo?' model-row-promo':''),onclick:()=>{
+      const modelKey=x.pid+'/'+x.mid,pins=O.store.get('pinnedModels',[]),isPinned=pins.includes(modelKey);
+      const row=h('button',{class:'model-row'+(isSel?' on':'')+(isCust?' model-row-custom':'')+(isPromo?' model-row-promo':''),oncontextmenu:e=>{e.preventDefault();modelActions(x)},onclick:()=>{
         O.setModel(x.pid,x.mid);
         s.close();
       }},
@@ -232,11 +249,27 @@ O.openModels=()=>{
           ),
           h('span',{class:'model-row-sub'},sub)
         ),
-        isSel?O.icon('check','model-check'):null
+        isPinned?O.icon('pin','pinned'):isSel?O.icon('check','model-check'):null
       );
+      let hold=0,long=false;
+      row.addEventListener('pointerdown',()=>{long=false;hold=setTimeout(()=>{long=true;modelActions(x)},480)});
+      ['pointerup','pointercancel','pointerleave'].forEach(ev=>row.addEventListener(ev,()=>clearTimeout(hold)));
+      row.addEventListener('click',e=>{if(long){e.preventDefault();e.stopImmediatePropagation();long=false}},true);
       groupCard.append(row);
     });
     listEl.append(groupCard);
+  }
+  function modelActions(x){const key=x.pid+'/'+x.mid,a=O.store.get('pinnedModels',[]);O.actions(x.name||x.mid,[{label:a.includes(key)?'Открепить модель':'Закрепить модель',icon:'pin',fn:()=>{O.store.set('pinnedModels',a.includes(key)?a.filter(k=>k!==key):[key,...a]);draw()} }])}
+  function providerActions(p){const a=O.store.get('pinnedProviders',[]);O.actions(p.name,[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}}])}
+  async function refreshProviderModels(p){
+    const btn=providerBar.querySelector('.provider-refresh');if(!btn||btn.disabled)return;
+    btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');
+    try{
+      try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
+      await O.loadMeta();
+      O.toast(O.tr('Models refreshed','Модели обновлены'),1800);
+    }catch(e){O.toast(O.tr('Could not refresh models','Не удалось обновить модели')+': '+(e.message||e),3000)}
+    finally{if(btn.isConnected){btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy')}}
   }
   draw();
   bus.on('meta',()=>{if(s.root.isConnected)draw()});
@@ -699,8 +732,7 @@ O.openThemes=()=>{
     box.replaceChildren(h('div',{class:'group-card lc-theme'},h('b',null,O.tr('Theme','Тема')),
       h('div',{class:'lc-choice'},[['auto',O.tr('Auto','Авто')],['light',O.tr('Light','Светлая')],['opencode',O.tr('Dark','Тёмная')]].map(([theme,label])=>
         h('button',{'aria-pressed':String(theme===S.opts.theme),onclick:()=>{S.opts.theme=theme;delete S.opts.themeUntil;O.saveOpts();draw()}},label))),
-      h('small',null,(()=>{try{const id=O.effectiveTheme?O.effectiveTheme():S.opts.theme;const ti=O.themeById&&(id!=='light'&&id!=='opencode'?O.themeById(id):null);return (ti&&ti.id===id?O.tr('Theme: ','Тема: ')+ti.name+' · ':'')+O.tr('Auto switches to dark at 21:00','Авто включает тёмную тему с 21:00 до 7:00')}catch(_){return O.tr('Auto switches to dark at 21:00','Авто включает тёмную тему с 21:00 до 7:00')}})(),
-        O.openThemeCatalog?h('button',{class:'lc-more',onclick:()=>{page.close();setTimeout(()=>O.openThemeCatalog(),180)}},O.tr('Theme catalogue (1100+)','Каталог тем (1100+)')):null)));
+      h('small',null,(()=>{try{const id=O.effectiveTheme?O.effectiveTheme():S.opts.theme;const ti=O.themeById&&(id!=='light'&&id!=='opencode'?O.themeById(id):null);return (ti&&ti.id===id?O.tr('Theme: ','Тема: ')+ti.name+' · ':'')+O.tr('Auto switches to dark at 21:00','Авто включает тёмную тему с 21:00 до 7:00')}catch(_){return O.tr('Auto switches to dark at 21:00','Авто включает тёмную тему с 21:00 до 7:00')}})())));
 
     box.append(h('div',{class:'grp'},O.tr('Effects','Эффекты')));
     const fx=h('div',{class:'group-card'});

@@ -5,10 +5,9 @@ const wide=()=>innerWidth>=820;
 
 O.tr=(en,ru)=>(O.store.get('lang','ru')==='en'?en:ru);
 
-// Стеклянная навигация: 5 вкладок как в эталоне — Чат, Лента, Файлы, Терминал, Меню.
+// Основная навигация по рабочим панелям.
 const NAV=[
   ['chat','chat',()=>O.tr('Chat','Чат')],
-  ['news','news',()=>O.tr('Feed','Лента')],
   ['files','folder',()=>O.tr('Files','Файлы')],
   ['term','terminal',()=>O.tr('Terminal','Терминал')],
   ['changes','branch',()=>O.tr('Changes','Изменения')],
@@ -21,7 +20,8 @@ function build(){
 
   // Шапка: стеклянные капсулы — меню слева, Лира по центру (liry.js), голос+ещё справа.
   T.menu=h('button',{class:'top-menu-btn','aria-label':O.tr('Menu','Меню'),onclick:()=>O.openSessions()},O.icon('menu'));
-  const topLeft=h('div',{class:'top-left-box'},T.menu);
+  T.tokens=h('button',{class:'session-token-chip',title:O.tr('Session tokens','Токены сессии'),onclick:()=>O.openTokensModal()});
+  const topLeft=h('div',{class:'top-left-box'},T.menu,T.tokens);
   // скрытый слот для совместимости: liry.js ищет .top-status-btn
   T.status=h('span',{class:'top-status-btn',style:{display:'none'},'aria-hidden':'true'});
   T.voice=h('button',{class:'pill-ibtn','aria-label':O.tr('Voice mode','Голосовой режим'),title:O.tr('Voice mode','Голосовой режим'),onclick:()=>O.openVoiceChat&&O.openVoiceChat()},O.icon('wave'));
@@ -35,7 +35,6 @@ function build(){
   P.files=h('div',{id:'pane-files',class:'pane'});
   P.chat=h('div',{id:'pane-chat',class:'pane'});
   P.browser=h('div',{id:'pane-browser',class:'pane'});
-  P.news=h('div',{id:'pane-news',class:'pane'});
   P.side=h('div',{id:'pane-side',class:'pane'});
 
   SP.term=h('div',{class:'side-pane'});
@@ -44,7 +43,7 @@ function build(){
   SB.changes=h('button',{onclick:()=>O.setTab('changes')},O.tr('Changes','Изменения'));
   P.side.append(h('div',{id:'side-tabs'},SB.term,SB.changes),SP.term,SP.changes);
 
-  const main=h('div',{id:'main'},P.files,P.browser,P.chat,P.news,P.side);
+  const main=h('div',{id:'main'},P.files,P.browser,P.chat,P.side);
 
   // Нижняя стеклянная панель-навигация: активная вкладка — чистый тёмный круг (без WebGL-капли, она давала артефакт-«полумесяц»).
   B.tabs={};
@@ -63,7 +62,6 @@ function build(){
 
   O.filesInit(P.files);
   O.chatInit(P.chat);
-  O.newsInit(P.news);
   O.termInit(SP.term);
   O.changesInit(SP.changes);
   O.openFileManager=O.openFileManager||(dir=>{O.setTab('files');if(O.toast)O.toast(O.tr('Downloads: ','Загрузки: ')+(dir||'/sdcard/Download'),2600)});
@@ -81,14 +79,16 @@ function installNavigationGestures(app){
   if(app._navGestures)return; app._navGestures=true;
   const tabs=['chat','files','term','changes','browser'];
   let sx=0,sy=0,st=0,tracking=false;
-  const ignored=e=>e.target.closest('input,textarea,button,a,[contenteditable="true"],.sheet,.sh-root,.graph-board,.xterm');
-  app.addEventListener('touchstart',e=>{
-    const t=e.touches[0]; if(!t||ignored(e))return;
-    sx=t.clientX;sy=t.clientY;st=Date.now();tracking=true;
+  const ignored=e=>e.target.closest('input,textarea,button,a,[contenteditable="true"],.sheet,.sh-root,.graph-board,.xterm,.tool-stack');
+  let startTarget=null;
+  app.addEventListener('pointerdown',e=>{
+    if(e.pointerType==='mouse'||ignored(e))return;
+    sx=e.clientX;sy=e.clientY;st=Date.now();startTarget=e.target;tracking=true;
   },{passive:true});
-  app.addEventListener('touchend',e=>{
-    if(!tracking)return; tracking=false;
-    const t=e.changedTouches[0];if(!t)return;
+  app.addEventListener('pointerup',e=>{
+    if(!tracking)return;tracking=false;
+    if(startTarget!==e.target)return;
+    const t=e;if(!t)return;
     const dx=t.clientX-sx,dy=t.clientY-sy,dt=Date.now()-st;
     if(dt>850||Math.abs(dx)<68||Math.abs(dx)<Math.abs(dy)*1.45)return;
     if(sx<30&&dx>0){O.openSessions();return}
@@ -114,7 +114,7 @@ function openMore(){
   items.push({icon:'cpu',label:O.tr('Session tokens','Токены сессии'),sub:O.tr('Context usage of this chat','Заполненность контекста чата'),fn:()=>O.openTokensModal()});
   if(O.openConnectors)items.push({icon:'plug',label:O.tr('Connectors','Коннекторы'),sub:O.tr('GitHub, Magnific, Meshy and more','GitHub, Magnific, Meshy и другие сервисы'),fn:()=>O.openConnectors()});
   if(O.openThemes)items.push({icon:'palette',label:O.tr('Appearance','Оформление'),sub:O.tr('Theme and accent','Тема и акцент'),fn:()=>O.openThemes()});
-  if(O.openThemeCatalog)items.push({icon:'palette',label:O.tr('Theme catalogue','Каталог тем'),sub:'1100+',fn:()=>O.openThemeCatalog()});
+  // Большой каталог тем убран из основного меню; доступно обычное оформление.
   if(O.openGraphs)items.push({icon:'branch',label:O.tr('Project graph','Граф проекта'),sub:O.tr('Scenarios and connections','Сценарии и связи'),fn:()=>O.openGraphs()});
   if(O.openRemoteBuilds)items.push({icon:'cloud',label:O.tr('Remote builds','Удалённая сборка'),sub:O.tr('CI tokens: GitHub, GitLab…','Токены CI: GitHub, GitLab…'),fn:()=>O.openRemoteBuilds()});
   items.push({icon:'branch',label:O.tr('Changes','Изменения'),sub:O.tr('Session diff and git status','Диффы сессии и статус git'),fn:()=>O.setTab('changes')});
@@ -142,7 +142,6 @@ function layout(){
   P.browser.classList.toggle('show',tab==='browser');
   P.files.classList.toggle('show',!w&&tab==='files');
   P.chat.classList.toggle('show',!w&&tab==='chat');
-  P.news.classList.toggle('show',!w&&tab==='news');
   P.side.classList.toggle('show',!w&&(tab==='term'||tab==='changes'));
   SP.term.classList.toggle('show',sideTab==='term');
   SP.changes.classList.toggle('show',sideTab==='changes');
@@ -156,30 +155,30 @@ function layout(){
 
 O.getTab=()=>tab;
 O.setTab=t=>{
-  if(t!=='news'&&t!=='chat'&&t!=='files'&&t!=='term'&&t!=='changes'&&t!=='browser')return;
+  if(t!=='chat'&&t!=='files'&&t!=='term'&&t!=='changes'&&t!=='browser')return;
   tab=t;
   if(t==='term'||t==='changes')sideTab=t;
   layout();
   if(t==='chat'&&S.sid&&O.markSessionRead)O.markSessionRead(S.sid);
   if(t==='files')O.refreshFiles(false);
   if(t==='changes')O.refreshChanges();
-  if(t==='news'&&O.refreshNews)O.refreshNews();
 };
 
 O.calcSessionTokens=sid=>{
   const msgs=O.visibleMsgs(sid||S.sid);
-  let input=0,output=0,reasoning=0,total=0;
+  let input=0,output=0,reasoning=0,cache=0,total=0;
   for(const m of msgs){
     const info=m.info;
     if(info&&info.tokens){
       input+=(info.tokens.input||0);
       output+=(info.tokens.output||0);
       reasoning+=(info.tokens.reasoning||0);
+      cache+=((info.tokens.cache&&info.tokens.cache.read)||0)+((info.tokens.cache&&info.tokens.cache.write)||0);
     }
   }
-  total=input+output+reasoning;
+  total=input+output+reasoning+cache;
   const usage=O.contextUsage(sid||S.sid);
-  return{input,output,reasoning,total,pct:usage?usage.pct:null,lim:usage?usage.lim:null};
+  return{input,output,reasoning,cache,total,pct:usage?usage.pct:null,lim:usage?usage.lim:null};
 };
 
 O.openTokensModal=()=>{
@@ -205,6 +204,11 @@ O.openTokensModal=()=>{
       h('div',{class:'settings-row-text'},
         h('b',null,O.tr('Reasoning Tokens','Токены размышлений')),
         h('span',null,tok.reasoning.toLocaleString()))):null,
+    tok.cache?h('div',{class:'settings-row'},
+      h('div',{class:'settings-row-icon'},O.icon('database')),
+      h('div',{class:'settings-row-text'},
+        h('b',null,O.tr('Cache Tokens','Токены кэша')),
+        h('span',null,tok.cache.toLocaleString()))):null,
     tok.pct!=null?h('div',{class:'settings-row'},
       h('div',{class:'settings-row-icon'},O.icon('memory')),
       h('div',{class:'settings-row-text'},
@@ -226,6 +230,7 @@ function updateTop(){
     const badge=B.tabs.chat.querySelector('.tab-badge');
     if(badge)badge.classList.toggle('show',unreadHere);
   }
+  if(T.tokens){const t=O.calcSessionTokens(S.sid);T.tokens.textContent=O.fmtK(t.total)+' tok';T.tokens.classList.toggle('empty',!t.total)}
 }
 
 // если сервер долго не поднимается или упал с ошибкой, показываем это прямо в чате: журнал и перезапуск

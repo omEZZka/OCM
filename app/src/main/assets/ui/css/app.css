@@ -1759,6 +1759,25 @@ a:hover {
 .tool.open .tool-h .chev { transform: rotate(90deg); }
 .tool-h .chev { transition: transform 0.15s; }
 .part.tool .tool-b { display: block; }
+.tool-stack { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg2); margin: 8px 0; }
+.tool-stack-head { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 11px; text-align: left; color: var(--fg); background: transparent; }
+.tool-stack-head .chev { transition: transform .16s; }
+.tool-stack.expanded .tool-stack-head .chev { transform: rotate(90deg); }
+.tool-stack-list { display: none; border-top: 1px solid var(--line); }
+.tool-stack.expanded .tool-stack-list { display: block; }
+.tool-stack-list > .part.tool { margin: 0; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); }
+.tool-stack-list > .part.tool:last-child { border-bottom: 0; }
+.model-providers { display: flex; gap: 7px; overflow-x: auto; padding: 2px 0 9px; scrollbar-width: none; }
+.provider-chip { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 999px; padding: 7px 11px; background: var(--bg2); color: var(--mut); }
+.provider-chip.on { color: var(--fg); border-color: var(--acc); background: color-mix(in srgb,var(--acc) 12%,var(--bg2)); }
+.provider-refresh { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; border: 1px solid color-mix(in srgb,var(--acc) 42%,var(--line)); border-radius: 999px; padding: 7px 11px; background: color-mix(in srgb,var(--acc) 10%,var(--bg2)); color: var(--fg); font-size: 12px; white-space: nowrap; transition: background .16s, opacity .16s, transform .16s; }
+.provider-refresh:active { transform: scale(.97); }
+.provider-refresh.loading { opacity: .68; }
+.provider-refresh.loading .ico { animation: providerRefreshSpin .8s linear infinite; }
+@keyframes providerRefreshSpin { to { transform: rotate(360deg); } }
+.session-token-chip { margin-left: 8px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 9px; color: var(--mut); background: var(--bg2); font-size: 11px; white-space: nowrap; }
+.session-token-chip.empty { opacity: .62; }
+.lcd-it .ico.pinned { width: 14px; height: 14px; color: var(--acc); flex: 0 0 auto; }
 .think-body { padding: 8px 12px 10px; border-left: 2px solid var(--acc); color: var(--mut); }
 .think-body > b { display: block; margin-bottom: 4px; color: var(--fg); font-size: 12px; }
 .liry-tap .liry-ring { animation: liryTap .52s cubic-bezier(.2,.8,.2,1); }
