@@ -12,15 +12,21 @@
 
 /* ---------- токены ---------- */
 .arcade{display:grid;gap:12px;width:100%;max-width:560px;margin:0 auto;padding:4px 0;box-sizing:border-box}
-.chess-game{display:grid;justify-items:center;gap:8px;width:100%;padding:4px 0;box-sizing:border-box}.chess-board{width:min(100%,420px);border-radius:12px;touch-action:manipulation}.chess-controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;width:100%}.chess-status{min-height:1px}
 .tool-stack{border-radius:16px!important;background:var(--lc-g)!important;border-color:var(--lc-ln)!important;box-shadow:0 8px 22px rgba(0,0,0,.06)!important}.tool-stack-head{min-height:44px;padding:10px 13px!important;gap:10px!important;font-size:13px;font-weight:600}.tool-stack-state{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--lc-ch);color:var(--lc-ok)}.tool-stack-state.active{color:var(--lc-pr)}.tool-stack-state.err{color:var(--lc-no);background:color-mix(in srgb,var(--lc-no) 12%,transparent)}.tool-stack.has-error{border-color:color-mix(in srgb,var(--lc-no) 32%,var(--lc-ln))!important}.tool-stack-list{border-color:var(--lc-ln)!important}.tool-stack-list>.tool-stack-action{border-color:var(--lc-ln)!important}.msg.user .m-body{border-radius:22px 22px 7px 22px!important;padding:11px 16px!important;max-width:min(84%,620px)!important;background:var(--lc-user)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.1)!important}.msg.assistant .m-body{max-width:100%;min-width:0}.msg.assistant .p-text{overflow-wrap:anywhere}.msg{animation:lcMsgIn .2s var(--lc-ease) both}@keyframes lcMsgIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.msg{animation:none}}
 .chess-promo{display:flex;justify-content:center;gap:8px;padding:6px}.chess-promo .btn{font-size:26px;min-width:48px;min-height:48px}
+.arcade-play>*{min-width:0}
+.arcade-levels,.arcade-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+.arcade-play .btn.sm{min-height:42px;padding:7px 12px;touch-action:manipulation}
+.arcade-levels .btn.sm{font-size:13px;padding:6px 8px}
+.arcade-levels [aria-pressed=true]{background:#6250ad!important;color:white!important}
+.arcade-play .arcade-note:before{content:'☁ Лири';font-weight:650;color:var(--lc-pr)}
+.arcade-log{white-space:pre;overflow-x:auto;font:14px/2 monospace;text-align:center}
+.chess-promo:empty,.arcade-log:empty{display:none}
+.arcade-foot{max-width:100%;overflow:auto}
 .arcade-list{display:grid;gap:6px}
 .arcade-mascot{font-size:clamp(42px,14vw,64px);text-align:center;padding:8px}
 .arcade-note{color:var(--muted,#85858b);font-size:14px;text-align:center;padding:8px;line-height:1.35}
 .arcade-board{display:block;width:min(100%,420px);height:auto;aspect-ratio:1;margin:8px auto;border-radius:16px;background:var(--surface,#f4f4f4);touch-action:none;box-sizing:border-box}
-.arcade-letters{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
-.arcade-cloud{text-align:center;font-size:52px;padding:8px}
 .arcade-room .arcade{height:100%;max-width:840px;grid-template: minmax(0,1fr) / minmax(0,1fr)}
 .arcade-room .arcade-play{display:grid;grid-template: auto minmax(116px,1fr) auto / minmax(0,1fr);gap:6px;align-items:center;justify-items:stretch;min-height:0}
 .arcade-play .arcade-note{margin:0;padding:2px;min-height:2.7em;display:grid;place-items:center}
@@ -35,7 +41,7 @@
 @media(max-height:600px){.arcade-room :is(.arcade-mascot,p.arcade-note){display:none}}
 @media(min-width:540px) and (orientation:landscape){
   .arcade-list{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .arcade-room .arcade-play{grid-template:1fr 1fr / minmax(0,1fr) 32%}
+  .arcade-room .arcade-play{grid-template:auto auto / minmax(0,1fr) 38%}
   .arcade-stage{grid-area:1/1/3/2}
 }
 .model-scan{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:auto;max-width:620px;overflow-wrap:anywhere}

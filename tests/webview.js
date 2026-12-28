@@ -1,15 +1,15 @@
 // NODE_PATH=/tmp/opencode/node_modules node tests/webview.js (linkedom 0.18.9)
 const assert=require('node:assert/strict');
 const {window}=require('linkedom').parseHTML('<html><body></body></html>');
-const noop=()=>{},frames=new Map();let seq=0;
+const noop=()=>{},frames=new Map();let seq=0,observers=0;
 Object.assign(global,{window,addEventListener:noop,document:window.document,MutationObserver:window.MutationObserver,
   devicePixelRatio:2,requestAnimationFrame:f=>{frames.set(++seq,f);return seq},cancelAnimationFrame:id=>frames.delete(id),
-  ResizeObserver:class{observe(){} disconnect(){}}});
+  ResizeObserver:class{observe(){observers++} disconnect(){observers--}}});
 window.HTMLCanvasElement.prototype.getContext=()=>new Proxy({},{get:()=>noop});
 const load=name=>require('../app/src/main/assets/ui/js/'+name+'.js');
 load('util');const O=window.OCM;
 Object.assign(O,{icon:()=>O.h('i'),store:{get:(_,v)=>v},toast:noop});
-load('chess');load('games');
+load('games');load('chess');
 const room=O.openArcade(),rows=()=>room.body.querySelectorAll('.settings-row');
 assert.equal(rows().length,5);
 for(let i=0;i<5;i++){
@@ -17,6 +17,32 @@ for(let i=0;i<5;i++){
   label.dispatchEvent(new window.Event('click',{bubbles:true}));
   assert.equal(room.box.querySelector('.sh-h b').textContent,title);
   assert(room.body.querySelector('canvas'));assert.equal(O.sheets.length,1);
+  const baseline=frames.size,find=label=>[...room.body.querySelectorAll('button')].find(b=>b.textContent===label);
+  assert.equal(room.body.querySelectorAll('.arcade-levels button').length,4);
+  find('Сложно').click();assert.equal(find('Сложно').getAttribute('aria-pressed'),'true');
+  const canvas=room.body.querySelector('canvas');
+  canvas.getBoundingClientRect=()=>({left:0,top:0,width:800,height:800});
+  if(title==='Шахматы'){
+    const move=()=>{canvas.onclick({clientX:450,clientY:650});canvas.onclick({clientX:450,clientY:450})};
+    const log=room.body.querySelector('.arcade-log');
+    const set=global.setTimeout,clear=global.clearTimeout;let pending;
+    try{
+      global.setTimeout=fn=>pending=fn;global.clearTimeout=()=>pending=null;
+      move();assert.match(log.textContent,/e2–e4/);find('Отменить ход').click();assert(!pending);
+      move();pending();assert.equal(log.textContent.split('–').length,3);
+      find('Отменить ход').click();assert.equal(log.textContent,'');
+    }finally{global.setTimeout=set;global.clearTimeout=clear}
+  }
+  if(title==='Пинг-понг'){
+    find('Подача').click();assert.equal(frames.size,baseline+1);
+    find('Пауза').click();assert.equal(frames.size,baseline);
+    find('Продолжить').click();find('Новая партия').click();assert.equal(frames.size,baseline);
+    find('Подача').click();
+  }
+  if(title==='Бильярд'){
+    canvas.onpointerdown({clientX:400,clientY:400,pointerId:1});
+    canvas.onpointerup({clientX:400,clientY:650,pointerId:1});assert.equal(frames.size,baseline+1);
+  }
   if(title==='Крестики-нолики'){
     const cv=room.body.querySelector('canvas');
     cv.getBoundingClientRect=()=>({left:0,top:0,width:300,height:300});
@@ -25,6 +51,7 @@ for(let i=0;i<5;i++){
     assert.equal(room.body.querySelector('.arcade-note').textContent,'Твой ход · X');
   }
   if(i%2)O.back();else room.box.querySelector('.sh-h button').click();
+  assert.equal(frames.size,baseline);assert.equal(observers,0);
   assert.equal(rows().length,5);console.log('ok',title);
 }
 O.back();assert.equal(O.sheets.length,0);

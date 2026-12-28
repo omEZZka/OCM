@@ -29,6 +29,46 @@ ok('chess special moves: en passant, promotion and castling', () => {
   const p=Array.from({length:8},()=>Array(8).fill(''));p[7][4]='K';p[0][4]='k';p[1][0]='P';const prom=CR.legal(p,true,r,null).find(m=>m.promo);assert(prom);CR.apply(p,prom);assert.strictEqual(p[0][0],'Q');
   const c=Array.from({length:8},()=>Array(8).fill(''));c[7][4]='K';c[7][7]='R';c[0][4]='k';const castle=CR.legal(c,true,r,null).find(m=>m.castle==='K');assert(castle);CR.apply(c,castle);assert.strictEqual(c[7][6],'K');assert.strictEqual(c[7][5],'R');
 });
+ok('chess mate, stalemate, repetition and en passant identity',()=>{
+  const p=CR.start();p.b.forEach(r=>r.fill(''));p.turn=false;p.r={};
+  p.b[0][0]='k';p.b[2][2]='K';p.b[1][1]='Q';
+  assert.equal(CR.result(p),'mate');p.b[1][1]='';p.b[1][2]='Q';
+  assert.equal(CR.result(p),'stalemate');p.b[1][2]='';p.b[1][3]='Q';
+  const q=CR.start();assert.equal(CR.result(q,CR.moves(q),3),'repeat');
+  assert.equal(CR.key(q),CR.key({...q,ep:[4,2]}));
+  const k=CR.key(q);q.b[5][0]=q.b[6][0];q.b[6][0]='';assert.notEqual(k,CR.key(q));
+  const r=CR.start();r.b[3][4]='P';r.b[3][3]='p';assert.notEqual(CR.key(r),CR.key({...r,ep:[3,2]}));
+});
+require(path.join(UI,'games.js'));
+const AR=window.OCM.arcadeRules;
+ok('checkers forces capture, crowns mid-chain and blocks reverse king jumps',()=>{
+  const b=Array(64).fill(0);b[17]=b[49]=1;b[10]=b[21]=-1;
+  const list=AR.turns(b,1);assert.deepEqual(list.map(m=>m.steps[1].to),[30,39]);
+  for(const m of list){assert.equal(m.b[m.steps[1].to],2);assert.deepEqual(m.taken,[10,21])}
+  b.fill(0);b[35]=2;b[26]=b[44]=-1;
+  assert(AR.turns(b,1).every(m=>m.taken.length===1));
+  b[35]=1;b[26]=0;assert.equal(AR.turns(b,1)[0].steps[0].to,53);
+});
+ok('hard tic tac toe never loses across all human choices',()=>{
+  function play(b){
+    for(let i=0;i<9;i++)if(!b[i]){
+      const next=b.slice();next[i]='X';assert(!AR.win(next));if(!next.includes(''))continue;
+      const move=AR.ticMove(next,2);assert.equal(next[move],'');next[move]='O';if(!AR.win(next))play(next);
+    }
+  }
+  play(Array(9).fill(''));
+});
+ok('pong deflection and missed return',()=>{
+  const p={x:400,y:714,player:400,ai:100,vx:0,vy:400};
+  assert.equal(AR.pongStep(p,1/120,1),'hit');assert(p.vy<0&&p.ai<105);
+  p.wait=0;p.y=1;assert.equal(AR.pongStep(p,1/120,1),'player');assert(p.ai>100);
+});
+ok('pool momentum, pocket, scratch and safe respawn',()=>{
+  const a=AR.ball(300,300),b=AR.ball(341,300);a.vx=360;
+  AR.poolStep([a,b],1/120);assert(b.vx>330&&a.vx<10);
+  a.x=a.y=52;b.x=400;b.y=600;AR.poolStep([a,b],1/120);assert(a.out);
+  AR.respawn([a,b]);assert(!a.out&&a.x!==400&&!a.vx);
+});
 // 1. boot frames: right size, no junk, earth only uses white symbols and spaces
 globalThis.OCM = {};
 require(path.join(UI, 'earthdata.js'));

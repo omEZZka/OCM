@@ -10,18 +10,109 @@ function safe(b,w){for(let y=0;y<8;y++)for(let x=0;x<8;x++)if(b[y][x]===(w?'K':'
 function apply(b,m){let p=b[m.y][m.x];b[m.y][m.x]='';if(m.ep)b[m.y][m.tx]='';if(m.castle){b[m.ty][m.tx]=p;const from=m.castle==='K'?7:0,to=m.castle==='K'?5:3;b[m.ty][to]=b[m.ty][from];b[m.ty][from]='';return}if(m.promo)p=white(p)?(m.piece||'Q'):(m.piece||'Q').toLowerCase();b[m.ty][m.tx]=p}
 function pseudo(b,x,y,r,ep){const p=b[y][x],w=white(p),k=p.toUpperCase(),out=[];const add=(tx,ty,extra={})=>{if(inside(tx,ty)&&(!b[ty][tx]||white(b[ty][tx])!==w))out.push({x,y,tx,ty,...extra})};if(k==='P'){const d=w?-1:1,start=w?6:1,ny=y+d;if(inside(x,ny)&&!b[ny][x]){add(x,ny,{promo:ny===0||ny===7});if(y===start&&!b[y+2*d][x])add(x,y+2*d)}for(const dx of [-1,1]){const tx=x+dx;if(inside(tx,ny)&&b[ny][tx]&&white(b[ny][tx])!==w)add(tx,ny,{promo:ny===0||ny===7});if(ep&&ep[0]===tx&&ep[1]===ny)add(tx,ny,{ep:true})}}else if(k==='N'||k==='K'){for(const [dx,dy] of dirs[k])add(x+dx,y+dy);if(k==='K'&&x===4&&y===(w?7:0)&&!attacked(b,x,y,!w)){for(const side of ['K','Q']){const key=(w?'w':'b')+side,short=side==='K',tx=short?6:2,rook=b[y][short?7:0],clear=short?[5,6]:[1,2,3];if(r[key]&&rook===(w?'R':'r')&&clear.every(cx=>!b[y][cx])&&!attacked(b,short?5:3,y,!w)&&!attacked(b,tx,y,!w))out.push({x,y,tx,ty:y,castle:side})}}}else for(const [dx,dy] of dirs[k]){let xx=x+dx,yy=y+dy;while(inside(xx,yy)){if(!b[yy][xx])out.push({x,y,tx:xx,ty:yy});else{if(white(b[yy][xx])!==w)out.push({x,y,tx:xx,ty:yy});break}xx+=dx;yy+=dy} }return out}
 function legal(b,w,r,ep){const out=[];for(let y=0;y<8;y++)for(let x=0;x<8;x++)if(b[y][x]&&white(b[y][x])===w)for(const m of pseudo(b,x,y,r,ep)){if(b[m.ty][m.tx]&&b[m.ty][m.tx].toUpperCase()==='K')continue;for(const piece of (m.promo?['Q','R','B','N']:['Q'])){const move=m.promo?{...m,piece}:m,n=clone(b);apply(n,move);if(safe(n,w))out.push(move)}}return out}
-function chess(){let b=initial(),turn=true,r={wK:true,wQ:true,bK:true,bQ:true},ep=null,half=0,positions=new Map(),history=[],selected=null,targets=[],over=false,epoch=0;const info=h('div',{class:'arcade-note'},'Твой ход белыми · выбери фигуру и клетку'),cv=h('canvas',{class:'arcade-board chess-board'}),ctx=cv.getContext('2d');
-const posKey=()=>b.map(row=>row.join('')).join('/')+' '+(turn?'w':'b')+' '+Object.keys(r).filter(k=>r[k]).join('')+' '+(ep?ep.join(','):'-');
-function paint(){if(!cv.isConnected)return;const rect=cv.getBoundingClientRect(),d=window.devicePixelRatio||1,s=Math.min(rect.width,420);if(!s)return;cv.width=s*d;cv.height=s*d;ctx.setTransform(d,0,0,d,0,0);const q=s/8;for(let y=0;y<8;y++)for(let x=0;x<8;x++){ctx.fillStyle=(x+y)%2?'#817d91':'#eee9df';ctx.fillRect(x*q,y*q,q,q);if(selected&&selected[0]===x&&selected[1]===y){ctx.fillStyle='rgba(255,210,70,.55)';ctx.fillRect(x*q,y*q,q,q)}if(targets.some(m=>m.tx===x&&m.ty===y)){ctx.fillStyle='rgba(40,30,60,.3)';ctx.beginPath();ctx.arc((x+.5)*q,(y+.5)*q,b[y][x]?q*.36:q*.13,0,Math.PI*2);if(b[y][x]){ctx.lineWidth=q*.07;ctx.strokeStyle=ctx.fillStyle;ctx.stroke()}else ctx.fill()}const p=b[y][x];if(p){ctx.font=`${q*.78}px system-ui`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=white(p)?'#fffdf8':'#292936';ctx.shadowColor=white(p)?'#423e54':'#fff';ctx.shadowBlur=q*.08;ctx.fillText(glyph[p],(x+.5)*q,(y+.53)*q);ctx.shadowBlur=0}}}
-function finish(){const moves=legal(b,turn,r,ep);if(!moves.length){over=true;info.textContent=safe(b,turn)?(turn?'Лири выиграла матом':'Мат! Ты победила'):'Пат · ничья';return true}if(half>=100){over=true;info.textContent='Ничья · правило 50 ходов';return true}if((positions.get(posKey())||0)>=3){over=true;info.textContent='Ничья · троекратное повторение';return true}const pieces=b.flat().filter(Boolean),other=pieces.filter(p=>!['K','k'].includes(p));if(!other.length||other.length===1&&'BbNn'.includes(other[0])){over=true;info.textContent='Ничья · недостаточно материала';return true}let king;for(let y=0;y<8;y++)for(let x=0;x<8;x++)if(b[y][x]===(turn?'K':'k'))king=[x,y];info.textContent=king&&attacked(b,...king,!turn)?(turn?'Шах! Твой ход':'Шах Лири'):(turn?'Твой ход белыми':'Ход Лири');return false}
-function play(m){const moved=b[m.y][m.x],taken=b[m.ty][m.tx];history.push({b:clone(b),turn,r:{...r},ep,half,positions:new Map(positions)});if(moved==='K')r.wK=r.wQ=false;if(moved==='k')r.bK=r.bQ=false;if(moved==='R'&&m.x===0&&m.y===7||taken==='R'&&m.tx===0&&m.ty===7)r.wQ=false;if(moved==='R'&&m.x===7&&m.y===7||taken==='R'&&m.tx===7&&m.ty===7)r.wK=false;if(moved==='r'&&m.x===0&&m.y===0||taken==='r'&&m.tx===0&&m.ty===0)r.bQ=false;if(moved==='r'&&m.x===7&&m.y===0||taken==='r'&&m.tx===7&&m.ty===0)r.bK=false;ep=moved.toUpperCase()==='P'&&Math.abs(m.ty-m.y)===2?[m.x,(m.ty+m.y)/2]:null;half=moved.toUpperCase()==='P'||taken||m.ep?0:half+1;apply(b,m);turn=!turn;positions.set(posKey(),(positions.get(posKey())||0)+1);selected=null;targets=[];finish();paint();if(!turn&&!over){info.textContent='Лири думает…';const token=epoch;setTimeout(()=>{if(token===epoch&&cv.isConnected&&!turn&&!over)ai()},280)}}
  const pieceValue={P:100,N:320,B:330,R:500,Q:900,K:0};
- function evaluate(pos){let score=0,heavy=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const p=pos.b[y][x];if(!p)continue;const k=p.toUpperCase(),w=white(p),advance=w?6-y:y-1,center=3.5-(Math.abs(x-3.5)+Math.abs(y-3.5))/2;let v=pieceValue[k];if(k==='P')v+=advance*9+center*2;else if(k==='N'||k==='B')v+=center*12;else if(k==='Q')v+=center*3;if(k!=='P'&&k!=='K')heavy+=pieceValue[k];score+=w?v:-v}return (pos.turn?score:-score)+(heavy<=1300?(pos.turn?0:0):0)}
+ function evaluate(pos){let score=0;for(let y=0;y<8;y++)for(let x=0;x<8;x++){const p=pos.b[y][x];if(!p)continue;const k=p.toUpperCase(),w=white(p),advance=w?6-y:y-1,center=3.5-(Math.abs(x-3.5)+Math.abs(y-3.5))/2;let v=pieceValue[k];if(k==='P')v+=advance*9+center*2;else if(k==='N'||k==='B')v+=center*12;else if(k==='Q')v+=center*3;score+=w?v:-v}return pos.turn?score:-score}
  function after(pos,m){const next={b:clone(pos.b),turn:!pos.turn,r:{...pos.r},ep:null,half:pos.half+1};const moved=next.b[m.y][m.x],taken=next.b[m.ty][m.tx];if(moved.toUpperCase()==='K'){if(white(moved))next.r.wK=next.r.wQ=false;else next.r.bK=next.r.bQ=false}if(moved==='R'&&m.y===7&&m.x===0||taken==='R'&&m.ty===7&&m.tx===0)next.r.wQ=false;if(moved==='R'&&m.y===7&&m.x===7||taken==='R'&&m.ty===7&&m.tx===7)next.r.wK=false;if(moved==='r'&&m.y===0&&m.x===0||taken==='r'&&m.ty===0&&m.tx===0)next.r.bQ=false;if(moved==='r'&&m.y===0&&m.x===7||taken==='r'&&m.ty===0&&m.tx===7)next.r.bK=false;if(moved.toUpperCase()==='P'&&Math.abs(m.ty-m.y)===2)next.ep=[m.x,(m.y+m.ty)/2];if(moved.toUpperCase()==='P'||taken||m.ep)next.half=0;apply(next.b,m);return next}
- function search(pos,depth,alpha,beta,deadline,ply){if(Date.now()>deadline)throw 0;const moves=legal(pos.b,pos.turn,pos.r,pos.ep);if(!moves.length)return safe(pos.b,pos.turn)?-100000+ply:0;if(depth<=0||pos.half>=100)return evaluate(pos);moves.sort((a,z)=>{const gain=m=>({P:100,N:320,B:330,R:500,Q:900,K:20000}[((pos.b[m.ty][m.tx]||'').toUpperCase())]||0)+(m.promo?800:0);return gain(z)-gain(a)});let best=-Infinity;for(const m of moves){const v=-search(after(pos,m),depth-1,-beta,-alpha,deadline,ply+1);if(v>best)best=v;if(v>alpha)alpha=v;if(alpha>=beta)break}return best}
- function engineMove(){const root={b:clone(b),turn:false,r:{...r},ep:ep&&ep.slice(),half},moves=legal(root.b,root.turn,root.r,root.ep);if(!moves.length){finish();return}let chosen=moves[0],deadline=Date.now()+500;try{for(let depth=1;depth<=3;depth++){let scored=[];for(const m of moves){const v=-search(after(root,m),depth-1,-Infinity,Infinity,deadline,1);scored.push([m,v])}scored.sort((a,z)=>z[1]-a[1]);if(scored.length)chosen=scored[0][0]}}catch(_){}play(chosen)}
- function ai(){engineMove()}
-function choose(i){if(over||!turn)return;const x=i%8,y=Math.floor(i/8),p=b[y][x];if(selected){const m=targets.find(a=>a.tx===x&&a.ty===y);if(m){if(m.promo){const picker=h('div',{class:'chess-promo'},...['Q','R','B','N'].map((k,j)=>h('button',{class:'btn',title:['Ферзь','Ладья','Слон','Конь'][j],onclick:()=>{m.piece=k;picker.remove();play(m)}},glyph[k])));cv.parentElement.insertBefore(picker,cv.nextSibling);return}play(m);return}}if(p&&white(p)){selected=[x,y];targets=legal(b,true,r,ep).filter(m=>m.x===x&&m.y===y);info.textContent=targets.length?'Выбери подсвеченную клетку':'У этой фигуры нет хода'}else{selected=null;targets=[];info.textContent='Твой ход белыми · выбери фигуру и клетку'}paint()}
-cv.onclick=e=>{const rect=cv.getBoundingClientRect();choose(Math.floor((e.clientY-rect.top)/rect.height*8)*8+Math.floor((e.clientX-rect.left)/rect.width*8))};const ro=new ResizeObserver(paint);ro.observe(cv);const host=h('div',{class:'chess-game'},info,cv,h('div',{class:'chess-controls'},h('button',{class:'btn sm',onclick:()=>{if(!history.length)return;epoch++;const s=history.pop();b=s.b;turn=s.turn;r=s.r;ep=s.ep;half=s.half;positions=s.positions;over=false;info.textContent='Ход отменён · твой ход';paint()}},'Отменить ход'),h('button',{class:'btn sm',onclick:()=>{epoch++;b=initial();turn=true;r={wK:true,wQ:true,bK:true,bQ:true};ep=null;half=0;positions=new Map();history=[];over=false;selected=null;targets=[];info.textContent='Твой ход белыми · выбери фигуру и клетку';paint()}},'Новая партия')));const mo=new MutationObserver(()=>{if(!host.isConnected){epoch++;ro.disconnect();mo.disconnect()}});mo.observe(document.documentElement,{childList:true,subtree:true});requestAnimationFrame(paint);return host}
-O.chessRules={initial,legal,apply,attacked,safe,white};O.chessGame=chess;
+const start=()=>({b:initial(),r:{wK:true,wQ:true,bK:true,bQ:true},turn:true,half:0,ep:null});
+const moves=p=>legal(p.b,p.turn,p.r,p.ep);
+function key(p,list){
+  const rights=['wK','wQ','bK','bQ'].filter(k=>p.r[k]).join('');
+  const ep=p.ep&&(list||moves(p)).some(m=>m.ep)?p.ep.join(''):'-';
+  return p.b.flat().map(v=>v||'.').join('')+p.turn+rights+ep;
+}
+function result(p,list=moves(p),count=1){
+  if(!list.length)return safe(p.b,p.turn)?'stalemate':'mate';
+  if(count>=3)return 'repeat';
+  if(p.half>=100)return 'fifty';
+  let minors=0,knights=0,colors=0;
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++){
+    const v=p.b[y][x].toUpperCase();
+    if(!v||v==='K')continue;
+    if(v==='B')colors|=1<<((x+y)%2);
+    else if(v==='N')knights++;
+    else return '';
+    minors++;
+  }
+  return minors<2||(!knights&&colors!==3)?'material':'';
+}
+function best(p,level,history=[]){
+  const root=moves(p),trail=history.slice(),deadline=Date.now()+(level===2?240:95);
+  if(!level||!root.length)return root[Math.floor(Math.random()*root.length)];
+  const timeout=Symbol();
+  function search(s,depth,a,b,ply){
+    if(Date.now()>deadline)throw timeout;
+    const list=moves(s),id=key(s,list),end=result(s,list,1+trail.filter(t=>t===id).length);
+    if(end)return end==='mate'?-100000+ply:0;
+    if(!depth)return evaluate(s);
+    const gain=m=>(pieceValue[s.b[m.ty][m.tx].toUpperCase()]||0)+(m.promo?800:0);
+    list.sort((l,r)=>gain(r)-gain(l));
+    trail.push(id);
+    for(const m of list){
+      a=Math.max(a,-search(after(s,m),depth-1,-b,-a,ply+1));
+      if(a>=b)break;
+    }
+    trail.pop();return a;
+  }
+  let choice=root[0];
+  try{
+    for(let d=1;d<=(level===2?4:2);d++){
+      let score=-Infinity,candidate;
+      for(const m of root){
+        const v=-search(after(p,m),d-1,-Infinity,-score,1);
+        if(v>score){candidate=m;score=v;if(d===1)choice=m;}
+      }
+      choice=candidate;
+      root.unshift(root.splice(root.indexOf(choice),1)[0]);
+    }
+  }catch(e){if(e!==timeout)throw e;}
+  return choice;
+}
+const square=(x,y)=>'abcdefgh'[x]+(8-y);
+function chess(g){
+  const states=[start()],keys=[key(states[0])],log=h('div',{class:'arcade-log'}),picker=h('div',{class:'chess-promo'});
+  let p,list,end,selected,targets;
+  const undo=g.button('Отменить ход',()=>{
+    if(states.length===1)return;
+    g.cancel();states.splice(states.length-(p.turn?2:1));keys.length=states.length;refresh();
+  });
+  g.extra.append(picker,log);g.actions.prepend(undo);
+  function refresh(){
+    p=states.at(-1);list=moves(p);selected=-1;targets=[];picker.replaceChildren();
+    end=result(p,list,keys.filter(k=>k===keys.at(-1)).length);
+    undo.disabled=states.length===1;
+    log.textContent=states.slice(1).map(({last:m},i)=>(i%2?'':(i/2+1)+'. ')+square(m.x,m.y)+'–'+square(m.tx,m.ty)+(m.piece||'')).join('  ');
+    log.scrollLeft=log.scrollWidth;
+    const text={mate:p.turn?'Мат · Лири победила':'Мат · твоя победа!',stalemate:'Пат · ничья',repeat:'Ничья · троекратное повторение',fifty:'Ничья · 50 ходов',material:'Ничья · мало материала'};
+    g.say(text[end]||((safe(p.b,p.turn)?'':'Шах! ')+(p.turn?'Твой ход · белые':'Лири думает…')));
+    g.paint();
+    if(!end&&!p.turn)g.later(()=>play(best(p,g.level,keys)));
+  }
+  function play(m){
+    const next=after(p,m);next.last=m;states.push(next);keys.push(key(next));refresh();g.tone(end?740:360);
+  }
+  g.cell(8,i=>{
+    if(end||!p.turn||picker.firstChild)return;
+    const options=targets.filter(m=>m.ty*8+m.tx===i);
+    if(options.length>1){
+      g.say('Выбери фигуру');
+      options.forEach(m=>picker.append(g.button(glyph[m.piece],()=>play(m))));return;
+    }
+    if(options.length)return play(options[0]);
+    selected=i===selected?-1:i;targets=list.filter(m=>m.y*8+m.x===selected);g.paint();
+  });
+  g.draw=c=>g.grid((i,x,y)=>{
+    const a=i%8,b=i>>3,v=p.b[b][a],last=p.last;
+    if(last&&(last.y*8+last.x===i||last.ty*8+last.tx===i))g.highlight(x,y,'#ffdb6566');
+    if(selected===i&&targets.length)g.highlight(x,y);
+    if(v){
+      c.font='80px serif';c.textAlign='center';c.textBaseline='middle';
+      c.lineWidth=4;c.strokeStyle=white(v)?'#342942':'#ede7fa';c.fillStyle=white(v)?'#fffdf6':'#252239';
+      const icon=glyph[v.toLowerCase()]+'\ufe0e';c.strokeText(icon,x,y+4);c.fillText(icon,x,y+4);
+    }
+    if(targets.some(m=>m.ty*8+m.tx===i))g.dot(x,y,v?42:13,'#237868bb',!!v);
+  });
+  refresh();
+}
+O.chessRules={initial,legal,apply,attacked,safe,white,start,after,key,result,best,moves};
+O.chessGame=chess;
 })();
