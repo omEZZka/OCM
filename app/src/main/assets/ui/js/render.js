@@ -2,49 +2,47 @@
 const O=window.OCM,h=O.h;
 
 // ---- Unified Grayscale Media Viewer & Photo Attachment Cards ----
-O.openImageLightbox=(src,caption,filename)=>{
-  const resolved=(O.resolveMediaUrl?O.resolveMediaUrl(src):src)||src;
+O.openImageLightbox=(src,caption,filename,gallery)=>{
+  const resolve=u=>(O.resolveMediaUrl?O.resolveMediaUrl(u):u)||u;
   const fname=filename||(caption&&!/\s{3,}/.test(caption)?caption:'')||'opencode_image.png';
-  let zoomed=false;
-  const img=h('img',{
-    class:'ocm-lb-img',
-    src:resolved,
-    alt:caption||fname,
-    onclick:e=>{
-      e.stopPropagation();
-      zoomed=!zoomed;
-      img.classList.toggle('zoomed',zoomed);
-    }
-  });
-  const close=()=>{
-    if(!lb.isConnected)return;
-    lb.classList.remove('on');
-    setTimeout(()=>{if(lb.isConnected)lb.remove()},200);
-    const i=O.sheets.indexOf(api);
-    if(i>=0)O.sheets.splice(i,1);
-  };
+  // Галерея: текущее фото плюс остальные видимые картинки на экране, чтобы листать без закрытия.
+  let items=(gallery||[]).map(x=>typeof x==='string'?{src:x,caption:'',filename:O.basename(x.split('?')[0])}:x).filter(x=>x&&x.src);
+  if(!items.length){
+    document.querySelectorAll('.ocm-media-img,.ig-img,.att-card .att-thumb img').forEach(el=>{
+      const raw=el.getAttribute('src')||'';if(raw)items.push({src:raw,caption:el.getAttribute('alt')||'',filename:O.basename(raw.split('?')[0])||'image.png'});
+    });
+  }
+  const current=resolve(src);
+  if(!items.some(x=>resolve(x.src)===current))items.unshift({src:current,caption:caption||'',filename:fname});
+  items=items.filter((x,i,a)=>a.findIndex(y=>resolve(y.src)===resolve(x.src))===i);
+  let idx=Math.max(0,items.findIndex(x=>resolve(x.src)===current)),zoomed=false;
+  const img=h('img',{class:'ocm-lb-img',src:resolve(items[idx].src),alt:caption||fname,
+    onclick:e=>{e.stopPropagation();zoomed=!zoomed;img.classList.toggle('zoomed',zoomed)}});
+  const titleEl=h('b'),subEl=h('span'),counter=h('span',{class:'ocm-lb-count'});
+  const close=()=>{if(!lb.isConnected)return;lb.classList.remove('on');setTimeout(()=>{if(lb.isConnected)lb.remove()},200);const i=O.sheets.indexOf(api);if(i>=0)O.sheets.splice(i,1)};
   const api={root:null,close};
+  const paint=()=>{const it=items[idx]||items[0];const r=resolve(it.src);img.src=r;img.alt=it.caption||it.filename||'';img.classList.remove('zoomed');zoomed=false;titleEl.textContent=it.caption||O.basename(it.filename||r)||O.tr('Generated image','Изображение');subEl.textContent=it.filename||'';counter.textContent=items.length>1?(idx+1)+' / '+items.length:''};
+  const step=d=>{if(items.length<2)return;idx=(idx+d+items.length)%items.length;paint()};
+  const save=()=>{const r=img.src||resolve(items[idx].src),n=items[idx].filename||fname;if(O.native&&O.native.saveImage)O.native.saveImage(r,n);else O.toast(O.tr('Saved','Сохранено'))};
+  const share=()=>{const r=img.src||resolve(items[idx].src),n=items[idx].filename||fname;if(O.native&&O.native.shareImage)O.native.shareImage(r,n)};
+  const nav=h('button',{class:'ibtn','aria-label':'Предыдущее фото',onclick:()=>step(-1)},O.icon('chevL'));
+  const next=h('button',{class:'ibtn','aria-label':'Следующее фото',onclick:()=>step(1)},O.icon('chevR'));
   const lb=h('div',{class:'ocm-lightbox',onclick:close},
     h('div',{class:'ocm-lb-top',onclick:e=>e.stopPropagation()},
       h('button',{class:'ibtn',title:O.tr('Close','Закрыть'),onclick:close},O.icon('x')),
-      h('div',{class:'ocm-lb-ttl grow'},
-        h('b',null,caption||O.basename(fname)||O.tr('Generated image','Изображение')),
-        caption&&caption!==fname?h('span',null,O.basename(fname)):null
-      ),
-      h('button',{class:'ibtn',title:O.tr('Save to Downloads','Сохранить в Загрузки'),onclick:()=>{
-        if(O.native&&O.native.saveImage)O.native.saveImage(resolved,fname);
-        else O.toast(O.tr('Saved','Сохранено'));
-      }},O.icon('download')),
-      h('button',{class:'ibtn',title:O.tr('Share','Поделиться'),onclick:()=>{
-        if(O.native&&O.native.shareImage)O.native.shareImage(resolved,fname);
-      }},O.icon('share'))
-    ),
-    h('div',{class:'ocm-lb-stage'},img)
-  );
-  api.root=lb;
-  document.body.append(lb);
-  O.sheets.push(api);
-  requestAnimationFrame(()=>lb.classList.add('on'));
+      h('div',{class:'ocm-lb-ttl grow'},titleEl,subEl)),
+    h('div',{class:'ocm-lb-stage'},img),
+    h('div',{class:'ocm-lb-bar',onclick:e=>e.stopPropagation()},
+      nav,h('span',{class:'ocm-lb-count'},''),next,
+      h('button',{class:'ibtn',title:O.tr('Save to Downloads','Сохранить в Загрузки'),onclick:save},O.icon('download')),
+      h('button',{class:'ibtn',title:O.tr('Share','Поделиться'),onclick:share},O.icon('share'))));
+  // счётчик и кнопки перелистывания — в нижней прокручиваемой панели
+  lb.querySelector('.ocm-lb-bar').replaceChild(counter,lb.querySelector('.ocm-lb-bar .ocm-lb-count'));
+  if(items.length<2){nav.style.display='none';next.style.display='none'}
+  let sx=0,sy=0;const stage=lb.querySelector('.ocm-lb-stage');
+  stage.addEventListener('touchstart',e=>{const t=e.touches[0];if(t){sx=t.clientX;sy=t.clientY}},{passive:true});
+  stage.addEventListener('touchend',e=>{const t=e.changedTouches[0];if(!t)return;const dx=t.clientX-sx,dy=t.clientY-sy;if(Math.abs(dx)>46&&Math.abs(dx)>Math.abs(dy)*1.3)step(dx<0?1:-1)},{passive:true});
+  paint();api.root=lb;document.body.append(lb);O.sheets.push(api);requestAnimationFrame(()=>lb.classList.add('on'));
 };
 
 O.on('media_saved',d=>{

@@ -37,6 +37,7 @@ O.chatInit=root=>{
   revEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});
   todoEl=h('div',{class:'hide',style:{padding:'0 10px 6px'}});
   dockEl=h('div',{id:'dock'});statusEl=h('div',{class:'status-line hide'});
+  const childSessionsEl=h('div',{class:'chat-child-sessions hide'});
   popEl=h('div',{id:'pop',class:'hide'});attsEl=h('div',{class:'atts hide'});
   nokeyEl=h('div',{class:'nokey hide'},h('span',{class:'grow'},O.tr('No models connected.','Модели не подключены.')),h('button',{class:'btn sm',onclick:()=>O.openConnect()},O.icon('key'),O.tr('Connect','Подключить')));
   ta=h('textarea',{rows:1,placeholder:O.tr('Message Liry…','Сообщение Лири…'),oninput:onInput,onclick:onInput,onkeyup:e=>{if(e.key.length>1)onInput()}});
@@ -74,7 +75,18 @@ O.chatInit=root=>{
   const cbarRow=h('div',{class:'cbar-row'},cbarLeft,cbarRight);
   comp=h('div',{id:'composer'},popEl,h('div',{class:'cbox'},nokeyEl,attsEl,ta,cbarRow),fileIn);
   const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,jumpEl);
-  root.append(wrap,revEl,todoEl,statusEl,dockEl,comp);
+  root.append(wrap,revEl,todoEl,statusEl,dockEl,childSessionsEl,comp);
+  const renderChildSessions=()=>{
+    childSessionsEl.replaceChildren();
+    const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid);
+    if(!children.length){childSessionsEl.classList.add('hide');return}
+    childSessionsEl.classList.remove('hide');
+    children.sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0)).forEach(x=>{
+      childSessionsEl.append(h('button',{class:'chat-child-chip',onclick:()=>openChild(x.id)},O.icon('bot'),h('span',null,x.title||x.name||'Сессия субагента'),O.icon('chevR','chev')));
+    });
+  };
+  bus.on('sessions',renderChildSessions);bus.on('session',renderChildSessions);bus.on('open',renderChildSessions);
+  renderChildSessions();
   bus.on('open',()=>{renderAll();if(pending)showPending()});
   // отправить готовый ответ из кнопки-предложения, не трогая набранный черновик
   O.sendQuick=text=>{if(busy()||pending){O.toast('Подождите, Лири ещё отвечает');return false}const draft=ta.value;ta.value=text;onSend();ta.value=draft;onInput();return true};
@@ -235,6 +247,7 @@ function rotateIdeas(cards){
       setTimeout(()=>paintIdea(card,next),420)},i*160)});
   },15000);
 }
+const isCompactionMsg=m=>!!(m&&m.info&&(m.info.mode==='compaction'||m.info.summary===true));
 function ensureMsg(m){
   if(!m||!m.info)return;
   const rv=revisionKey();if(rv&&m.info.id>=rv)return;
@@ -244,9 +257,10 @@ function ensureMsg(m){
     msgsEl.insertBefore(el,before);
     const prev=el.previousElementSibling; // новый вопрос: строка прошлого ответа больше не «живая»
     if(m.info.role==='user'&&prev&&prev.classList.contains('assistant')){const pm=O.visibleMsgs(S.sid).find(x=>x.info.id===prev.dataset.id);if(pm)updateStatusLine(prev,pm)}}
-  else{syncParts(el,m);metaUpdate(el,m)}}
+  else if(!isCompactionMsg(m)){syncParts(el,m);metaUpdate(el,m)}}
 function buildMsg(m){
   const el=h('div',{class:'msg '+m.info.role,'data-id':m.info.id},h('div',{class:'m-body'}),h('div',{class:'m-meta'}));
+  if(isCompactionMsg(m)){el.classList.add('context-compaction');el.firstChild.textContent=O.tr('Context compacted','Контекст сжат');el.lastChild.textContent='';el._compaction=true;msgEls.set(m.info.id,el);return el}
   // нажатие или долгое нажатие на сообщение открывает меню с реакциями
   const skip='a,button,summary,input,textarea,pre,img,video,.codeblock,.st-line,.ocm-media-card,.m-meta,.lc-viz,.lc-choices,.att-grid,.ig-card,.ig-prompt';
   const tap=e=>{if(e.target.closest(skip)||(getSelection&&String(getSelection()).length))return;e.preventDefault();msgActions(m)};
@@ -256,6 +270,7 @@ function showPart(m,p){
   if(m.info.role==='user')return(p.type==='text'&&!p.synthetic&&!p.ignored)||p.type==='file'||p.type==='agent';
   switch(p.type){case'text':case'imagegen':return true;case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'tool':case'file':case'patch':case'retry':case'compaction':return true}return false}
 function syncParts(el,m){
+  if(el._compaction||el.classList.contains('context-compaction'))return;
   const body=el.firstChild,stack=body.querySelector(':scope > .tool-stack');if(stack){for(const t of [...stack.querySelectorAll('.tool-stack-list > .tool-stack-action')])body.insertBefore(t,stack);stack.remove()}
   const keep=new Set();let prev=null;
   for(const p of m.parts){if(!showPart(m,p))continue;keep.add(p.id);
@@ -274,8 +289,9 @@ function collapseToolStack(body,m){
   const old=body.querySelector(':scope > .tool-stack');if(old)old.remove();
   if(!tools.length)return;
   const all=tools.length,expanded=wasExpanded,running=tools.filter(x=>x.classList.contains('running')||x.classList.contains('pending')).length,errors=tools.filter(x=>x.classList.contains('error')).length,done=tools.filter(x=>x.classList.contains('done')||x.classList.contains('completed')).length;
-  const state=running?('В работе · '+running):errors?('Ошибок · '+errors):done?('Готово · '+done):'Действия';
-  const stack=h('div',{class:'tool-stack'+(expanded?' expanded':'')+(errors?' has-error':'')+(running?' is-running':'')}),summary=h('button',{class:'tool-stack-head',onclick:()=>{body._toolStackExpanded=!stack.classList.contains('expanded');stack.classList.toggle('expanded',body._toolStackExpanded)}},O.icon('terminal'),h('span',{class:'grow'},O.tr('Agent actions','Действия агента')+' · '+all),h('span',{class:'tool-stack-state'+(errors?' err':running?' active':' ok')},running?h('span',{class:'spin'}):O.icon(errors?'alert':'check')),h('span',{class:'stack-state-text'},state),O.icon('chevR','chev'));
+  const state=running?('Выполняю команды · '+running):errors?('Ошибка · '+errors):done?('Выполнил команды · '+done):'Работаю';
+  const thoughts=tools.filter(x=>x._p&&x._p.type==='reasoning').length,helpers=tools.filter(x=>x._p&&x._p.type==='tool'&&x._p.tool==='task').length,commands=tools.filter(x=>x._p&&x._p.type==='tool'&&x._p.tool==='bash').length;
+  const stack=h('div',{class:'tool-stack'+(expanded?' expanded':'')+(errors?' has-error':'')+(running?' is-running':'' )}),summary=h('button',{class:'tool-stack-head',onclick:()=>{body._toolStackExpanded=!stack.classList.contains('expanded');stack.classList.toggle('expanded',body._toolStackExpanded)}},O.icon('terminal'),h('span',{class:'grow'},thoughts?'Подумал':null,helpers?' · Позвал помощника'+(helpers>1?' x'+helpers:''):null,commands?' · '+(running?'Выполняет команду':'Выполнил команду')+' ('+commands+')':null,(!thoughts&&!helpers&&!commands)?'Действия агента · '+all:null),h('span',{class:'tool-stack-state'+(errors?' err':running?' active':' ok')},running?h('span',{class:'spin'}):O.icon(errors?'alert':'check')),h('span',{class:'stack-state-text'},state),O.icon('chevR','chev'));
   const list=h('div',{class:'tool-stack-list'});
   for(const t of tools){t.classList.add('tool-stack-action');list.append(t)}
   stack.append(summary,list);
@@ -505,6 +521,8 @@ function statusInfo(turn){
   const tools=all.filter(p=>p.type==='tool');
   const sess=S.status[S.sid];
   const live=turn.newest&&!lastM.info.error&&(sess?sess.type!=='idle':!(lastM.info.time&&lastM.info.time.completed));
+  const compression=turn.msgs.find(x=>x.info.mode==='compaction'||x.info.summary===true);
+  if(compression)return{live:false,label:'Контекст сжат',detail:'',kind:'ok',diff:null};
   const ls=O.liryState||{};
   const classify=p=>ls.classifyTool?ls.classifyTool(p.tool):null;
   if(live){
@@ -547,6 +565,7 @@ function paintStatus(st){
   st._shown=info.label+'|'+info.detail}
 function updateStatusLine(el,m){
   if(!m||m.info.role!=='assistant')return;
+  if(el&&(el._compaction||el.classList.contains('context-compaction')))return;
   if(m.info.img){markEmpty(msgEls.get(m.info.id)||el);return}   // у картинки свой прогресс, строки статуса нет
   const turn=turnOf(m),lastM=turn.msgs[turn.msgs.length-1];
   if(!turn.last){const lastEl=msgEls.get(lastM.info.id);if(lastEl&&lastEl!==el)updateStatusLine(lastEl,lastM);else markEmpty(el);return}
@@ -573,18 +592,30 @@ function updateStatusLine(el,m){
   updateResponseMetrics(el,lastM)}
 function updateResponseMetrics(el,m){
   if(!el||!m||m.info.role!=='assistant')return;
+  if(el._compaction||el.classList.contains('context-compaction'))return;
   const body=el.firstChild,i=m.info,t=i.tokens||{},out=Number(t.output)||0;
   let row=body.querySelector(':scope>.response-metrics');
-  if(!out){if(row)row.remove();return}
+    if(!row){row=h('div',{class:'response-metrics'});body.append(row)}
   const start=Number(i.time&&i.time.created),end=Number(i.time&&i.time.completed);
   const elapsed=start>0&&end>=start?(end-start)/1000:null;
   const rate=elapsed>0?out/elapsed:null;
   const actualStamp=end>0?end:(start>0?start:0);
   const actual=actualStamp?new Date(actualStamp).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-  const parts=[String(out), rate!=null?rate.toFixed(1):'0', elapsed!=null?elapsed.toFixed(1):'0', actual];
-  if(!row){row=h('div',{class:'response-metrics'});body.append(row)}
-  row.textContent=parts.join(' | ');
+  row.textContent=['Т. '+out,'Т/с '+(rate!=null?rate.toFixed(1):'0'),'с '+(elapsed!=null?elapsed.toFixed(1):'0'),actual].join(' | ');
 }
+O.contextAutoCompact=async()=>{
+  if(!S.sid||!S.model||!O.contextUsage)return false;
+  const u=O.contextUsage(S.sid),key='compact:'+S.sid;
+  if(!u||!u.lim||u.pct==null)return false;
+  if(u.pct<70){if(O.store.get(key,0))O.store.set(key,0);return false}
+  const last=Number(O.store.get(key,0))||0;
+  if(u.pct<88||busy()||(last&&Date.now()-last<5*60*1000))return false;
+  // Метка нужна только как пауза между попытками; ошибка не должна отключать сжатие навсегда.
+  O.store.set(key,Date.now());
+  const ok=await doCompact();
+  if(!ok)O.store.set(key,0);
+  return ok;
+};
 // Шаг без видимого содержимого не должен занимать место в ленте.
 function markEmpty(el){
   const vis=[...el.firstChild.children].some(c=>!c.classList.contains('tool-hidden')&&!c.classList.contains('think'));
@@ -725,7 +756,7 @@ function fillToolLegacy(el,p){const st=p.state||{},m=toolMeta(p),isOpen=S.opts.d
     el.append(box);
   }
   if(isOpen)el.append(h('div',{class:'tool-b'},toolBody(p)))}
-async function openChild(sid){try{if(!O.child(sid)){const s=await api('GET','/session/'+sid);(S.childSessions=S.childSessions||{})[sid]=s}}catch{}trail.push(S.sid);await O.openSession(sid);bus.emit('session')}
+async function openChild(sid){try{if(!O.child(sid)){const s=await api('GET','/session/'+sid);(S.childSessions=S.childSessions||{})[sid]=s}const from=S.sid;await O.openSession(sid);if(O.child(S.sid)&&from&&from!==S.sid&&!trail.includes(from))trail.push(from);bus.emit('session')}catch(e){O.toast(e.message||'Не удалось открыть сессию субагента',3000)}}
 
 // ---- banners / dock ----
 function renderRevert(){const s=cur();revEl.textContent='';
@@ -1125,7 +1156,7 @@ const BUILTINS=[
  {n:'init',d:'Создать или обновить AGENTS.md',i:'doc',run:()=>doInit()},
  {n:'undo',d:'Отменить последнее сообщение и его изменения файлов',i:'undo',run:()=>doUndo()},
  {n:'redo',d:'Вернуть отменённые изменения',i:'redo',run:()=>doRedo()},
- {n:'compact',d:'Сжать сессию, чтобы освободить контекст',i:'refresh',run:()=>doCompact()},
+  {n:'compact',d:'Сжать сессию, чтобы освободить контекст',i:'refresh',run:()=>doCompact()},
  {n:'share',d:'Поделиться сессией',i:'share',run:()=>doShare()},
  {n:'unshare',d:'Отключить шаринг',i:'share',run:()=>doUnshare()},
  {n:'export',d:'Экспорт диалога в Markdown',i:'down',run:()=>doExport()},
@@ -1143,7 +1174,8 @@ async function sess(){if(S.sid)return S.sid;const s=await O.newSession();return 
 async function doInit(){if(!S.model)return O.openConnect();try{const sid=await sess();api('POST','/session/'+sid+'/init',{messageID:O.mid(),providerID:S.model.providerID,modelID:S.model.modelID},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}}
 async function doUndo(){const l=O.visibleMsgs(S.sid||'').filter(m=>m.info.role==='user'&&!m.info.img);if(!l.length)return O.toast('Нечего отменять');revertTo(l[l.length-1])}
 async function doRedo(){try{await api('POST','/session/'+S.sid+'/unrevert',{})}catch(e){O.toast(e.message)}}
-async function doCompact(){if(!S.sid||!S.model)return;try{await api('POST','/session/'+S.sid+'/summarize',{providerID:S.model.providerID,modelID:S.model.modelID},{timeout:600000});O.toast('Сессия сжата')}catch(e){O.toast(e.message)}}
+ async function doCompact(){if(!S.sid||!S.model||chatRoot&&chatRoot.classList.contains('is-compacting'))return false;const sid=S.sid;chatRoot&&chatRoot.classList.add('is-compacting');O.toast(O.tr('Compacting context…','Сжимаю контекст…'),1600);try{await api('POST','/session/'+sid+'/summarize',{providerID:S.model.providerID,modelID:S.model.modelID},{timeout:600000});await O.syncSessionMessages(sid);O.toast(O.tr('Context compacted','Контекст сжат'));return true}catch(e){O.toast(e.message,3500);return false}finally{chatRoot&&chatRoot.classList.remove('is-compacting')}}
+ O.compactSession=doCompact;
 async function doShare(){try{const s=await api('POST','/session/'+S.sid+'/share',{});const u=s.share&&s.share.url;if(u){O.native.copy(u);O.native.share(u)}}catch(e){O.toast(e.message)}}
 async function doUnshare(){try{await api('DELETE','/session/'+S.sid+'/share');O.toast('Шаринг остановлен')}catch(e){O.toast(e.message)}}
 function doExport(){if(!S.sid)return;const md=O.visibleMsgs(S.sid).map(m=>'## '+(m.info.role==='user'?'Пользователь':'Ассистент')+'\n\n'+m.parts.filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.text).join('\n\n')).join('\n\n');O.native.share(md)}
@@ -1207,7 +1239,8 @@ O.renderUserText=(el,text)=>{
   el.append(h('div',{class:'att-grid'+(paths.length===1?' single':'')},paths.map(pp=>{
     const nm=O.basename(pp);
     const isImg=/\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(nm);
-    return h('button',{class:'att-card',title:pp,onclick:()=>O.native.copy(pp)},
+    const open=isImg?()=>{if(O.openImageLightbox)O.openImageLightbox(O.resolveMediaUrl?O.resolveMediaUrl(pp):pp,nm,nm);else O.openFile(pp)}:()=>O.openFile(pp);
+    return h('button',{class:'att-card',title:pp,onclick:open},
       attThumb(nm,isImg&&O.resolveMediaUrl?O.resolveMediaUrl(pp):null),
       h('span',{class:'att-txt'},h('b',null,nm),h('i',null,attMeta(nm,null,pp))))})) )};
 O.insertText=t=>{ta.value=t;onInput();ta.focus()};
@@ -1315,6 +1348,7 @@ async function onSend(opts){
     if(chatRoot)chatRoot.classList.remove('chat-launching','is-empty');
     const m=O.upsertMsg({id:mid,sessionID:sid,role:'user',time:{created:Date.now()},agent:S.agent,model:S.model});m.local=true;
     m.parts=parts.map((p,i)=>Object.assign({id:'prt_local'+i,sessionID:sid,messageID:mid},p));pending=null;bus.emit('msg',sid,m);hidePending();scrollEnd(true);
+    if(!onDevice()&&O.contextAutoCompact)await O.contextAutoCompact();
     if(!onDevice()&&O.teamSync&&O.team&&O.team.mode!=='off')await O.teamSync();
     await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:sendAgent(),model:S.model,variant:(O.voiceChatActive?voiceVariant():S.variant)||undefined,system:[nickPrompt(),selfCheck(),O.memoryPrompt?O.memoryPrompt():'',O.teamInstruction?O.teamInstruction():'',onDevice()?'':(O.chatSystem?O.chatSystem()+' ':'')+'You are Liry, the coding assistant in Liry Code for Android. Use the user’s language. When asked for app controls, offer a button such as <button data-action="settings">Настройки</button>. Allowed navigation: settings, appearance, models, local_models, voices, files, term. Only claim navigation after user interaction. For independent tasks you may delegate to available subagents via the Task tool.',!onDevice()&&O.store.get('localImage',false)?'For explicit image requests, run ~/.liry/models/sd/build/bin/sd-cli -m ~/.liry/models/sd.gguf -p PROMPT --steps 12 -o /root/picture.png with a properly quoted prompt. Show the resulting file as a Markdown image only after verifying it exists.':'',O.voiceChatActive?O.voiceSystem:''].filter(Boolean).join(' '),parts},{timeout:30000});
     return true;

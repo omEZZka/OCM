@@ -472,7 +472,7 @@ O.setVariant=v=>{
 };
 
 O.loadSessions=async()=>{
-  try{const l=await api('GET','/session');S.sessions=l.filter(s=>!s.parentID&&!/^OCM:/.test(s.title||'')).sort((a,b)=>b.time.updated-a.time.updated);S.offline=false;O.kv.set('sessions:'+S.dir,S.sessions)}
+  try{const l=await api('GET','/session');S.childSessions={};(l||[]).forEach(s=>{if(s.parentID)(S.childSessions=S.childSessions||{})[s.id]=s});S.sessions=(l||[]).filter(s=>!s.parentID&&!/^OCM:/.test(s.title||'')).sort((a,b)=>b.time.updated-a.time.updated);S.offline=false;O.kv.set('sessions:'+S.dir,S.sessions)}
   catch(e){const c=await O.kv.get('sessions:'+S.dir);if(c)S.sessions=c;S.offline=true}
   try{const st=await api('GET','/session/status');if(st&&typeof st==='object'){S.status={};for(const k in st)S.status[k]=st[k]}}catch{}
   bus.emit('sessions')};

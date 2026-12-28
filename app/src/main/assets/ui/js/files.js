@@ -154,7 +154,9 @@ O.openFile=async n=>{const rel=typeof n==='string'?n:n.path,abs=typeof n==='stri
   const actions=h('span',{style:{display:'flex'}});
   const s=O.sheet(O.basename(abs),body,{full:true,actions});
   const paint=()=>{body.textContent='';actions.textContent='';
-    if(text==null){body.append(img?h('div',{style:{padding:'12px',overflow:'auto'}},h('img',{src:img,style:{maxWidth:'100%'}})):h('div',{class:'mut',style:{padding:'20px'}},'Бинарный файл — не отображается'));return}
+    if(text==null){
+      if(img){const nm=O.basename(abs)||'image.png';body.append(h('div',{class:'file-preview'},h('div',{class:'file-preview-stage'},h('img',{src:img,style:{maxWidth:'100%',borderRadius:'12px'}})),h('div',{class:'file-bottom-bar'},h('button',{class:'btn sm',onclick:()=>O.openImageLightbox&&O.openImageLightbox(img,nm,nm)},O.icon('maximize'),'Открыть'),h('button',{class:'btn sm',onclick:()=>O.native.saveImage&&O.native.saveImage(img,nm)},O.icon('download'),'Скачать'),h('button',{class:'btn sm',onclick:()=>O.native.shareImage&&O.native.shareImage(img,nm)},O.icon('share'),'Поделиться'))))}
+      else body.append(h('div',{class:'mut',style:{padding:'20px'}},'Бинарный файл — не отображается'));return}
     const isHtml=abs.endsWith('.html')||abs.endsWith('.htm');
     if(isHtml){
       actions.append(h('button',{class:'ibtn',title:'Веб-предпросмотр',onclick:()=>O.openPreview(abs)},O.icon('globe')));

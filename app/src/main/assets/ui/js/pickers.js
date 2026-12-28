@@ -17,20 +17,6 @@ O.openSessions=()=>{
     ava.append(h('img',{src,alt:'',draggable:false}))};
   drawAva();
   const nameEl=h('b',null,prof.name||'Liry');
-  const childList=h('div',{class:'lcd-children'});
-  const drawChildren=()=>{
-    childList.textContent='';
-    const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid);
-    if(!children.length){childList.classList.add('hide');return}
-    childList.classList.remove('hide');
-    children.sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0)).forEach(x=>{
-      const avatar=(window.OCM_LIRY_ASSETS&&window.OCM_LIRY_ASSETS.poster)||'';
-      childList.append(h('button',{class:'lcd-child',onclick:()=>{s.close();if(O.setTab)O.setTab('chat');O.openSession(x.id)}},
-        avatar?h('img',{src:avatar,alt:'',draggable:false}):O.icon('bot'),
-        h('span',{class:'lcd-child-text'},h('b',null,x.title||x.name||O.tr('Subagent session','Сессия субагента')),
-          h('span',null,x.model&&x.model.modelID||x.modelID||x.agent||O.tr('Subagent','Субагент')))));
-    });
-  };
   const isDark=()=>O.effectiveTheme()==='opencode';
   const gear=h('button',{class:'lcd-theme','aria-label':O.tr('Theme','Тема'),title:O.tr('Light or dark theme','Светлая или тёмная тема'),onclick:e=>{
     e.stopPropagation();O.setThemeTemp(isDark()?'light':'opencode');paintTheme(true)}});
@@ -43,7 +29,7 @@ O.openSessions=()=>{
   const item=(ic,label,fn,on)=>h('button',{class:'lcd-it'+(on?' on':''),onclick:()=>{s.close();fn()}},O.icon(ic),h('span',{class:'lcd-t'},label));
   const tabIt=(id,ic,label)=>item(ic,label,()=>O.setTab&&O.setTab(id));
   const scroll=h('div',{class:'lcd-scroll'},
-    h('div',{class:'lcd-brand'},'Liry'),childList,
+    h('div',{class:'lcd-brand'},'Liry'),
     O.openMemory?item('memory',O.tr('Memory','Память'),()=>O.openMemory()):null,
     O.openArcade?item('play',O.tr('Mini games','Мини игры'),()=>O.openArcade()):null,
     h('button',{class:'lcd-it lcd-pj',onclick:()=>{s.close();O.openProjects()}},O.icon('folder'),h('span',{class:'lcd-t'},O.tr('Projects','Проекты'))),
@@ -67,7 +53,6 @@ O.openSessions=()=>{
   const GROUPS=[O.tr('TODAY','СЕГОДНЯ'),O.tr('YESTERDAY','ВЧЕРА'),O.tr('EARLIER','РАНЬШЕ')];
   function draw(){
     list.textContent='';
-    drawChildren();
     const f=q.value.trim().toLowerCase();
      const pins=pinned();
     const items=(S.sessions||[]).filter(x=>O.sessionTitle(x).toLowerCase().includes(f)).sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))||(b.time&&b.time.updated||0)-(a.time&&a.time.updated||0));
@@ -98,7 +83,7 @@ O.openSessions=()=>{
     O.api('GET','/session/status').then(st=>{if(st&&typeof st==='object'){S.status={};for(const k in st)S.status[k]=st[k];if(s.root.isConnected)draw()}}).catch(()=>{});
   }
   const redraw=()=>{if(s.root.isConnected)draw()};
-  bus.on('sessions',redraw);bus.on('status',redraw);bus.on('open',()=>{draw();drawChildren()});bus.on('session',drawChildren);bus.on('perm',drawChildren);
+  bus.on('sessions',redraw);bus.on('status',redraw);bus.on('open',redraw);
 };
 O.openLeftMenu=O.openSessions;
 function sessActions(x){O.actions(O.sessionTitle(x),[
@@ -273,7 +258,34 @@ O.openModels=()=>{
     listEl.append(groupCard);
   }
    function modelActions(x){const key=x.pid+'/'+x.mid,a=O.store.get('pinnedModels',[]),custom=O.customProviderIds().has(x.pid),acts=[{label:a.includes(key)?'Открепить модель':'Закрепить модель',icon:'pin',fn:()=>{O.store.set('pinnedModels',a.includes(key)?a.filter(k=>k!==key):[key,...a]);draw()}}];if(custom)acts.push({label:'Удалить модель',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить модель?',x.name||x.mid,'Удалить',true))return;try{await O.removeCustomModel(x.pid,x.mid);if(S.model&&S.model.providerID===x.pid&&S.model.modelID===x.mid)S.model=null;O.toast('Модель удалена',1400);draw()}catch(e){O.toast(e.message,3000)}}});O.actions(x.name||x.mid,acts)}
-   function providerActions(p){const a=O.store.get('pinnedProviders',[]),acts=[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}},{label:'Обновить модели',icon:'refresh',fn:()=>refreshProviderModels(p)}];if(O.customProviderIds().has(p.id))acts.push({label:'Удалить провайдера',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить провайдера?',p.name,'Удалить',true))return;try{await O.removeProviderConfig(p.id);providerFilter='';O.toast('Провайдер удалён',1400);draw()}catch(e){O.toast(e.message,3000)}}});O.actions(p.name,acts)}
+   function providerActions(p){const a=O.store.get('pinnedProviders',[]),acts=[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}},{label:'Обновить модели',icon:'refresh',fn:()=>refreshProviderModels(p)}];if(O.customProviderIds().has(p.id)){acts.push({label:'Выбрать новые модели',icon:'check',sub:'Галочки: какие модели добавить провайдеру',fn:()=>openProviderModelPicker(p)});acts.push({label:'Удалить провайдера',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить провайдера?',p.name,'Удалить',true))return;try{await O.removeProviderConfig(p.id);providerFilter='';O.toast('Провайдер удалён',1400);draw()}catch(e){O.toast(e.message,3000)}}})}O.actions(p.name,acts)}
+   async function openProviderModelPicker(p){
+    const cfg=O.readCfgObj(),def=cfg.provider&&cfg.provider[p.id];if(!def)return O.toast('Провайдер не найден в opencode.json');
+    const oldModels=Object.keys(def.models||{}),body=h('div'),list=h('div',{class:'note'},'Ищу модели у провайдера…'),found=h('div',{class:'usage-legend'});
+    const sh=O.sheet('Модели · '+p.name,body,{full:true});
+    let candidates=[];let error='';
+    try{
+      let base=normalizeBaseUrl((def.options&&def.options.baseURL)||'',def.npm),key=(def.options&&def.options.apiKey)||'';
+      if(!key||key==='sk-local'){try{const ar=O.native.readText('/root/.local/share/opencode/auth.json');if(ar&&ar.ok){const ao=JSON.parse(ar.text||'{}');key=ao[p.id]&&ao[p.id].key||''}}catch(e){}}
+      if(!base)throw Error('У провайдера не указан Base URL');
+      const hd={'Accept':'application/json'};if(key&&key!=='sk-local'){hd.Authorization='Bearer '+key;if(def.npm==='@ai-sdk/anthropic'){hd['x-api-key']=key;hd['anthropic-version']='2023-06-01'}}
+      let urls=[base.replace(/\/$/,'')+'/models'];if(/\/v\d|\/openai|\/api\/paas/i.test(base)===false)urls.push(base+'/v1/models');
+      let raw=null;for(const u of urls){try{const r=await O.extFetch(u,{method:'GET',headers:hd,timeout:15000});if(!r.ok)continue;const j=r.data,arr=Array.isArray(j)?j:(j.data||j.models||[]);raw=arr.map(m=>typeof m==='string'?m:(m.id||m.model||m.name)).filter(Boolean);if(raw.length)break}catch(e){error=e.message}}
+      candidates=[...new Set(raw||[])];
+    }catch(e){error=e.message}
+    const all=[...new Set([...oldModels,...candidates])],selected=new Set(oldModels),checks=new Map();
+    const saveBtn=h('button',{class:'btn pri wide',onclick:async()=>{
+      const chosen=all.filter(id=>checks.get(id)&&checks.get(id).checked);if(!chosen.length)return O.toast('Оставь хотя бы одну модель');
+      const models=Object.assign({},def.models||{});
+      all.forEach(id=>{if(chosen.includes(id)){if(!models[id])models[id]={name:id,attachment:true,tool_call:true,temperature:true,limit:{context:128000,output:8192},cost:{input:0,output:0}}}else delete models[id]});
+      saveBtn.disabled=true;try{const key=(def.options&&def.options.apiKey&&def.options.apiKey!=='sk-local')?def.options.apiKey:'';await O.saveProviderConfig(p.id,Object.assign({},def,{models}),key);if(S.model&&S.model.providerID===p.id&&!models[S.model.modelID]){const first=Object.keys(models)[0];if(first)O.setModel(p.id,first)}O.toast('Модели сохранены: '+chosen.length,1800);sh.close();draw()}catch(e){O.toast(e.message,3500);saveBtn.disabled=false}
+    }},'Сохранить выбор');
+    if(all.length){
+      all.forEach(id=>{const cb=h('input',{type:'checkbox'});cb.checked=selected.has(id);checks.set(id,cb);found.append(h('label',{class:'usage-legend-row',style:{padding:'7px 4px',cursor:'pointer'}},cb,h('span',{class:'grow mono'},id,id&&!oldModels.includes(id)?h('small',{style:{marginLeft:'6px',color:'var(--lc-pr)'}},'новая'):null),h('small',null,oldModels.includes(id)?'добавлена':'найдена')))});
+      list.textContent=candidates.length?('Найдено у провайдера: '+candidates.length+'. Отметь модели, которые добавить:'):('Живой список не получен'+(error?': '+error:'')+'. Ниже уже добавленные модели — можно снять лишние.');
+    }else{list.textContent='Не удалось получить список моделей'+(error?': '+error:'');found.append(list)}
+    body.append(h('div',{class:'note'},'Новые модели отмечаются автоматически. Снятые галочки удалят модель из конфигурации провайдера.'),list,found,saveBtn);
+   }
    async function refreshProviderModels(p){
     const btn=providerBar.querySelector('.provider-refresh');if(btn&&btn.disabled)return;
     if(btn){btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true')}
@@ -405,6 +417,7 @@ O.openCustomProvider=(parentSheet,editPid)=>{
     keyInp.value=(existingDef.options&&existingDef.options.apiKey&&existingDef.options.apiKey!=='sk-local')?existingDef.options.apiKey:'';
     const exModels=Object.keys(existingDef.models||{});
     manualInp.value=exModels.join(', ');
+    foundModels=exModels.slice();
     exModels.forEach(m=>sel.add(m));
   }
 
@@ -564,14 +577,14 @@ O.openCustomProvider=(parentSheet,editPid)=>{
         }catch(ex){lastErr=ex.message}
       }
       if(usedBase!==url)urlInp.value=usedBase;
-      foundModels=[...new Set(gotList)];
-      if(!foundModels.length){
+      const kept=[...sel],knownFound=foundModels.slice();if(!kept.length)kept.push(...manualInp.value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean));
+      foundModels=[...new Set([...knownFound,...gotList,...kept])];
+      if(!gotList.length){
         statusBox.textContent=(lastErr?lastErr+'. ':'')+'Не удалось получить список автоматически — просто впишите ID модели вручную ниже (например gpt-4o или deepseek-chat).';
         modelList.classList.add('hide');
         return;
       }
-      sel.clear();
-      foundModels.slice(0,80).forEach(mid=>sel.add(mid));
+      kept.forEach(mid=>sel.add(mid));
       manualInp.value=[...sel].join(', ');
       renderCheckboxes();
       statusBox.textContent='Найдено моделей: '+foundModels.length+'. Отметь нужные и сохрани.';
@@ -623,8 +636,9 @@ O.openCustomProvider=(parentSheet,editPid)=>{
         }
       }));
       const alive=ids.filter(id=>!dead.has(id));
-      sel.clear();alive.forEach(id=>sel.add(id));
-      manualInp.value=alive.join(', ');
+      const manualOnly=[...sel].filter(id=>!foundModels.includes(id));
+      sel.clear();[...new Set([...manualOnly,...alive])].forEach(id=>sel.add(id));
+      manualInp.value=[...sel].join(', ');
       if(foundModels.length)renderCheckboxes();
       const why=[...dead].slice(0,6).map(([id,w])=>id+' — '+w).join('; ');
       statusBox.textContent='Отвечают: '+alive.length+' из '+ids.length+(limited?' (упёрлись в лимит: '+limited+', оставлены)':'')+(dead.size?'. Убраны: '+why+(dead.size>6?' и ещё '+(dead.size-6):''):'');
@@ -662,18 +676,18 @@ O.openCustomProvider=(parentSheet,editPid)=>{
       return O.toast('Укажите хотя бы одну модель (прозвоните API или впишите ID модели вручную)');
     }
 
-    const mo={};
+    const mo={},prevModels=existingDef&&existingDef.models||{};
     [...new Set(finalMids)].forEach(mid=>{
-      const entry={
+      const prev=prevModels[mid];
+      const entry=prev?Object.assign({},prev):{
         name:mid,
         attachment:true,
         tool_call:true,
         temperature:true,
         limit:{context:128000,output:8192}
       };
-      if(markFree){
-        entry.cost={input:0,output:0};
-      }
+      if(!entry.name)entry.name=mid;
+      if(markFree&&!entry.cost){entry.cost={input:0,output:0}}
       mo[mid]=entry;
     });
 
