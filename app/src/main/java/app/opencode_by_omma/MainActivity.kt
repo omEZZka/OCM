@@ -926,7 +926,8 @@ class MainActivity : ComponentActivity() {
                     ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file.md"
                 if (kind == "wgconf") {
                     try {
-                        val bytes = contentResolver.openInputStream(uri)!!.use { readLimited(it, 131_072) }
+                        val bytes = (contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("Config file is no longer available")).use { readLimited(it, 131_072) }
                         if (bytes == null) {
                             emit("picked_wg", JSONObject().put("ok", false).put("message", "Config file too large"))
                             return@thread
@@ -952,7 +953,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 dest.parentFile?.mkdirs()
-                contentResolver.openInputStream(uri)!!.use { i -> dest.outputStream().use { i.copyTo(it) } }
+                (contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Selected file is no longer available")).use { i ->
+                    dest.outputStream().use { o -> i.copyTo(o) }
+                }
                 emit("picked", JSONObject().put("ok", true).put("file", dest.name).put("kind", kind))
             } catch (e: Exception) {
                 emit("picked", JSONObject().put("ok", false).put("error", e.message ?: "failed"))

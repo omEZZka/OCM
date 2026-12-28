@@ -57,11 +57,11 @@ window.__push=ev=>OCEvent('sse',{t:'data',d:JSON.stringify({directory:'/root',pa
 window.__st=Object.assign({},DEF);
 window.__mkSt=o=>Object.assign({},DEF,o);
 window.OC={
- state:()=>JSON.stringify(window.__st),
+  state:()=>JSON.stringify(window.__st),insets:()=>JSON.stringify({top:0,bottom:0,left:0,right:0}),localModel:()=>JSON.stringify({ok:false}),
  signIn(){window.__signIn=1},signInEmail(v){window.__st=window.__mkSt({user:v,name:String(v).split('@')[0],guest:false});setTimeout(()=>OCEvent('signin',{ok:true}),5)},
  signInGuest(fresh){window.__guestCalls=(window.__guestCalls||0)+1;window.__st=window.__mkSt(Object.assign({},window.__st,{user:'guest-7f3a9c21@device.local',name:'Гость-7F3A',guest:true,pw:'Xy12Ab34Cd56Ef78'}));setTimeout(()=>OCEvent('signin',{ok:true,guest:true}),5)},
  signOut(){window.__st=window.__mkSt({user:'',name:'',guest:false});setTimeout(()=>OCEvent('signedout',{}),5)},
- authLogin(){window.__authLogin=1},authCancel(){},authLogout(e){window.__authLogout=e;setTimeout(()=>OCEvent('authlogout',{ok:true}),5)},
+  authLogin(){window.__authLogin=1},authCancel(){},authLogout(e){window.__authLogout=e;setTimeout(()=>OCEvent('authlogout',{ok:true}),5)},setTheme(t){window.__theme=t},setVoiceChatActive(v){window.__voiceChatActive=!!v},
  install(){if(window.__failInstall){window.__failInstall=0;OCEvent('install',{error:'Не удалось распаковать элемент «usr/bin» — ENOSPC'});return}OCEvent('install',{pct:10});setTimeout(()=>OCEvent('install',{done:true}),20)},
  resetInstall(){window.__resetInstall=1;OCEvent('install',{pct:30});setTimeout(()=>OCEvent('install',{done:true}),20)},
   start(){setTimeout(()=>OCEvent('ready',{}),10)},restartServer(){window.__restarted=1},resetConfig(){window.__resetConfig=1},hardRestart(){window.__hardRestart=1},minimize(){},grant(k){window.__granted=k},setFlag(k,v){(window.__flags=window.__flags||{})[k]=v},testSound(){},
@@ -80,9 +80,9 @@ window.OC={
  readText(p){const f=srv.files[p];return f===undefined?JSON.stringify({ok:false,err:'Not a file'}):JSON.stringify({ok:true,text:f})},
  writeText(p,t){srv.files[p]=String(t);(window.__writes=window.__writes||[]).push(p);return JSON.stringify({ok:true})},
  cfgRead:()=>window.__cfg||'{\n // comment\n "plugin":["a"],\n "mcp":{"ctx7":{"type":"remote","url":"https://m.example/mcp","enabled":true}}\n}',cfgWrite(t){window.__cfg=t;return JSON.stringify({ok:true})},readLog:()=>'log line',
- pickFile(k,d){window.__picked=[k,d]},shimUrl:()=>'',backupProfile:()=>JSON.stringify({ok:false,err:'mock'}),backupProfileFull:(p,s)=>JSON.stringify({ok:true,path:'/sdcard/Download/mock.ocmbak',size:1000,skipped:0,full:true}),restoreProfile:()=>JSON.stringify({ok:false,err:'mock'}),copy(t){window.__copied=t},pasteText:()=>'pasted',share(t){window.__shared=t},openLink(u){window.__opened=u},
+  pickFile(k,d){window.__picked=[k,d]},pickPath(){window.__pickedPath='/root/mock.txt'},shimUrl:()=>'',backupProfile:()=>JSON.stringify({ok:false,err:'mock'}),backupProfileFull:(p,s)=>JSON.stringify({ok:true,path:'/sdcard/Download/mock.ocmbak',size:1000,skipped:0,full:true}),restoreProfile:()=>JSON.stringify({ok:false,err:'mock'}),copy(t){window.__copied=t},pasteText:()=>'pasted',share(t){window.__shared=t},openLink(u){window.__opened=u},
   openApp(t){return true},preparePreview(p){return ''},openPreviewWindow(u,t){window.__previewWindow=[u,t];return true},startVoiceInput(l){},notify(k,t,x){window.__notified=[k,t,x]},
- notifyAction(t,x,sid,qid){window.__notifiedAction=[t,x,sid,qid]},mmReplyQid(){return window.__mmReplyQid||''},mmReplyText(){return window.__mmReplyText||''},
+  notifyAction(t,x,sid,qid){window.__notifiedAction=[t,x,sid,qid]},mmReplyQid(){return window.__mmReplyQid||''},mmReplyText(){return window.__mmReplyText||''},cancelVoiceInput(){},stopVoiceInput(){},
  netGet(u,h,t){return JSON.stringify(window.__netGetResult||{ok:true,status:200,body:'{"data":[]}'})},
  netGetAsync(id,u,h,t){(window.__mediaCalls=window.__mediaCalls||[]).push({op:'get',url:u,headers:JSON.parse(h)});setTimeout(()=>OCEvent('mediaNet',{id,result:JSON.stringify(window.__netGetResult||{ok:true,status:200,body:'{"data":[]}'})}),5)},
  netPostToFile(){return JSON.stringify({ok:true,path:'/root/media/x.png'})},
@@ -110,7 +110,7 @@ window.OC={
  resourceStats(){return JSON.stringify({ramTotal:8e9,ramAvail:3e9,jvmUsed:1e8,jvmMax:5e8,appPssKb:120000,cpuPct:17,rootfsBytes:2.1e9,profileBytes:5e7,diskFree:20e9,diskTotal:64e9,serverReady:true})},gitRun(){return JSON.stringify({ok:true,out:''})},
  checkpointCreate(){return JSON.stringify({ok:true,queued:true})},checkpointList(){return JSON.stringify({ok:true,items:[]})},checkpointRestore(){return JSON.stringify({ok:true})},
  startOverlay(){},stopOverlay(){},overlayState(){return JSON.stringify({allowed:false,running:false})},setOverlayState(){},
- sttStart(){},sttStop(){},sttAvailable(){return true},ocrImage(id,u){setTimeout(()=>OCEvent('ocr',{id,result:JSON.stringify(window.__ocrResult||{ok:true,text:'MOCK OCR TEXT from screenshot'})}),5)},callAudio(){},ttsInit(){},ttsSpeak(){},ttsStop(){},ttsConfigure(){},ttsVoices(){return '[]'},
+  sttStart(){},sttStop(){},sttAvailable(){return true},ocrImage(id,u){setTimeout(()=>OCEvent('ocr',{id,result:JSON.stringify(window.__ocrResult||{ok:true,text:'MOCK OCR TEXT from screenshot'})}),5)},callAudio(){},ttsInit(){},ttsPrepare(){},ttsSelect(){},ttsStatus(){return JSON.stringify({ready:false})},ttsSpeak(){},ttsStop(){},ttsConfigure(){},ttsVoices(){return '[]'},
  checkUpdates(){setTimeout(()=>OCEvent('update',{core:'v1.18.6'}),5)},applyAppUpdate(){},applyCoreUpdate(){}
 };
 window.__onPrompt=b=>{const sid='ses_1';const P=(part)=>__push({type:'message.part.updated',properties:{part:Object.assign({sessionID:sid},part)}});

@@ -67,7 +67,7 @@ O.chatInit=root=>{
     document.addEventListener('pointerdown',plusOutside,true);
   }},O.icon('plus'));
   agentChip=h('button',{class:'hud-pill agent-pill',onclick:()=>O.openAgents()},h('span',null,'Build'),O.icon('chevD'));
-  modelChip=h('button',{class:'hud-pill model-pill',onclick:()=>O.openModels()},h('span',null,O.tr('Select model','Выбрать модель')),O.icon('chevD'));
+  modelChip=h('button',{class:'hud-pill model-pill',onclick:()=>O.openModels()},h('span',null,O.tr('Select model','Выбрать модель')),h('span',{class:'model-capabilities','aria-label':'Model capabilities'}),O.icon('chevD'));
   const micBtn=h('button',{class:'hud-icon-btn mic-btn',title:O.tr('Dictate','Диктовка'),onclick:onMic},O.icon('mic'));
   sendBtn=h('button',{id:'send',onclick:onSend},O.icon('send'));
   const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip);
@@ -1250,6 +1250,15 @@ function updateChips(){
   else if(m)mName=m.modelID;
   const spanMo=modelChip.querySelector('span');
   if(spanMo)spanMo.textContent=mName;
+  const capabilities=modelChip.querySelector('.model-capabilities');
+  if(capabilities){
+    capabilities.textContent='';
+    const input=mi&&mi.modalities&&mi.modalities.input;
+    const vision=Boolean(mi&&(mi.attachment===true||mi.capabilities&&mi.capabilities.input&&mi.capabilities.input.image||Array.isArray(input)&&input.includes('image')||Array.isArray(mi.modalities)&&mi.modalities.includes('image')));
+    const reasoning=Boolean(mi&&(mi.reasoning||mi.variants&&Object.keys(mi.variants).length||mi.capabilities&&mi.capabilities.reasoning));
+    if(reasoning)capabilities.append(O.icon('reasoning'));
+    if(vision)capabilities.append(O.icon('vision'));
+  }
   const mk=m?(m.providerID+'/'+m.modelID):'';
   lastModelKey=mk;
   const nokey=!m&&S.up;

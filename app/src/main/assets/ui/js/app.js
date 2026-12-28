@@ -62,7 +62,7 @@ function build(){
   O.chatInit(P.chat);
   O.termInit(SP.term);
   O.changesInit(SP.changes);
-  O.openFileManager=O.openFileManager||(dir=>{O.setTab('files');if(O.toast)O.toast(O.tr('Downloads: ','Загрузки: ')+(dir||'/sdcard/Download'),2600)});
+  O.openFileManager=O.openFileManager||(dir=>{O.setTab('files');if(dir&&dir!==S.dir)O.setDir(dir);if(O.toast)O.toast(O.tr('Downloads: ','Загрузки: ')+(dir||'/sdcard/Download'),2600)});
   installNavigationGestures(app);
 
   addEventListener('resize',O.debounce(layout,100));

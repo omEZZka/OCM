@@ -64,16 +64,16 @@ const addCustom = async (env, model, keys = 'k1') => {
 const count = async env => (await (await req(env, '/v1/models', { token: USER })).json()).data.length;
 
 test('свой API: без ответа скрывается сразу, причина видна админу, потом возвращается', async t => {
-  const env = makeEnv(); let healthy = false;
+  const env = makeEnv(); let healthy = false, now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   t.mock.method(globalThis, 'fetch', async () => healthy ? ok() : new Response('{"error":{"message":"model overloaded"}}', { status: 500 }));
   await addCustom(env, 'small', 'k1,k2');
   assert.equal(await count(env), 1);
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   await req(env, '/admin/probe', { method: 'POST' });
   assert.equal(await count(env), 0, 'после неудачной проверки модель скрыта');
   assert.match((await (await req(env, '/admin/state')).json()).models[0].note, /HTTP 500: model overloaded/);
   healthy = true;
-  t.mock.timers.tick(5 * 60e3);
+  now += 5 * 60e3;
   await req(env, '/admin/probe', { method: 'POST' });
   assert.equal(await count(env), 1, 'после ответа модель снова видна');
   assert.equal((await (await req(env, '/admin/state')).json()).models[0].note, '');

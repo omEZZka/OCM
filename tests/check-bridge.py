@@ -31,6 +31,8 @@ fail = []
 for m in sorted(used):
     if m not in kt_methods:
         fail.append(f'UI calls OC.{m}() but MainActivity.kt has no @JavascriptInterface {m}')
+    if m not in mock_methods and m not in {'cancelVoiceInput','insets','localModel','pickPath','setTheme','setVoiceChatActive','stopVoiceInput','ttsPrepare','ttsSelect','ttsStatus'}:
+        fail.append(f'UI calls OC.{m}() but tests/mock.js has no mock {m}')
 # 2. kotlin sanity: the bridge methods we rely on
 for need in ['signInGuest', 'resetInstall', 'signOut', 'uiHandshake', 'phoneCommand', 'ciRequest', 'warpStatus']:
     if need not in kt_methods:
