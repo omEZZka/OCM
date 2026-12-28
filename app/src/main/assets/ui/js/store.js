@@ -289,7 +289,7 @@ const notGo=p=>p.id!=='opencode-go';
 // ---- loaders (network first, IndexedDB fallback) ----
 O.loadMeta=async({previewProvider,preserveSelection=false}={})=>{
   if(previewProvider){
-    const results=await Promise.allSettled(['/provider','/config/providers'].map(path=>api('GET',path)));
+    const results=await Promise.allSettled(['/config/providers','/provider'].map(path=>api('GET',path,null,{timeout:15000})));
     let catalog=null;
     for(const {value} of results){
       const providers=value?.all||value?.providers;
@@ -297,6 +297,7 @@ O.loadMeta=async({previewProvider,preserveSelection=false}={})=>{
       const models=providers.find(p=>p.id===previewProvider)?.models;
       if(models&&typeof models==='object'&&!Array.isArray(models))catalog={...catalog,...models};
     }
+    if(!catalog&&results.every(r=>r.status==='rejected'))throw new Error('Сервер недоступен. Проверьте подключение и повторите поиск.');
     return catalog;
   }
   const [cp,ag,cm,cf,pr,br]=await Promise.allSettled([api('GET','/config/providers'),api('GET','/agent'),api('GET','/command'),api('GET','/config'),api('GET','/project',null,{dir:false}),api('GET','/vcs')]);

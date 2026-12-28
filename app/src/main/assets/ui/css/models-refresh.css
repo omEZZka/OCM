@@ -1,0 +1,28 @@
+/* Load after flat.css and the other UI stylesheets. */
+.lc-models .model-capability{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;border:1px solid var(--line);border-radius:8px;background:var(--bg2);color:var(--acc)}
+.lc-models .model-capability .ic{width:17px;height:17px}
+.model-scan{width:100%;box-sizing:border-box;gap:16px;padding-bottom:8px}
+.model-scan [hidden]{display:none!important}
+.model-scan .scan-heading{display:flex;align-items:center;gap:12px;padding:8px 0}
+.model-scan .scan-heading>.ic{width:32px;height:32px;flex:none;color:var(--acc)}
+.model-scan .scan-heading b{font-size:18px}
+.model-scan .scan-heading p{margin:6px 0 0;font-size:13px;line-height:1.5}
+.model-scan .scan-status{display:flex;align-items:flex-start;gap:10px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--bg2);color:var(--fg);line-height:1.55;font-size:14px;overflow-wrap:anywhere}
+.model-scan .scan-status>.ic{flex:none;margin-top:2px;color:var(--acc)}
+.model-scan[data-state=error] .scan-status{border-color:var(--err,#dc635d)}
+.model-scan[data-state=error] .scan-status>.ic{color:var(--err,#dc635d)}
+.model-scan[data-state=loading] .scan-status>.ic,.model-scan[data-state=saving] .scan-status>.ic{animation:models-refresh-spin 1s linear infinite}
+.model-scan .scan-tools{display:flex;justify-content:flex-end}
+.model-scan .group-card{margin:0;overflow:hidden}
+.model-scan .scan-row{min-height:56px;padding:12px;box-sizing:border-box;line-height:1.5;border-color:var(--line)}
+.model-scan .scan-row:last-child{border-bottom:0}
+.model-scan .scan-row:focus-within{outline:2px solid var(--acc);outline-offset:-2px}
+.model-scan .scan-row:has(input:checked){background:var(--acc-soft)}
+.model-scan .scan-row input{margin:0}
+.model-scan .scan-actions{z-index:1;padding:12px 0 calc(12px + var(--sai-b,0px));border-top:1px solid var(--line);background:var(--bg)}
+.model-scan .scan-actions .btn{min-height:44px;flex:1 1 140px;white-space:normal}
+.model-scan button:disabled{opacity:.5;cursor:default}
+.model-scan button:focus-visible,.model-providers .provider-refresh:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+@keyframes models-refresh-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.model-scan .scan-status>.ic{animation:none!important}}
+html[data-anim=off] .model-scan .scan-status>.ic{animation:none}

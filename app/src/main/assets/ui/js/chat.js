@@ -14,6 +14,10 @@ const busy=()=>{const s=S.status[S.sid];return !!s&&s.type!=='idle'};
 
 O.chatInit=root=>{
   chatRoot=root;
+  if(!document.querySelector('link[data-thinking-status]')){
+    const css=document.createElement('link');css.rel='stylesheet';css.href='css/thinking-status.css';css.dataset.thinkingStatus='';
+    document.head&&document.head.append(css);
+  }
   const syncMsgFade=()=>{
     if(!msgsEl)return;
     const topOn=msgsEl.scrollTop>2;
@@ -354,7 +358,7 @@ function syncParts(el,m){
     keep.add(p.id);
     let pe=parts.get(p.id);const fresh=!pe;
     if(fresh){pe=h('div',{class:'part','data-pid':p.id});parts.set(p.id,pe);partEls.set(p.id,pe)}
-    const action=m.info.role==='assistant'&&!['text','imagegen'].includes(p.type);
+     const action=m.info.role==='assistant'&&!['text','imagegen','reasoning'].includes(p.type);
     el._order.push(pe);
     if(action)el._actions.push(pe);
     else{
@@ -423,12 +427,21 @@ function fillPart(el,p,m,fresh){
     else{el.className='part p-text';const lm=O.visibleMsgs(S.sid).slice(-1)[0];el._anim=busy()&&lm&&lm.info.id===m.info.id;
       if(fresh||m.info.time?.completed){clearTimeout(timers.get(el));timers.delete(el);render(el)}
       else if(el._t!==p.text)sched(el,()=>render(el))}break;
-  case'reasoning':{el.className='part think';
-    if(!el._d){el._d=h('div',{class:'think-body'},h('b',null,O.tr('Thinking','Размышления')),h('div',{class:'p-text'}));el.append(el._d)}
-    const b=el._d.lastChild;
-    if(fresh||el._end!==p.time?.end){clearTimeout(timers.get(el));timers.delete(el);renderR(el,b)}
-    else if(b._t!==(p.text||p.reasoning||p.thinking||''))sched(el,()=>renderR(el,b));
-    el._end=p.time?.end;break}
+  case'reasoning':{
+     el.className='part think';
+     const run=!(p.time&&p.time.end),wasRun=el._thinkingRun;
+     if(!el._d){
+        const summary=h('button',{type:'button',class:'thinking-summary','aria-expanded':String(run),onclick:e=>{e.preventDefault();const on=!el._d.hasAttribute('open');if(on)el._d.setAttribute('open','');else el._d.removeAttribute('open');el._summary.setAttribute('aria-expanded',String(on))}},h('span',{class:'thinking-dot','aria-hidden':'true'}),h('span',null,O.tr('Thinking','Думает')),h('span',{class:'thinking-chevron','aria-hidden':'true'}));
+        el._summary=summary;
+       el._d=h('details',{class:'thinking-status',open:run},
+         summary,
+         h('div',{class:'thinking-note'},O.tr('Private reasoning is hidden.','Приватные рассуждения скрыты.')));
+       el.append(el._d);
+     }
+     // The only content exposed for a private part is this neutral status.
+        if(!run&&wasRun){el._d.removeAttribute('open');el._summary.setAttribute('aria-expanded','false')}
+        if(run&&!wasRun){el._d.setAttribute('open','');el._summary.setAttribute('aria-expanded','true')}
+     el._thinkingRun=run;el._end=p.time?.end;break}
   case'tool':{const st=p.state||{};
     if(fresh)el._openKey=JSON.stringify([S.sid,m.info.id,p.id]);
     if(st.status==='running'&&p.tool==='bash'&&!el._auto){el._auto=1;open.add(el._openKey)}else if(st.status!=='running'&&el._auto===1){el._auto=2;open.delete(el._openKey)}
@@ -595,10 +608,10 @@ function render(el){
   if(O.initCustomWidgets)O.initCustomWidgets(el);
   revealAfter(el);
 }
-function renderR(el,b){const p=el._p;const t=p.text||p.reasoning||p.thinking||'';const run=!(p.time&&p.time.end);
-  el.classList.toggle('thinking',run);
-  if(el._d&&el._d.firstChild)el._d.firstChild.textContent=run?O.tr('Thinking…','Думает…'):O.tr('Reasoning','Размышления');
-  if(b._t===t)return;b._t=t;O.mdInto(b,t)}
+ function renderR(el){
+   // Kept as a compatibility no-op for streamed part updates. Never render private text.
+   el.classList.toggle('thinking',!(el._p&&el._p.time&&el._p.time.end));
+ }
 function sched(id,fn){if(timers.has(id))return;timers.set(id,setTimeout(()=>{timers.delete(id);fn();if(stick)scrollEnd()},48))}
 
 function metaUpdate(el,m){
@@ -797,7 +810,7 @@ function exportSessionMd(){
     out+=(m.info.role==='user'?'### Пользователь':'### Ассистент')+'\n\n';
     m.parts.forEach(p=>{
       if(p.type==='text'&&p.text)out+=p.text+'\n\n';
-      else if(p.type==='reasoning'&&(p.text||p.reasoning))out+='> *Размышления:*\n> '+String(p.text||p.reasoning).split('\n').join('\n> ')+'\n\n';
+       else if(p.type==='reasoning')out+='> *Думает: содержимое скрыто*\n\n';
       else if(p.type==='tool'&&p.state&&p.state.input)out+='```bash\n# Tool: '+(p.tool||'')+'\n'+JSON.stringify(p.state.input,null,2)+'\n```\n\n';
     });
   });

@@ -163,16 +163,15 @@ O.openModels=()=>{
   function draw(){
     listEl.textContent='';
     const all=O.allModels().filter(O.modelOnline);
-    if(!all.length){
-      listEl.append(h('div',{class:'mut',style:{padding:'24px 16px',textAlign:'center'}},
-        h('p',null,O.tr('No models available. Check runtime or connect a provider.','Моделей пока нет. Дождитесь запуска сервера или подключите провайдера.')),
-        h('button',{class:'btn pri sm',style:{marginTop:'8px'},onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Connect provider','Подключить'))
-      ));
-      return;
-    }
-
     const providerPins=O.store.get('pinnedProviders',[]);
-    const provs=[...new Map(all.map(x=>[x.pid,{id:x.pid,name:x.pname||x.pid}])).values()].sort((a,b)=>Number(providerPins.includes(b.id))-Number(providerPins.includes(a.id))||a.name.localeCompare(b.name));
+    const configured=O.readCfgObj().provider||{};
+    const providerName=(id,name)=>O.provLabel?O.provLabel(id,name):name||id;
+    const provs=[...new Map([
+      ...(S.providers||[]).map(p=>[p.id,{id:p.id,name:providerName(p.id,p.name)}]),
+      ...Object.entries(configured).map(([id,p])=>[id,{id,name:providerName(id,p?.name)}]),
+      ...all.map(x=>[x.pid,{id:x.pid,name:x.pname||x.pid}])
+    ]).values()].filter(p=>p.id!=='opencode-go').sort((a,b)=>Number(providerPins.includes(b.id))-Number(providerPins.includes(a.id))||a.name.localeCompare(b.name));
+    if(providerFilter&&!provs.some(p=>p.id===providerFilter))providerFilter='';
      providerBar.replaceChildren(h('button',{class:'provider-chip'+(!providerFilter?' on':''),onclick:()=>{providerFilter='';draw()}},O.icon('cloud'),O.tr('All','Все')),...provs.map(p=>{let hold=0,long=false;const icon=O.brandIcon(p.id)||O.icon('cloud');const b=h('button',{class:'provider-chip'+(providerFilter===p.id?' on':''),oncontextmenu:e=>{e.preventDefault();providerActions(p)},onclick:()=>{if(long){long=false;return}providerFilter=providerFilter===p.id?'':p.id;draw()}},icon,h('span',null,p.name),providerPins.includes(p.id)?O.icon('pin','pinned'):null);b.addEventListener('pointerdown',()=>{long=false;hold=setTimeout(()=>{long=true;providerActions(p)},480)});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>clearTimeout(hold)));return b}));
     if(providerFilter){const selected=provs.find(p=>p.id===providerFilter);if(selected)providerBar.append(h('button',{class:'provider-refresh',title:O.tr('Refresh models','Обновить модели'),onclick:()=>refreshProviderModels(selected)},O.icon('refresh'),O.tr('Refresh models','Обновить модели')))}
     let items=all.filter(x=>!providerFilter||x.pid===providerFilter);
@@ -188,9 +187,11 @@ O.openModels=()=>{
 
     if(!items.length){
       listEl.append(h('div',{class:'mut',style:{padding:'20px 16px',textAlign:'center'}},
+        !all.length?O.tr('No models available. Refresh a provider or connect one.','Моделей пока нет. Обновите список провайдера или подключите нового.'):
         onlyFree
           ?O.tr('No free models found matching filter. Try All models.','Попробуйте выбрать «Все модели».')
-          :O.tr('No models match filter.','Модели не найдены.')));
+          :O.tr('No models match filter.','Модели не найдены.')),
+        !all.length?h('button',{class:'btn sm',onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Connect provider','Подключить провайдера')):null);
       return;
     }
 
@@ -227,9 +228,11 @@ O.openModels=()=>{
       const ctx=x.m&&x.m.limit&&x.m.limit.context,parts=[];
       parts.push(x.pname||x.pid);
       if(ctx)parts.push(O.fmtK(ctx)+' context');
-      const hasVision=x.m&&(x.m.attachment===true||(x.m.modalities&&((Array.isArray(x.m.modalities)&&x.m.modalities.includes('image'))||(Array.isArray(x.m.modalities.input)&&x.m.modalities.input.includes('image')))));
-      if(hasVision)parts.push('Vision');
-      if(x.m&&(x.m.reasoning||x.m.variants))parts.push('reasoning');
+      const m=x.m||{},caps=m.capabilities||{};
+      const input=m.modalities?.input||m.modalities||caps.input;
+      const hasVision=m.attachment===true||caps.attachment===true||caps.input?.image===true||Array.isArray(input)&&input.includes('image');
+      const hasReasoning=m.reasoning===true||caps.reasoning===true;
+      const capability=(icon,label)=>h('span',{class:'model-capability',title:label,'aria-label':label,role:'img'},O.icon(icon));
       if(!isFree&&!isCust&&x.m&&x.m.cost&&typeof x.m.cost.input==='number'&&x.m.cost.input>0){
         parts.push('$'+x.m.cost.input+'/1M');
       }
@@ -243,7 +246,9 @@ O.openModels=()=>{
         brand(x),h('div',{class:'model-row-left'},
           h('div',{style:{display:'flex',alignItems:'center',gap:'6px',flexWrap:'wrap'}},
             h('span',{class:'model-row-title'},x.name||x.mid),
-            badge
+            badge,
+            hasVision?capability('vision',O.tr('Vision: image input','Vision: распознавание изображений')):null,
+            hasReasoning?capability('reasoning',O.tr('Reasoning: extended thinking','Reasoning: рассуждения')):null
           ),
           h('span',{class:'model-row-sub'},sub)
         ),
@@ -274,7 +279,7 @@ O.openModels=()=>{
         else hd.Authorization='Bearer '+key;
       }
       const urls=[base+'/models'];if(!/\/v\d|\/openai|\/api\/paas/i.test(endpoint.pathname))urls.push(base+'/v1/models');
-      let empty=false;
+      let empty=false,httpStatus=0;
       for(const url of urls){
         try{
           if(new URL(url).origin!==endpoint.origin)continue;
@@ -282,7 +287,7 @@ O.openModels=()=>{
           const strict=hd['x-api-key']||hd['x-goog-api-key']||!window.OC?.extHttp&&hd.Authorization;
           const r=strict?await fetch(url,{headers:hd,redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000)}):
             await O.extFetch(url,{method:'GET',headers:hd,timeout:15000});
-          if(!r.ok)continue;
+          if(!r.ok){httpStatus=r.status||0;continue}
           const j=strict?await r.json():r.data,arr=Array.isArray(j)?j:j?.data||j?.models;
           if(!Array.isArray(arr))continue;
           if(arr.length)return arr.map(m=>{
@@ -293,63 +298,71 @@ O.openModels=()=>{
         }catch(_){} // Try the alternate endpoint; never show raw headers or response bodies.
       }
       if(empty)return [];
-      throw Error('Не удалось получить список моделей. Проверьте адрес и доступ.');
+      throw Error(httpStatus===401||httpStatus===403?'Провайдер отклонил доступ. Проверьте API-ключ и права.':httpStatus===429?'Лимит запросов провайдера. Повторите позже.':'Не удалось получить список моделей. Проверьте адрес и подключение.');
    }
   function refreshProviderModels(p){
-    const status=h('div',{class:'note',role:'status'}),list=h('div',{class:'group-card'});
+    const status=h('div',{class:'scan-status',role:'status','aria-live':'polite','aria-atomic':'true'}),list=h('div',{class:'group-card'});
     const retry=h('button',{class:'btn',onclick:scan},'Повторить');
     const save=h('button',{class:'btn pri',onclick:apply},'Добавить');
-    const body=h('div',{class:'model-scan'},h('b',null,p.name),status,list,h('div',{class:'scan-actions'},retry,save));
+    const selectAll=h('button',{class:'btn sm',onclick:()=>{const all=selected.size===candidates.size;selected.clear();list.querySelectorAll('input').forEach(cb=>{cb.checked=!all;if(!all)selected.add(cb.value)});sync()}},'Выбрать все');
+    const tools=h('div',{class:'scan-tools',hidden:true},selectAll);
+    const body=h('div',{class:'model-scan'},h('div',{class:'scan-heading'},O.brandIcon(p.id)||O.icon('cloud'),h('div',null,h('b',null,p.name),h('p',{class:'mut'},'Поиск новых моделей без замены существующих.'))),status,tools,list,h('div',{class:'scan-actions'},retry,save));
     const sh=O.sheet('Обновить модели',body,{full:true});
     if(!body.isConnected)return;
     const selected=new Set(),read=()=>O.readCfgObj().provider?.[p.id];
     const candidates=new Map();
-    const sourceOf=d=>JSON.stringify([!!d,d?.npm,d?.options?.baseURL]);
-    let source,known;
-    function sync(){save.disabled=!selected.size;save.textContent='Добавить · '+selected.size}
+    const sourceOf=d=>JSON.stringify([!!d,d?.npm,d?.options,d?.blacklist,d?.whitelist]);
+    let source,known,busy=false;
+    const alive=()=>!sh._closed&&body.isConnected;
+    function state(kind,text){body.dataset.state=kind;body.setAttribute('aria-busy',String(kind==='loading'||kind==='saving'));status.replaceChildren(O.icon(kind==='error'?'alert':kind==='loading'||kind==='saving'?'refresh':kind==='ready'?'plus':'check'),h('span',null,text))}
+    function sync(){save.disabled=busy||!selected.size;save.textContent='Добавить · '+selected.size;selectAll.disabled=busy;selectAll.textContent=selected.size===candidates.size?'Снять все':'Выбрать все'}
     async function scan(){
-      retry.disabled=true;save.hidden=true;list.replaceChildren();selected.clear();candidates.clear();sync();
-      status.textContent='Обновляю каталог…';
+      if(busy||!alive())return;
+      busy=true;retry.disabled=true;retry.textContent='Поиск…';save.hidden=true;tools.hidden=true;list.hidden=true;list.replaceChildren();selected.clear();candidates.clear();sync();
+      state('loading','Обновляю каталог…');
       try{
         const def=read();source=sourceOf(def);
         known=new Set(O.allModels().filter(x=>x.pid===p.id).map(x=>x.mid));
         for(const models of [def?.models,S.cfg?.provider?.[p.id]?.models])Object.keys(models||{}).forEach(id=>known.add(id));
         const blocked=new Set(def?.blacklist||[]);
         try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
-        const catalog=await O.loadMeta({previewProvider:p.id});
-        if(sh._closed)return;
+        let catalog=null;
+        try{catalog=await O.loadMeta({previewProvider:p.id})}catch(e){if(!def?.options?.baseURL)throw e}
+        if(!alive())return;
         let entries=catalog?Object.entries(catalog):null;
+        let warning='';
         if(def?.options?.baseURL){
-          status.textContent='Проверяю модели провайдера…';
+          state('loading','Проверяю модели провайдера…');
           try{entries=[...(entries||[]),...await probeModels(def)]}
-          catch(e){if(!entries?.some(([id])=>!known.has(id)))throw e}
+          catch(e){if(!entries?.some(([id])=>!known.has(id)))throw e;warning=' '+e.message}
         }
-        if(sh._closed)return;
-        if(!entries){status.textContent='Не удалось обновить каталог. Моделями управляет сервер.';return}
+        if(!alive())return;
+        if(!entries){state('error','Каталог провайдера недоступен. Моделями управляет сервер. Проверьте подключение и повторите поиск.');return}
         for(const [raw,m] of entries){
           const id=typeof raw==='string'&&raw.trim();
           if(!id||/[\x00-\x1f]/.test(id)||['__proto__','prototype','constructor'].includes(id)||known.has(id)||blocked.has(id)||candidates.has(id))continue;
           candidates.set(id,m);
         }
         const fresh=[...candidates.keys()];
-        status.textContent=!entries.length?'Провайдер вернул пустой список.':!fresh.length?'Новых моделей нет.':
-          `Новых моделей: ${fresh.length}. Отметьте нужные. Существующие и ручные модели сохранятся.`;
+        state(fresh.length?'ready':'empty',(!entries.length?'Провайдер вернул пустой список. Существующие модели сохранены.':!fresh.length?'Новых моделей нет. Ваш список уже актуален.':
+          `Новых моделей: ${fresh.length}. Отметьте нужные. Существующие и ручные модели сохранятся.`)+warning);
         save.hidden=!fresh.length;
+        tools.hidden=list.hidden=!fresh.length;
         for(const id of fresh){
-          const cb=h('input',{type:'checkbox',onchange:()=>{if(cb.checked)selected.add(id);else selected.delete(id);sync()}});
+          const cb=h('input',{type:'checkbox',value:id,onchange:()=>{if(cb.checked)selected.add(id);else selected.delete(id);sync()}});
           const name=candidates.get(id)?.name;
           list.append(h('label',{class:'scan-row'},cb,h('span',{class:'mono'},typeof name==='string'&&name!==id?name+' · '+id:id)));
         }
-      }catch(_){status.textContent='Не удалось обновить модели. Проверьте подключение и доступ к провайдеру.'}
-      finally{retry.disabled=false}
+      }catch(e){if(alive())state('error',e.message||'Не удалось обновить модели. Проверьте подключение и доступ к провайдеру.')}
+      finally{busy=false;if(alive()){retry.disabled=false;retry.textContent='Повторить поиск';sync()}}
     }
     async function apply(){
-      if(!selected.size||save.disabled)return;
-      retry.disabled=save.disabled=true;status.textContent='Сохраняю выбор…';
+      if(!selected.size||busy||!alive())return;
+      busy=true;retry.disabled=true;sync();state('saving','Сохраняю выбор…');
       const checks=list.querySelectorAll('input');checks.forEach(cb=>cb.disabled=true);
       try{
         const current=read();
-        if(sourceOf(current)!==source){status.textContent='Провайдер изменился. Повторите поиск.';return}
+        if(sourceOf(current)!==source){selected.clear();state('error','Провайдер изменился. Повторите поиск.');return}
         const models={...current?.models};
         for(const id of selected)if(!Object.prototype.hasOwnProperty.call(models,id)){
           const m=candidates.get(id);
@@ -367,8 +380,8 @@ O.openModels=()=>{
         if(current?.whitelist||!current?.options?.baseURL)next.whitelist=[...new Set([...(current?.whitelist||[]),...known,...Object.keys(models)])];
         const result=await O.saveProviderConfig(p.id,next,'',{appendOnly:true,selected:[...selected]});
         O.toast(result?.loaded===false?'Сохранено. Перезапустите сервер.':'Модели сохранены');sh.close();draw();
-      }catch(_){status.textContent='Не удалось сохранить модели. Повторите попытку.'}
-      finally{retry.disabled=false;checks.forEach(cb=>cb.disabled=false);sync()}
+      }catch(_){if(alive())state('error','Не удалось сохранить модели. Выбор сохранён — повторите добавление.')}
+      finally{busy=false;if(alive()){retry.disabled=false;checks.forEach(cb=>cb.disabled=false);sync()}}
     }
     scan();
   }

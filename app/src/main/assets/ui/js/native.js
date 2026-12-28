@@ -105,6 +105,16 @@ function mediaRequestC(method,args,timeout){
 // routes calls to methods that exist only in the full bridge; stays silent if the base omits them
 const B=(name,fb,...args)=>{try{if(window.OC&&typeof OC[name]==='function')return OC[name](...args)}catch(_){}return fb};
 const J=(s,fb)=>{try{return JSON.parse(s)}catch(_){return fb}};
+const warpAction=(name,...args)=>{
+  try{
+    if(!window.OC||typeof OC[name]!=='function')throw new Error(O.tr('Native method unavailable: ','Нативный метод недоступен: ')+name);
+    OC[name](...args);
+    return true;
+  }catch(e){
+    O.toast(O.tr('WARP error: ','Ошибка WARP: ')+(e.message||String(e)),3500);
+    return false;
+  }
+};
 // native helpers (sync, local)
 const j=s=>{try{return JSON.parse(s)}catch{return null}};
 O.native={
@@ -174,9 +184,9 @@ O.native={
   secureRemove:k=>Boolean(B('secureRemove',false,k)),
   secureImportLegacy:o=>Boolean(B('secureImportLegacy',false,JSON.stringify(o||{}))),
   warpStatus:()=>J(B('warpStatus',null),{mode:'direct',activeMode:'direct',status:'idle',enabled:false})||{mode:'direct',activeMode:'direct',status:'idle',enabled:false},
-  warpRefreshGeo:()=>{try{if(window.OC&&OC.warpRefreshGeo)OC.warpRefreshGeo()}catch(_){}},
-  warpSetConfig:cfg=>{try{if(window.OC&&OC.warpSetConfig)OC.warpSetConfig(JSON.stringify(cfg||{}))}catch(_){}},
-  warpRotate:sid=>{try{if(window.OC&&OC.warpRotate)OC.warpRotate(sid||'')}catch(_){}},
+  warpRefreshGeo:()=>warpAction('warpRefreshGeo'),
+  warpSetConfig:cfg=>warpAction('warpSetConfig',JSON.stringify(cfg||{})),
+  warpRotate:sid=>warpAction('warpRotate',sid||''),
   warpClearBurned:()=>J(B('warpClearBurned',null),{})||{},
   warpImportWg:(name,conf)=>J(B('warpImportWg',null,name||'',conf||''),{ok:false})||{ok:false},
   warpSelectWg:id=>J(B('warpSelectWg',null,id||''),{})||{},

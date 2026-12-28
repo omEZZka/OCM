@@ -1550,8 +1550,8 @@ setTimeout(()=>{try{O.syncAllCommunity()}catch(_){}},1000);
 
 // ---- WARP, WireGuard & Proxy Rotation (opencode-infinite) ----
 O.warpRotateAndRetry=(sid)=>{
-  O.toast(O.tr('Rotating IP via WARP...','Меняем IP через WARP...'),3000);
-  if(O.native&&O.native.warpRotate)O.native.warpRotate(sid||S.sid||'');
+  if(O.native&&O.native.warpRotate&&O.native.warpRotate(sid||S.sid||'')!==false)
+    O.toast(O.tr('Rotating IP via WARP...','Меняем IP через WARP...'),3000);
 };
 
 function openWarpSettings(target){
@@ -1618,12 +1618,12 @@ function openWarpSettings(target){
         (st.lastMessage?h('div',{class:'mut s',style:{marginTop:'4px',lineHeight:'1.4'}},st.lastMessage):null),
       h('div',{style:{display:'flex',gap:'8px',marginTop:'12px'}},
         h('button',{class:'btn pri grow',disabled:!!st.rotating,onclick:()=>{
-          O.toast(O.tr('Changing IP via WARP...','Меняем IP через WARP...'),3000);
-          O.native.warpRotate(S.sid||'');
+          if(O.native.warpRotate(S.sid||'')!==false)
+            O.toast(O.tr('Changing IP via WARP...','Меняем IP через WARP...'),3000);
         }},O.icon('refresh'),st.rotating?O.tr('Rotating...','Смена IP...'):O.tr('Change IP Now','Сменить IP')),
         h('button',{class:'btn grow',onclick:()=>{
-          O.toast(O.tr('Checking current IP & geo...','Проверяем IP и страну...'),1600);
-          O.native.warpRefreshGeo();
+          if(O.native.warpRefreshGeo()!==false)
+            O.toast(O.tr('Checking current IP & geo...','Проверяем IP и страну...'),1600);
         }},O.icon('globe'),O.tr('Check IP','Проверить IP'))
       )
     );
@@ -1642,7 +1642,7 @@ function openWarpSettings(target){
           if(m.id==='proxy'&&!proxyText.trim()){
             O.toast(O.tr('Add proxies below first','Сначала добавьте прокси в список ниже'),2500);
           }
-          O.native.warpSetConfig({mode:m.id});
+          if(O.native.warpSetConfig({mode:m.id})===false)return;
           O.toast(O.tr('Switching to ','Переключение на ')+m.label+'...',2000);
         }
       },
@@ -1733,7 +1733,7 @@ function openWarpSettings(target){
       countryBar.append(h('button',{
         class:'btn sm'+(on?' pri':''),
         onclick:()=>{
-          O.native.warpSetConfig({cfonCountry:cc});
+          if(O.native.warpSetConfig({cfonCountry:cc})===false)return;
           st.cfonCountry=cc;
           O.toast('Psiphon: '+cc,1200);
           paint();
@@ -1745,7 +1745,7 @@ function openWarpSettings(target){
       pxTa,
       rotUrlInp,
       h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{
-        O.native.warpSetConfig({proxyList:proxyText,rotateUrl:rotateUrlVal});
+        if(O.native.warpSetConfig({proxyList:proxyText,rotateUrl:rotateUrlVal})===false)return;
         O.toast(O.tr('Proxy pool saved','Список прокси сохранён'),1800);
       }},O.icon('check'),O.tr('Save Proxy Pool','Сохранить прокси')),
       h('label',{class:'mut s',style:{display:'block',marginTop:'12px',marginBottom:'4px'}},O.tr('Psiphon fallback country','Страна для резервного Psiphon (--cfon)')),
@@ -1756,7 +1756,6 @@ function openWarpSettings(target){
 
   paint();
   if(!target)s=sub(O.tr('WARP & Bypass','WARP и обход лимитов'),body,{full:true});
-  if(O.native&&O.native.warpRefreshGeo)O.native.warpRefreshGeo();
 
   if(!O._warpListenerBound){
     O._warpListenerBound=true;
@@ -1778,6 +1777,7 @@ function openWarpSettings(target){
     st=nextSt;
     if(!s||(s.root&&s.root.isConnected))paint();
   };
+  if(O.native&&O.native.warpRefreshGeo)O.native.warpRefreshGeo();
   return body;
 }
 O.openWarpSettings=openWarpSettings;
