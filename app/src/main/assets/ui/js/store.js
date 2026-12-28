@@ -298,7 +298,7 @@ O.loadMeta=async()=>{
   S.projects=pr.status==='fulfilled'?pr.value:((await O.kv.get('projects'))||[]);
   if(pr.status==='fulfilled')O.kv.set('projects',pr.value);
   if(br.status==='fulfilled')S.branch=br.value&&br.value.branch||'';
-  O.pickDefaults();bus.emit('meta')};
+  O.pickDefaults();bus.emit('meta');return cp.status==='fulfilled'};
 O.readCfgObj=()=>{
   const t=(O.native&&O.native.cfgRead?O.native.cfgRead():'')||'';
   let obj={};
@@ -307,13 +307,13 @@ O.readCfgObj=()=>{
   obj.provider=obj.provider||{};
   return obj;
 };
-O.saveProviderConfig=async(pid,provDef,apiKey)=>{
+O.saveProviderConfig=async(pid,provDef,apiKey,{appendOnly=false}={})=>{
   const obj=O.readCfgObj();
   const hadPrev=Boolean(obj.provider&&obj.provider[pid]);
   const fullObj=Object.assign({},obj,{provider:Object.assign({},obj.provider,{[pid]:provDef})});
 
   // Remove previous entry on disk first so PATCH /global/config replaces models cleanly and invalidates cachedGlobal
-  if(hadPrev){
+  if(hadPrev&&!appendOnly){
     const cleanObj=Object.assign({},obj,{provider:Object.assign({},obj.provider)});
     delete cleanObj.provider[pid];
     const pw=O.native.cfgWrite(JSON.stringify(cleanObj,null,2));
@@ -341,7 +341,7 @@ O.saveProviderConfig=async(pid,provDef,apiKey)=>{
   const loadedProv=S.providers.find(p=>p.id===pid&&p.models&&Object.keys(p.models).length>0);
   if(loadedProv)return{loaded:true};
 
-  O.native.cfgWrite(JSON.stringify(fullObj,null,2));
+  if(!appendOnly)O.native.cfgWrite(JSON.stringify(fullObj,null,2));
   return{loaded:false};
 };
 O.removeProviderConfig=async pid=>{

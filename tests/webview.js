@@ -1,0 +1,64 @@
+// NODE_PATH=/tmp/opencode/node_modules node tests/webview.js (linkedom 0.18.9)
+const assert=require('node:assert/strict');
+const {window}=require('linkedom').parseHTML('<html><body></body></html>');
+const noop=()=>{},frames=new Map();let seq=0;
+Object.assign(global,{window,addEventListener:noop,document:window.document,MutationObserver:window.MutationObserver,
+  devicePixelRatio:2,requestAnimationFrame:f=>{frames.set(++seq,f);return seq},cancelAnimationFrame:id=>frames.delete(id),
+  ResizeObserver:class{observe(){} disconnect(){}}});
+window.HTMLCanvasElement.prototype.getContext=()=>new Proxy({},{get:()=>noop});
+const load=name=>require('../app/src/main/assets/ui/js/'+name+'.js');
+load('util');const O=window.OCM;
+Object.assign(O,{icon:()=>O.h('i'),store:{get:(_,v)=>v},toast:noop});
+load('chess');load('games');
+const room=O.openArcade(),rows=()=>room.body.querySelectorAll('.settings-row');
+assert.equal(rows().length,5);
+for(let i=0;i<5;i++){
+  const label=rows()[i].querySelector('b');const title=label.textContent;
+  label.dispatchEvent(new window.Event('click',{bubbles:true}));
+  assert.equal(room.box.querySelector('.sh-h b').textContent,title);
+  assert(room.body.querySelector('canvas'));assert.equal(O.sheets.length,1);
+  if(i%2)O.back();else room.box.querySelector('.sh-h button').click();
+  assert.equal(rows().length,5);console.log('ok',title);
+}
+O.back();assert.equal(O.sheets.length,0);
+async function models(){
+  const manual={name:'Manual',limit:{context:357},variants:{fast:{}}};
+  let def={options:{baseURL:'https://mock.invalid/v1'},models:{manual,existing:{name:'Custom'}}};
+  let result=['existing','manual','new','new','skip'],saved,meta=0,dispose=0;
+  Object.assign(O,{S:{up:true},bus:{on:noop},brandIcon:noop,modelOnline:()=>true,isModelFree:()=>false,
+    api:async(method,url)=>{assert.equal(url,'/instance/dispose');dispose++},loadMeta:async()=>{meta++},
+    allModels:()=>[{pid:'demo',mid:'existing'}],readCfgObj:()=>({provider:{demo:def}}),
+    customProviderIds:()=>new Set(['demo']),native:{readText:()=>({ok:false})},
+    extFetch:async()=>result?{ok:true,data:{data:result}}:{ok:false},
+    saveProviderConfig:async(pid,d,key,opts)=>{assert(opts.appendOnly);assert.equal(key,'');saved=d}});
+  load('pickers');O.openModels();
+  const top=()=>O.sheets.at(-1).body,tick=()=>new Promise(resolve=>setImmediate(resolve));
+  top().querySelectorAll('.provider-chip')[1].click();
+  const refresh=()=>top().querySelector('.provider-refresh').click();
+  refresh();assert.match(top().textContent,/Обновляю/);await tick();
+  const boxes=top().querySelectorAll('input');assert.equal(boxes.length,2);
+  boxes[0].checked=true;boxes[0].dispatchEvent(new window.Event('change'));
+  def.models.concurrent={name:'Added later'};
+  top().querySelector('.pri').click();await tick();
+  assert.deepEqual(saved.models.manual,manual);assert(saved.models.new&&saved.models.concurrent&&!saved.models.skip);
+  result=[];refresh();await tick();assert.match(top().textContent,/пустой/);
+  result=null;top().querySelector('.scan-actions button').click();await tick();assert.match(top().textContent,/Не удалось/);
+  def=null;top().querySelector('.scan-actions button').click();await tick();assert.match(top().textContent,/управляет сервер/);
+  assert.equal(dispose,4);assert.equal(meta,4);
+  // Exercise the real store writer: append-only must preserve all previous provider data;
+  // the legacy full replacement must still write the complete config.
+  const storeCode=require('node:fs').readFileSync(require('node:path').join(__dirname,'../app/src/main/assets/ui/js/store.js'),'utf8');
+  const start=storeCode.indexOf('O.saveProviderConfig='),end=storeCode.indexOf('\nO.removeProviderConfig=',start);
+  assert(start>=0&&end>start);
+  let writes=[];const old={provider:{demo:{models:{manual}}},other:{safe:true}};
+  Object.assign(O,{readCfgObj:()=>JSON.parse(JSON.stringify(old)),native:{cfgWrite:text=>(writes.push(JSON.parse(text)),{ok:true})},S:{up:false},loadMeta:async()=>{}});
+  O.S.providers=[];
+  require('node:vm').runInNewContext(storeCode.slice(start,end),{O,S:O.S,api:async()=>({}),setTimeout});
+  const originalSave=O.saveProviderConfig;
+  await originalSave('demo',{models:{manual,added:{name:'Added'}}},'',{appendOnly:true});
+  assert.equal(writes.length,1);assert.deepEqual(writes[0].provider.demo.models.manual,manual);assert(writes[0].other.safe);
+  writes=[];await originalSave('demo',{models:{replacement:{name:'Replacement'}}},'');
+  assert(writes.some(w=>w.provider.demo?.models.replacement));assert(!writes.some(w=>w.provider.demo?.models.manual));
+  console.log('ok model scan, selection, metadata-preserving append, replacement, empty, error, server');
+}
+models().catch(e=>{console.error(e);process.exitCode=1});

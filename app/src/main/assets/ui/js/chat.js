@@ -81,11 +81,19 @@ O.chatInit=root=>{
     const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid);
     if(!children.length){childSessionsEl.classList.add('hide');return}
     childSessionsEl.classList.remove('hide');
+    const order=children.map(x=>x.id).sort();
     children.sort((a,b)=>((b.time&&b.time.updated)||0)-((a.time&&a.time.updated)||0)).forEach(x=>{
-      childSessionsEl.append(h('button',{class:'chat-child-chip',onclick:()=>openChild(x.id)},O.icon('bot'),h('span',null,x.title||x.name||'Сессия субагента'),O.icon('chevR','chev')));
+      const full=x.title||x.name||x.agent||'Субагент';
+      const name=full.replace(/\s*\(@[^)]+\s+subagent\)$/i,'').trim()||full;
+      const chars=Array.from(name),short=chars.length>11?chars.slice(0,10).join('')+'…':name;
+      const st=S.status[x.id]?.type,active=st&&st!=='idle';
+      const status=st==='retry'?'Повтор':active?'В работе':st?'Завершено':'Нет статуса';
+      childSessionsEl.append(h('button',{class:'chat-child-chip',title:full,'aria-label':full+' · '+status,onclick:()=>openChild(x.id)},
+        active?h('i',{class:'spin'}):O.icon(st?'check':'bot'),h('span',null,(children.length>1?order.indexOf(x.id)+1+' · ':'')+short)));
     });
   };
   bus.on('sessions',renderChildSessions);bus.on('session',renderChildSessions);bus.on('open',renderChildSessions);
+  bus.on('status',sid=>{if(S.childSessions?.[sid]?.parentID===S.sid)renderChildSessions()});
   renderChildSessions();
   bus.on('open',()=>{renderAll();if(pending)showPending()});
   // отправить готовый ответ из кнопки-предложения, не трогая набранный черновик

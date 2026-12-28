@@ -258,43 +258,85 @@ O.openModels=()=>{
     listEl.append(groupCard);
   }
    function modelActions(x){const key=x.pid+'/'+x.mid,a=O.store.get('pinnedModels',[]),custom=O.customProviderIds().has(x.pid),acts=[{label:a.includes(key)?'Открепить модель':'Закрепить модель',icon:'pin',fn:()=>{O.store.set('pinnedModels',a.includes(key)?a.filter(k=>k!==key):[key,...a]);draw()}}];if(custom)acts.push({label:'Удалить модель',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить модель?',x.name||x.mid,'Удалить',true))return;try{await O.removeCustomModel(x.pid,x.mid);if(S.model&&S.model.providerID===x.pid&&S.model.modelID===x.mid)S.model=null;O.toast('Модель удалена',1400);draw()}catch(e){O.toast(e.message,3000)}}});O.actions(x.name||x.mid,acts)}
-   function providerActions(p){const a=O.store.get('pinnedProviders',[]),acts=[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}},{label:'Обновить модели',icon:'refresh',fn:()=>refreshProviderModels(p)}];if(O.customProviderIds().has(p.id)){acts.push({label:'Выбрать новые модели',icon:'check',sub:'Галочки: какие модели добавить провайдеру',fn:()=>openProviderModelPicker(p)});acts.push({label:'Удалить провайдера',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить провайдера?',p.name,'Удалить',true))return;try{await O.removeProviderConfig(p.id);providerFilter='';O.toast('Провайдер удалён',1400);draw()}catch(e){O.toast(e.message,3000)}}})}O.actions(p.name,acts)}
-   async function openProviderModelPicker(p){
-    const cfg=O.readCfgObj(),def=cfg.provider&&cfg.provider[p.id];if(!def)return O.toast('Провайдер не найден в opencode.json');
-    const oldModels=Object.keys(def.models||{}),body=h('div'),list=h('div',{class:'note'},'Ищу модели у провайдера…'),found=h('div',{class:'usage-legend'});
-    const sh=O.sheet('Модели · '+p.name,body,{full:true});
-    let candidates=[];let error='';
-    try{
+   function providerActions(p){const a=O.store.get('pinnedProviders',[]),acts=[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}},{label:'Обновить модели',icon:'refresh',fn:()=>refreshProviderModels(p)}];if(O.customProviderIds().has(p.id)){acts.push({label:'Удалить провайдера',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить провайдера?',p.name,'Удалить',true))return;try{await O.removeProviderConfig(p.id);providerFilter='';O.toast('Провайдер удалён',1400);draw()}catch(e){O.toast(e.message,3000)}}})}O.actions(p.name,acts)}
+   async function probeModels(p,def){
       let base=normalizeBaseUrl((def.options&&def.options.baseURL)||'',def.npm),key=(def.options&&def.options.apiKey)||'';
       if(!key||key==='sk-local'){try{const ar=O.native.readText('/root/.local/share/opencode/auth.json');if(ar&&ar.ok){const ao=JSON.parse(ar.text||'{}');key=ao[p.id]&&ao[p.id].key||''}}catch(e){}}
       if(!base)throw Error('У провайдера не указан Base URL');
       const hd={'Accept':'application/json'};if(key&&key!=='sk-local'){hd.Authorization='Bearer '+key;if(def.npm==='@ai-sdk/anthropic'){hd['x-api-key']=key;hd['anthropic-version']='2023-06-01'}}
       let urls=[base.replace(/\/$/,'')+'/models'];if(/\/v\d|\/openai|\/api\/paas/i.test(base)===false)urls.push(base+'/v1/models');
-      let raw=null;for(const u of urls){try{const r=await O.extFetch(u,{method:'GET',headers:hd,timeout:15000});if(!r.ok)continue;const j=r.data,arr=Array.isArray(j)?j:(j.data||j.models||[]);raw=arr.map(m=>typeof m==='string'?m:(m.id||m.model||m.name)).filter(Boolean);if(raw.length)break}catch(e){error=e.message}}
-      candidates=[...new Set(raw||[])];
-    }catch(e){error=e.message}
-    const all=[...new Set([...oldModels,...candidates])],selected=new Set(oldModels),checks=new Map();
-    const saveBtn=h('button',{class:'btn pri wide',onclick:async()=>{
-      const chosen=all.filter(id=>checks.get(id)&&checks.get(id).checked);if(!chosen.length)return O.toast('Оставь хотя бы одну модель');
-      const models=Object.assign({},def.models||{});
-      all.forEach(id=>{if(chosen.includes(id)){if(!models[id])models[id]={name:id,attachment:true,tool_call:true,temperature:true,limit:{context:128000,output:8192},cost:{input:0,output:0}}}else delete models[id]});
-      saveBtn.disabled=true;try{const key=(def.options&&def.options.apiKey&&def.options.apiKey!=='sk-local')?def.options.apiKey:'';await O.saveProviderConfig(p.id,Object.assign({},def,{models}),key);if(S.model&&S.model.providerID===p.id&&!models[S.model.modelID]){const first=Object.keys(models)[0];if(first)O.setModel(p.id,first)}O.toast('Модели сохранены: '+chosen.length,1800);sh.close();draw()}catch(e){O.toast(e.message,3500);saveBtn.disabled=false}
-    }},'Сохранить выбор');
-    if(all.length){
-      all.forEach(id=>{const cb=h('input',{type:'checkbox'});cb.checked=selected.has(id);checks.set(id,cb);found.append(h('label',{class:'usage-legend-row',style:{padding:'7px 4px',cursor:'pointer'}},cb,h('span',{class:'grow mono'},id,id&&!oldModels.includes(id)?h('small',{style:{marginLeft:'6px',color:'var(--lc-pr)'}},'новая'):null),h('small',null,oldModels.includes(id)?'добавлена':'найдена')))});
-      list.textContent=candidates.length?('Найдено у провайдера: '+candidates.length+'. Отметь модели, которые добавить:'):('Живой список не получен'+(error?': '+error:'')+'. Ниже уже добавленные модели — можно снять лишние.');
-    }else{list.textContent='Не удалось получить список моделей'+(error?': '+error:'');found.append(list)}
-    body.append(h('div',{class:'note'},'Новые модели отмечаются автоматически. Снятые галочки удалят модель из конфигурации провайдера.'),list,found,saveBtn);
+      let empty=false;
+      for(const url of urls){
+        try{
+          const r=await O.extFetch(url,{method:'GET',headers:hd,timeout:15000});
+          if(!r.ok)continue;
+          const j=r.data,arr=Array.isArray(j)?j:j?.data||j?.models;
+          if(!Array.isArray(arr))continue;
+          const ids=arr.map(m=>typeof m==='string'?m:m?.id||m?.model||m?.name)
+            .filter(id=>typeof id==='string').map(id=>id.trim()).filter(Boolean);
+          if(ids.length)return [...new Set(ids)];
+          if(!arr.length)empty=true;
+        }catch(_){} // Try the alternate endpoint; never show raw headers or response bodies.
+      }
+      if(empty)return [];
+      throw Error('Не удалось получить список моделей. Проверьте адрес и доступ.');
    }
-   async function refreshProviderModels(p){
-    const btn=providerBar.querySelector('.provider-refresh');if(btn&&btn.disabled)return;
-    if(btn){btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true')}
-    try{
-      try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
-      await O.loadMeta();
-      O.toast(O.tr('Models refreshed','Модели обновлены'),1800);
-    }catch(e){O.toast(O.tr('Could not refresh models','Не удалось обновить модели')+': '+(e.message||e),3000)}
-    finally{if(btn&&btn.isConnected){btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy')}}
+  function refreshProviderModels(p){
+    const status=h('div',{class:'note',role:'status'}),list=h('div',{class:'group-card'});
+    const retry=h('button',{class:'btn',onclick:scan},'Повторить');
+    const save=h('button',{class:'btn pri',onclick:apply},'Добавить');
+    const body=h('div',{class:'model-scan'},h('b',null,p.name),status,list,h('div',{class:'scan-actions'},retry,save));
+    const sh=O.sheet('Обновить модели',body,{full:true});
+    if(!body.isConnected)return;
+    const selected=new Set(),read=()=>O.readCfgObj().provider?.[p.id];
+    let source;
+    function sync(){save.disabled=!selected.size;save.textContent='Добавить · '+selected.size}
+    async function scan(){
+      retry.disabled=true;save.hidden=true;list.replaceChildren();selected.clear();sync();
+      status.textContent='Обновляю каталог…';
+      try{
+        try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
+        const live=await O.loadMeta();
+        if(sh._closed)return;
+        const def=read(),known=new Set(O.allModels().filter(x=>x.pid===p.id).map(x=>x.mid));
+        if(!def?.options?.baseURL){
+          status.textContent=live===false?'Не удалось обновить каталог. Показаны сохранённые данные.':
+            known.size?'Каталог обновлён · доступно моделей: '+known.size+'. Моделями управляет сервер.':'Каталог пуст.';
+          return;
+        }
+        source=def.options.baseURL;
+        Object.keys(def.models||{}).forEach(id=>known.add(id));
+        status.textContent='Проверяю модели провайдера…';
+        const ids=await probeModels(p,def);
+        if(sh._closed)return;
+        const fresh=ids.filter(id=>!known.has(id));
+        status.textContent=!ids.length?'Провайдер вернул пустой список.':!fresh.length?'Новых моделей нет.':
+          `Найдено: ${ids.length} · новых: ${fresh.length}. Отметьте нужные. Существующие и ручные модели сохранятся.`;
+        save.hidden=!fresh.length;
+        for(const id of fresh){
+          const cb=h('input',{type:'checkbox',onchange:()=>{if(cb.checked)selected.add(id);else selected.delete(id);sync()}});
+          list.append(h('label',{class:'scan-row'},cb,h('span',{class:'mono'},id)));
+        }
+      }catch(_){status.textContent='Не удалось обновить модели. Проверьте подключение и доступ к провайдеру.'}
+      finally{retry.disabled=false}
+    }
+    async function apply(){
+      if(!selected.size||save.disabled)return;
+      retry.disabled=save.disabled=true;status.textContent='Сохраняю выбор…';
+      const checks=list.querySelectorAll('input');checks.forEach(cb=>cb.disabled=true);
+      try{
+        const current=read();
+        if(current?.options?.baseURL!==source){status.textContent='Провайдер изменился. Повторите поиск.';return}
+        const models={...current.models};
+        for(const id of selected)if(!Object.prototype.hasOwnProperty.call(models,id)){
+          Object.defineProperty(models,id,{enumerable:true,value:{name:id,attachment:true,tool_call:true,temperature:true,limit:{context:128000,output:8192},cost:{input:0,output:0}}});
+        }
+        const result=await O.saveProviderConfig(p.id,{...current,models},'',{appendOnly:true});
+        O.toast(result?.loaded===false?'Сохранено. Перезапустите сервер.':'Модели сохранены');sh.close();draw();
+      }catch(_){status.textContent='Не удалось сохранить модели. Повторите попытку.'}
+      finally{retry.disabled=false;checks.forEach(cb=>cb.disabled=false);sync()}
+    }
+    scan();
   }
   draw();
   bus.on('meta',()=>{if(s.root.isConnected)draw()});
