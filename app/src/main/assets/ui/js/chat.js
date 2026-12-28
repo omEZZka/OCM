@@ -1034,8 +1034,9 @@ O.showQuotaAccountModal=msg=>{
     h('p',{class:'mut',style:{fontSize:'12.5px',lineHeight:'1.45',margin:'0 0 12px',textAlign:'center'}},
       O.tr('Pick another model or add your own API key.','Выберите другую модель или добавьте свой API-ключ.')
     ),
-    h('button',{class:'btn pri wide',style:{marginBottom:'8px'},onclick:()=>{s.close();O.openModels()}},O.icon('cpu'),O.tr('Choose model','Выбрать модель')),
-    h('button',{class:'btn wide',onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Add API key','Свой API-ключ'))
+     h('button',{class:'btn pri wide',style:{marginBottom:'8px'},onclick:()=>{s.close();O.openModels()}},O.icon('cpu'),O.tr('Choose model','Выбрать модель')),
+     h('button',{class:'btn wide',style:{marginBottom:'8px'},onclick:()=>{s.close();if(O.native&&O.native.warpRotate){O.toast(O.tr('Changing IP via WARP...','Меняем IP через WARP...'),2500);O.native.warpRotate(S.sid||'')}else O.toast(O.tr('WARP is unavailable','WARP недоступен'),2500)}},O.icon('zap'),O.tr('Rotate IP via WARP','Сменить IP через WARP')),
+     h('button',{class:'btn wide',onclick:()=>{s.close();O.openConnect()}},O.icon('key'),O.tr('Add API key','Свой API-ключ'))
   );
   const s=O.sheet(O.tr('Limit reached','Лимит исчерпан'),content,{hud:true,onClose:()=>{quotaModalOpen=false}});
 };

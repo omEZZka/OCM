@@ -6,701 +6,312 @@ const cfg={read(){const t=O.native.cfgRead();if(!t.trim())return{obj:{},raw:''};
 const restartBar=()=>h('button',{class:'btn wide',style:{marginTop:'12px'},onclick:()=>{OC.restartServer();O.toast('Перезапуск сервера...');O.back()}},O.icon('refresh'),'Перезапустить сервер для применения');
 const sub=(t,b,o)=>O.sheet(t,b,Object.assign({full:true},o));
 
-// "picked" (native file picker) is a global event, but every screen that reacts to it used to add
-// one more permanent listener: reopening Settings → Plugins N times meant N redraws of dead sheets.
-const pickWatchers=[];
-O.on('picked',d=>{
-  for(let i=pickWatchers.length-1;i>=0;i--){
-    const w=pickWatchers[i];
-    if(!w.sheet||!w.sheet.root.isConnected){pickWatchers.splice(i,1);continue}
-    try{w.fn(d)}catch(_){}
-  }
-});
-const watchPicked=(sheet,fn)=>pickWatchers.push({sheet,fn});
+// ---- main ----
+// ---- main ----
+// Настройки: страница с группами, как на макете. Строка ведёт в свой подэкран.
+const SVG=d=>{const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('aria-hidden','true');n.innerHTML=d;return n};
+const IC={
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+  star:'<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  chip:'<rect x="6" y="6" width="12" height="12" rx="3"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  plug:'<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+  folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
+  git:'<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8M18 11c0 4-6 3-10 6"/>',
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5"/>',
+  doc:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  server:'<rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01"/>',
+  puzzle:'<path d="M10 4a2 2 0 1 1 4 0v2h4v4h-2a2 2 0 1 0 0 4h2v4h-4v-2a2 2 0 1 0-4 0v2H6v-4h2a2 2 0 1 0 0-4H6V6h4z"/>',
+  code:'<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
+  shield:'<path d="M12 3l8 3v6c0 4.5-3.2 7.9-8 9-4.8-1.1-8-4.5-8-9V6z"/>',
+  down:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  send:'<path d="M21 4L3 11l7 3 3 7z"/>',
+  lock:'<rect x="5" y="11" width="14" height="9" rx="3"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
+  wave:'<path d="M4 10v4M8 7v10M12 4.5v15M16 7v10M20 10v4"/>',
+  monitor:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  smartphone:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/>'
+};
+const chev=()=>SVG('<path d="M9 6l6 6-6 6"/>');
+const setRow=(ic,label,val,fn,kw)=>{
+  const r=h('button',{class:'lcs-row',onclick:fn},
+    h('span',{class:'lcs-ico'},SVG(IC[ic]||IC.info)),
+    h('span',{class:'lcs-l'},label),
+    h('span',{class:'lcs-v'},val?h('em',null,val):null,chev()));
+  if(kw)r.dataset.kw=kw;return r};
+const group=(...rows)=>h('div',{class:'lcs-grp'},rows.filter(Boolean));
+const note=t=>h('div',{class:'lcs-note'},t);
 
-// ---- main ----
-// ---- main ----
 O.openSettings=()=>{
   const st=O.native.state(),fl=st.flags||{};
-  // Ergonomic layout: search across ALL tabs, quick-access chips for the most-used screens,
-  // sticky tab bar, collapsible sections. Voice settings sit near the top, not buried at the end.
-  const tabs=h('div',{class:'seg settings-tabs'});
-  const panes={main:h('div'),agent:h('div'),system:h('div'),warp:h('div')};
-  const sq=h('input',{class:'settings-search',placeholder:O.tr('Search settings…','Поиск по настройкам…'),
-    oninput:()=>filterSettings(sq.value)});
-  const quick=h('div',{class:'settings-quick'});
-  const body=h('div',null,sq,quick,tabs,panes.main,panes.agent,panes.system,panes.warp);
-  const s=O.sheet(O.tr('Settings','Настройки'),body,{hud:true});
-  const ORDER=['main','agent','system','warp'];
-  let curPane='main';
-  const show=pane=>{
-    curPane=pane;
-    ORDER.forEach(k=>{panes[k].classList.toggle('hide',k!==pane)});
-    tabs.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.pane===pane));
-    // intuitive: a short slide-in tells the eye which direction the tab moved
-    const p=panes[pane];
-    p.classList.remove('pane-slide');void p.offsetWidth;p.classList.add('pane-slide');
-  };
-  // Swipe left/right anywhere on the settings body switches tabs (search mode excluded).
-  O.swipe(body,d=>{
-    if(sq.value.trim())return; // searching shows all tabs at once — no swipe nav
-    const i=ORDER.indexOf(curPane);
-    if(d==='left'&&i<ORDER.length-1){show(ORDER[i+1])}
-    else if(d==='right'&&i>0){show(ORDER[i-1])}
-  },{threshold:56});
-  // one-time hint that tabs are swipeable
-  if(!O.store.get('settingsSwipeHint',false)){
-    O.store.set('settingsSwipeHint',true);
-    setTimeout(()=>O.toast(O.tr('Swipe left/right to switch tabs','Свайп влево/вправо — переключение вкладок'),2600),600);
-  }
-  [['main',O.tr('Main','Основное')],['agent',O.tr('Agent','Агент')],['system',O.tr('System','Система')],['warp',O.tr('WARP & Bypass','WARP и обход')]]
-    .forEach(([k,label])=>tabs.append(h('button',{'data-pane':k,onclick:()=>{sq.value='';filterSettings('');show(k)}},label)));
-  show('main');
-  // Quick access: the five screens people open most, one tap from anywhere in settings.
-  const quickDef=[
-    ['cpu',O.tr('Model','Модель'),()=>O.openModels()],
-    ['mic',O.tr('Voice','Голос'),()=>{s.close();setTimeout(()=>O.openCallSettings&&O.openCallSettings(),200)}],
-    ['key',O.tr('Providers','Провайдеры'),()=>O.openConnect()],
-    ['image',O.tr('Media','Медиа'),()=>{s.close();setTimeout(()=>O.openMediaSettings&&O.openMediaSettings(),200)}],
-    ['shield',O.tr('Backup','Бэкап'),()=>openBackup()]
-  ];
-  quickDef.forEach(([ic,label,fn])=>quick.append(h('button',{class:'settings-quick-chip',onclick:fn},O.icon(ic),h('span',null,label))));
-  // Search: matches row titles/subtitles across every tab; empty query restores tabs.
-  function filterSettings(raw){
-    const needle=String(raw||'').trim().toLowerCase();
-    const all=[panes.main,panes.agent,panes.system,panes.warp];
-    if(!needle){
-      quick.classList.remove('hide');tabs.classList.remove('hide');
-      const cnt0=body.querySelector('.settings-count');if(cnt0)cnt0.textContent='';
-       all.forEach(p=>{[...p.children].forEach(c=>c.classList.remove('hide'));
-         p.querySelectorAll('.settings-row').forEach(r=>r.classList.remove('hide'));
-         p.querySelectorAll('.settings-card, .warp-panel').forEach(c=>c.classList.remove('hide'))});
-      const on=tabs.querySelector('button.on');
-      show(on?on.dataset.pane:'main');
-      return;
-    }
-    quick.classList.add('hide');tabs.classList.add('hide');
-    let any=false,hits=0;
-    all.forEach(p=>{
-      p.classList.remove('hide');
-      let paneHas=false;
-      [...p.children].forEach(block=>{
-        if(block.classList.contains('settings-card')||block.classList.contains('warp-panel')){
-          let cardHas=false;
-          block.querySelectorAll('.settings-row').forEach(r=>{
-            const txt=(r.textContent||'').toLowerCase();
-            const hit=txt.includes(needle);
-            r.classList.toggle('hide',!hit);
-            if(hit){cardHas=true;hits++}
-          });
-          block.classList.toggle('hide',!cardHas);
-          if(cardHas)paneHas=true;
-        }else if(block.classList.contains('settings-section-title')){
-          block.classList.add('hide'); // titles hidden during search; cards speak for themselves
-        }else block.classList.add('hide');
-      });
-      if(paneHas)any=true;else p.classList.add('hide');
+  const body=h('div',{class:'lcs'});
+  // поиск по названиям, значениям и ключевым словам строк
+  const search=h('input',{class:'lcs-search',type:'search',placeholder:O.tr('Search settings','Поиск по настройкам'),autocapitalize:'off',spellcheck:false});
+  const empty=h('p',{class:'lcs-empty hide'},O.tr('Nothing found','Ничего не найдено'));
+  search.addEventListener('input',()=>{
+    const q=search.value.trim().toLowerCase().replace(/ё/g,'е');let hit=0;
+    body.querySelectorAll('.lcs-grp:not(.lcs-head)').forEach(g=>{
+      let n=0;
+      g.querySelectorAll('.lcs-row').forEach(r=>{
+        const ok=!q||((r.textContent+' '+(r.dataset.kw||'')).toLowerCase().replace(/ё/g,'е')).includes(q);
+        r.classList.toggle('hide',!ok);if(ok)n++});
+      g.classList.toggle('hide',!n);hit+=n;
     });
-    // intuitive: show how many settings matched, right under the search field
-    let cnt=body.querySelector('.settings-count');
-    if(!cnt){cnt=h('div',{class:'settings-count mut s'});sq.after(cnt)}
-    cnt.textContent=hits?O.tr(hits+' settings found','Найдено настроек: '+hits):'';
-    let none=body.querySelector('.settings-none');
-    if(!any){if(!none){none=h('div',{class:'note settings-none'},O.tr('Nothing found','Ничего не найдено'));body.append(none)}}
-    else if(none)none.remove();
-  }
-
-  // 1. Profile & Account
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Profile & Account','Профиль и аккаунт')));
-  const profCard=h('div',{class:'settings-card'});
-  const profRow=h('div',{class:'settings-row'},
-    h('div',{class:'settings-row-icon purple'},O.icon('user')),
-    h('div',{class:'settings-row-text'},
-      h('b',null,st.name||'Гость'),
-      h('span',null,st.guest?('Гостевой профиль · ник создан случайно'):(st.user?('Профиль: '+st.user):'Профиль не выбран')),
-      st.guest&&st.pw?h('div',{class:'mut s',style:{display:'flex',alignItems:'center',gap:'6px',marginTop:'4px'}},
-        h('span',{class:'mono'},'Пароль: '+st.pw),
-        h('button',{class:'ibtn s',onclick:()=>O.native.copy(st.pw)},O.icon('copy'))):null),
-    h('button',{class:'btn sm',onclick:async()=>{if(await O.confirm(O.tr('Change profile?','Сменить профиль?'),O.tr('Chats and local files will be preserved.','Чаты и файлы останутся на телефоне и будут доступны при повторном входе.'),O.tr('Change','Сменить')))OC.signOut()}},O.icon('out'),O.tr('Change','Сменить')));
-
-  const accRow=O.listRow('cloud',O.tr('OpenCode Zen Account','Аккаунт opencode'),'проверяем...',O.icon('chevR'),()=>O.openAccount());
-  const accSub=()=>{const sp=accRow.querySelector('.settings-row-text span');if(!sp)return;
-    sp.textContent=S.account&&S.account.email?(O.tr('Logged in: ','Вход выполнен: ')+S.account.email):(S.account&&S.account.checked?O.tr('Not logged in (shared quota)','Не выполнен — квота общая'):'проверяем...')};
-  accSub();O.checkAccount().then(accSub);
-  profCard.append(profRow,accRow);
-  panes.main.append(profCard);
-
-  // 1b. Voice & Calls — high-traffic controls live near the top, not buried after appearance.
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Voice & Calls','Голос и звонки')));
-  panes.main.append(h('div',{class:'settings-card'},
-    O.listRow('sliders',O.tr('Voice control settings','Настройки голосового управления'),O.tr('Wake phrase, engine, language, voice, call history','Кодовая фраза, движок, язык, голос, история звонков'),
-      O.icon('chevR'),()=>{s.close();setTimeout(()=>{O.openCallSettings&&O.openCallSettings()},200)}),
-    O.listRow('mic',O.tr('Voice input & calls','Голосовой ввод и звонки'),O.tr('Dictation or a live call — choose on the microphone button','Диктовка или живой звонок — выбор на кнопке микрофона'),
-      O.icon(O.callActive&&O.callActive()?'wave':'chevR'),()=>{s.close();setTimeout(()=>{O.onMicChoice&&O.onMicChoice()},200)}),
-    O.listRow('list',O.tr('Call history','История звонков'),O.tr('Transcripts, continue by text','Транскрипты, продолжение текстом'),
-      O.icon('chevR'),()=>{s.close();setTimeout(()=>{O.openCallHistory&&O.openCallHistory()},200)})));
-
-  // 2. Models & Providers
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Models & Providers','Модели и провайдеры')));
-  const modelsCard=h('div',{class:'settings-card'});
-  modelsCard.append(
-    O.listRow('cpu',O.tr('Active Model','Текущая модель'),S.model?S.model.providerID+'/'+S.model.modelID:O.tr('Not selected','Не выбрана'),O.icon('chevR'),()=>O.openModels()),
-    O.listRow('down',O.tr('Local models (offline)','Локальные модели (офлайн)'),O.tr('One-tap install of open GGUF models · hardware filter · search','Установка открытых GGUF-моделей в 1 тап · фильтр по железу · поиск'),O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openLocalModels&&O.openLocalModels(),200)}),
-    O.listRow('key',O.tr('Connect Providers','Подключить провайдеров'),'OpenCode Zen, OpenAI, Anthropic, Gemini, DeepSeek...',O.icon('chevR'),()=>O.openConnect()),
-    O.listRow('search',O.tr('Custom API Provider','Свой API провайдер'),'OpenAI-compatible, Groq, OpenRouter...',O.icon('chevR'),()=>O.openCustomProvider(s)),
-    O.listRow('refresh',O.tr('Fallback models','Резервные модели'),O.fallbackModels().length?O.fallbackModels().join(', '):O.tr('Used automatically when the main model fails','Автопереключение при ошибке основной модели'),O.icon('chevR'),()=>openFallback()),
-    O.listRow('shield',O.tr('Check all keys','Проверить все ключи'),O.tr('Validity and model count for every provider','Валидность и число моделей у каждого провайдера'),O.icon('chevR'),()=>O.checkAllKeys()),
-    O.listRow('bot',O.tr('Multimodality','Мультимодальность'),O.tr('Team agents: lead model + role models','Командные агенты: главная модель + модели ролей'),O.icon('chevR'),()=>O.openMultimodal()),
-    O.listRow('image',O.tr('Media factory','Медиа-фабрика'),O.tr('Photo, video, voice and music providers','Провайдеры фото, видео, голоса и музыки'),O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openMediaSettings&&O.openMediaSettings(),200)}),
-    O.listRow('cloud',O.tr('Remote Builds','Удалённая сборка'),O.tr('GitHub, GitLab, Bitbucket, CircleCI, Azure, Codemagic, Bitrise, GCB','Удалённая сборка APK по токену'),O.icon('chevR'),()=>O.openRemoteBuilds())
-  );
-  panes.main.append(modelsCard);
-
-  // 3. Appearance & Interface
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Appearance & Interface','Оформление и интерфейс')));
-  const appCard=h('div',{class:'settings-card'});
+    body.querySelectorAll('.lcs-head,.lcs-note').forEach(x=>x.classList.toggle('hide',!!q));
+    empty.classList.toggle('hide',!q||hit>0);
+  });
+  const back=h('button',{class:'lcs-back','aria-label':O.tr('Back','Назад'),onclick:()=>s.close()},SVG('<path d="M15 6l-6 6 6 6"/>'));
+  const s=O.sheet('',h('div',null,back,h('h1',{class:'lcs-h1'},O.tr('Settings','Настройки')),search,empty,body),{full:true,bare:true,page:true});
+  const prof=O.profile?O.profile():{name:st.name||'Liry',avatar:''};
+  const poster=(window.OCM_LIRY_ASSETS&&window.OCM_LIRY_ASSETS.poster)||'';
+  const ver=(O.native.version&&O.native.version())||'';
+  body.append(h('div',{class:'lcs-grp lcs-head'},
+    h('img',{class:'lcs-ava',src:prof.avatar||poster,alt:'',draggable:false}),
+    h('div',{class:'lcs-ht'},h('b',null,'Liry Code'),h('span',null,ver?O.tr('Version ','Версия ')+ver:O.tr('Your agent, always at hand','Ваш агент всегда под рукой')))));
   const curLang=O.store.get('lang','ru');
-  const langRow=O.listRow('globe',O.tr('Language / Язык','Язык / Language'),curLang==='en'?'English':'Русский',O.icon('chevR'),()=>{
-    const nxt=curLang==='en'?'ru':'en';
-    O.store.set('lang',nxt);
-    O.toast(nxt==='en'?'Language changed to English':'Язык переключён на Русский',1500);
-    s.close();
-    setTimeout(()=>location.reload(),400);
-  });
-  const themeName=(O.themeById&&O.themeById(S.opts.theme).name)||S.opts.theme;
-  const themeRow=O.listRow('palette',O.tr('Theme & Font Size','Тема и размер текста'),themeName+', '+S.opts.fs+'px',O.icon('chevR'),()=>O.openThemes());
-  const thinkRow=O.toggleRow('bulb',O.tr('Show Reasoning / Thinking','Показывать размышления'),O.tr('Display model thought process in responses','Блоки размышлений в ответах'),S.opts.thinking,v=>{S.opts.thinking=v;O.saveOpts();O.chat.renderAll()});
-  const ov=O.native.overlayState?O.native.overlayState():{};
-  const overlayRow=O.toggleRow('ghost',O.tr('Floating status bubble','Плавающий индикатор'),
-    O.tr('Bubble over other apps: agent status and one-tap stop','Пузырь поверх других приложений: статус и стоп в один тап'),
-    !!ov.running,v=>{
-      if(v){O.native.startOverlay&&O.native.startOverlay()}
-      else{O.native.stopOverlay&&O.native.stopOverlay()}
-    });
-  const legendDot=(color,label)=>h('span',{style:{display:'inline-flex',alignItems:'center',gap:'5px',marginRight:'10px',fontSize:'11.5px',color:'var(--mut)'}},
-    h('i',{style:{width:'8px',height:'8px',borderRadius:'50%',background:color,display:'inline-block'}}),label);
-  const overlayLegend=h('div',{class:'note',style:{margin:'2px 2px 8px',lineHeight:'1.9'}},
-    h('div',{style:{marginBottom:'2px'}},O.tr('Bubble colours:','Цвета пузыря:')),
-    h('div',null,
-      legendDot('#71717a',O.tr('idle','простой')),
-      legendDot('#fab283',O.tr('working','работает')),
-      legendDot('#f59e0b',O.tr('waiting for you','ждёт ответа')),
-      legendDot('#ef4444',O.tr('error','ошибка'))),
-    h('div',{style:{marginTop:'4px',fontSize:'11px'}},O.tr('Small dots under the icon are the multimodal roles: green done, accent running, grey queued.','Точки под иконкой — роли мультимодального агента: зелёная готова, акцентная работает, серая в очереди.')));
-  const onlyBusyRow=O.toggleRow('zap',O.tr('Only while working','Только во время работы'),
-    O.tr('Hide the bubble a few seconds after the agent goes idle','Скрывать пузырь через пару секунд после завершения'),
-    O.store.get('overlayOnlyBusy',false),v=>{
-      O.store.set('overlayOnlyBusy',v);
-      // the service reads this flag from Prefs through the bridge
-      try{if(window.OC&&OC.setFlag)OC.setFlag('overlay_only_busy',v)}catch(_){}
-    });
-  const detailRow=O.listRow('code',O.tr('Agent commands view','Вид команд агента'),
-    {fold:O.tr('Folded packs with outline','Свёрнутые пачки с оглавлением'),auto:O.tr('Live pack opens itself','Активная пачка раскрывается сама'),cards:O.tr('Classic cards','Классические карточки')}[O.toolView?O.toolView():'fold'],
-    O.icon('chevR'),()=>{
-      O.actions(O.tr('Agent commands view','Вид команд агента'),[
-        {label:O.tr('Folded packs','Свёрнутые пачки'),sub:O.tr('One button between texts, tap to expand','Одна кнопка между текстами, тап раскрывает'),icon:O.toolView&&O.toolView()==='fold'?'check':'down',fn:()=>{S.opts.toolView='fold';O.saveOpts();O.chat.renderAll();detailRow.querySelector('.settings-row-text span').textContent=O.tr('Folded packs with outline','Свёрнутые пачки с оглавлением')}},
-        {label:O.tr('Auto','Авто'),sub:O.tr('The pack being executed stays open, finished ones fold','Рабочая пачка открыта, завершённые сворачиваются'),icon:O.toolView&&O.toolView()==='auto'?'check':'zap',fn:()=>{S.opts.toolView='auto';O.saveOpts();O.chat.renderAll();detailRow.querySelector('.settings-row-text span').textContent=O.tr('Live pack opens itself','Активная пачка раскрывается сама')}},
-        {label:O.tr('Classic cards','Классические карточки'),sub:O.tr('Every command as a separate card','Каждая команда отдельной карточкой'),icon:O.toolView&&O.toolView()==='cards'?'check':'list',fn:()=>{S.opts.toolView='cards';O.saveOpts();O.chat.renderAll();detailRow.querySelector('.settings-row-text span').textContent=O.tr('Classic cards','Классические карточки')}}
-      ]);
-    });
-  const planRow=O.toggleRow('list',O.tr('Step-by-step task plans','Пошаговые планы задач'),
-    O.tr('Show a plan button in the composer. Edit steps and send them when ready.','Кнопка плана в поле ввода. Редактируйте шаги и отправляйте их, когда будете готовы.'),
-    O.planMode(),v=>{O.setPlanMode(v);bus.emit('planMode')});
-  const styleName=()=>{const st=O.answerStyles().find(x=>x.id===O.answerStyle());return st?st.label:O.tr('Off','Выкл')};
-  const styleRow=O.listRow('edit',O.tr('Answer style','Стиль ответа'),styleName(),O.icon('chevR'),()=>{
-    O.openAnswerStyles();setTimeout(()=>{const sp=styleRow.querySelector('.settings-row-text span');if(sp)sp.textContent=styleName()},400);
-  });
-  const fastRow=O.toggleRow('zap',O.tr('Fast mode','Быстрый режим'),
-    O.tr('Fastest model + minimal reasoning + snappier rendering; compact at 70%','Самая быстрая модель + минимум рассуждений + отзывчивый рендер; сжатие при 70%'),
-    O.fastMode(),v=>O.setFastMode(v));
-  const autoCompactRow=O.toggleRow('refresh',O.tr('Auto-compact context','Авто-сжатие контекста'),
-    O.tr('Automatically summarize the session at 85% context usage','Автоматически сжимать сессию при заполнении контекста на 85%'),
-    O.autoCompact(),v=>O.setAutoCompact(v));
-  const tilesRow=O.listRow('sliders',O.tr('Home tiles','Плитки главного экрана'),O.tr('Choose shortcuts for the empty chat screen','Ярлыки на пустом экране чата'),O.icon('chevR'),()=>O.openHomeTiles());
-  const memoryRow=O.listRow('memory',O.tr('Personal memory','Персональная память'),O.tr('Facts about you the agent remembers across sessions','Факты о вас, которые агент помнит между сессиями'),O.icon('chevR'),()=>O.openUserFacts&&O.openUserFacts());
-  const tplRow=O.listRow('doc',O.tr('Project templates','Шаблоны проектов'),O.tr('Rule sets injected into every prompt of a chat','Наборы правил, добавляемые в каждый запрос чата'),O.icon('chevR'),()=>O.openProjectTpls&&O.openProjectTpls(false));
-  const navRow=O.listRow('layout',O.tr('Bottom bar','Нижний бар'),O.tr('Choose your one-tap tabs','Свои вкладки в один тап'),O.icon('chevR'),()=>O.openNavSettings&&O.openNavSettings());
-  const hapticRow=O.toggleRow('zap',O.tr('Haptic feedback','Тактильный отклик'),O.tr('Vibrate on send, toggles and long-press','Вибрация при отправке, переключении и долгом нажатии'),O.store.get('haptics',true),v=>O.store.set('haptics',v));
-  const animRow=O.toggleRow('play',O.tr('Chat animations','Анимации чата'),O.tr('Typing caret, smooth follow, fly-away send bubble','Курсор печати, плавный скролл, улетающий пузырь отправки'),O.store.get('chatAnim',true),v=>O.store.set('chatAnim',v));
-  const lampRow=O.toggleRow('bulb',O.tr('Night lamp','Ночная лампа'),O.tr('Warm reading filter over the chat','Тёплый фильтр для чтения поверх чата'),O.nightLamp?O.nightLamp():false,v=>O.setNightLamp&&O.setNightLamp(v));
-  const stageRow=O.toggleRow('bulb',O.tr('AI stage titles','ИИ-заголовки этапов'),O.tr('The model names each command pack in human words','Модель называет каждую пачку команд человеческими словами'),O.store.get('aiStageTitles',true),v=>O.store.set('aiStageTitles',v));
-  const focusRow=O.toggleRow('eye',O.tr('Focus mode','Фокус-режим'),O.tr('Hide panels — only the conversation','Скрыть панели — только переписка'),O.focusMode(),v=>O.setFocusMode(v));
-  const dryRow=O.toggleRow('shield',O.tr('Dry-run mode','Режим Dry-run'),O.tr('Agent proposes commands and diffs without executing','Агент предлагает команды и diff без выполнения'),O.dryRun(),v=>O.setDryRun(v));
-  const tourRow=O.listRow('info',O.tr('Feature tour','Обучающий тур'),O.tr('Show the welcome guide again','Показать приветственный гид ещё раз'),O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openTour(),200)});
-  // Intuitive grouping: one giant card was impossible to scan — split into small titled groups
-  // so every function is one glance away instead of a long scroll.
-  appCard.append(langRow,themeRow,animRow,hapticRow,lampRow);
-  panes.main.append(appCard);
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Chat & Agent behaviour','Чат и поведение агента')));
-  panes.main.append(h('div',{class:'settings-card'},thinkRow,detailRow,planRow,styleRow,fastRow,autoCompactRow,stageRow,focusRow,dryRow));
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Knowledge & Memory','Знания и память')));
-  panes.main.append(h('div',{class:'settings-card'},memoryRow,tplRow));
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Interface layout','Раскладка интерфейса')));
-  panes.main.append(h('div',{class:'settings-card'},tilesRow,navRow,tourRow));
-  panes.main.append(h('div',{class:'settings-section-title'},O.tr('Floating indicator','Плавающий индикатор')));
-  panes.main.append(h('div',{class:'settings-card'},overlayRow,overlayLegend,onlyBusyRow));
+  const themeName=(()=>{const id=O.effectiveTheme?O.effectiveTheme():S.opts.theme;const base={auto:O.tr('Auto','Авто'),opencode:O.tr('Dark','Тёмная'),light:O.tr('Light','Светлая')}[id];if(base)return base;try{const ti=O.themeById&&O.themeById(id);if(ti&&ti.id===id)return ti.name}catch(_){}return O.tr('Auto','Авто')})();
+  const connN=Object.values(S.mcp||{}).filter(x=>x&&x.status==='connected').length;
+  const modelName=S.model?S.model.modelID:O.tr('Not selected','Не выбрана');
+  body.append(group(
+    setRow('sun',O.tr('Appearance','Внешний вид'),themeName,()=>O.openThemes(),'тема оформление акцент цвет шрифт стекло'),
+    setRow('star','Лири',S.opts.anim===false?O.tr('Off','Откл'):O.tr('Animations','Анимации'),()=>O.openLirySettings(),'лири аватар анимации'),
+    setRow('globe',O.tr('Language','Язык'),curLang==='en'?'English':'Русский',()=>{
+      const nxt=curLang==='en'?'ru':'en';O.store.set('lang',nxt);
+      O.toast(nxt==='en'?'Language changed to English':'Язык переключён на русский',1500);s.close();setTimeout(()=>location.reload(),400)},'язык language'),
+    setRow('mic',O.tr('Reply voice','Голос ответов'),(O.voiceName&&O.voiceName())||'',()=>O.openVoiceSettings&&O.openVoiceSettings(),'голос озвучка tts')));
+  body.append(group(
+    setRow('chip',O.tr('Models & providers','Модели и провайдеры'),modelName,()=>O.openModels(),'модели провайдеры api ключ'),
+    setRow('plug',O.tr('Connectors','Коннекторы'),connN?String(connN):'',()=>O.openConnectors&&O.openConnectors(),'коннекторы mcp github'),
+    O.openLocalModels?setRow('cube',O.tr('Local models','Локальные модели'),'',()=>O.openLocalModels(),'локальные модели huggingface gguf'):null,
+    O.openTeam?setRow('users',O.tr('Subagent team','Команда субагентов'),O.team&&O.team.mode==='auto'?O.tr('Auto','Авто'):O.team&&O.team.mode==='manual'?O.tr('Manual','Вручную'):O.tr('Off','Выкл'),()=>O.openTeam(),'субагенты команда помощники'):null,
+    setRow('folder',O.tr('Storage & environment','Хранилище и окружение'),'',()=>O.openStatus(),'хранилище окружение linux сервер')));
+  body.append(group(
+    setRow('bell',O.tr('Notifications','Уведомления'),fl.snd_done===false&&fl.snd_action===false?O.tr('Off','Откл'):O.tr('On','Вкл'),()=>openSounds(),'звуки уведомления'),
+    setRow('user',O.tr('Profile','Профиль'),prof.name||'',()=>openProfile(),'профиль аккаунт гость')));
+  if(O.phone&&O.screen){
+    const ph=O.phone.status?O.phone.status():{};
+    const scr=O.screen.status?O.screen.status():{};
+    body.append(group(
+      setRow('smartphone',O.tr('Phone control','Управление телефоном'),ph.accessibility?O.tr('On','Вкл'):O.tr('Off','Выкл'),()=>O.phone.enableAccessibility(),'телефон управление доступность'),
+      setRow('monitor',O.tr('Agent second screen','Второй экран агента'),scr.active?O.tr('Open','Открыт'):O.tr('Closed','Закрыт'),()=>{
+        O.actions(O.tr('Agent second screen','Второй экран агента'),[
+          {label:scr.preview?O.tr('Hide floating screen','Скрыть плавающий экран'):O.tr('Show floating screen','Показать плавающий экран'),icon:'eye',fn:()=>O.screen.preview(!scr.preview)},
+          {label:O.tr('Grant Shizuku permission','Выдать разрешение Shizuku'),icon:'key',fn:()=>O.screen.shizukuRequest()},
+          {label:O.tr('Open Shizuku','Открыть Shizuku'),icon:'smartphone',fn:()=>O.screen.shizukuOpen()}
+        ]);
+      },'второй экран shizuku агент'),
+      setRow('wave',O.tr('API probe','Прозвон по API'),'',()=>O.openApiProbe&&O.openApiProbe(),'прозвон api скорость модели')));
+  }
+  body.append(note(O.tr('For developers','Для разработчиков')));
+  body.append(group(
+    setRow('doc',O.tr('Agents & rules','Агенты и правила'),'',()=>openAgents(),'агенты правила agents.md'),
+    setRow('server',O.tr('MCP servers','Серверы MCP'),'',()=>O.openMcp(),'mcp'),
+    setRow('puzzle',O.tr('Plugins','Плагины'),'',()=>O.openPlugins(),'плагины'),
+    setRow('code',O.tr('Configuration file','Файл конфигурации'),'JSON',()=>openConfig(),'конфиг json'),
+    setRow('shield',O.tr('Custom jailbreaks','Пользовательские джейлбрейки'),'',()=>openJailbreaks(),'джейлбрейк'),
+    setRow('puzzle',O.tr('Custom plugins','Пользовательские плагины'),'',()=>openCustomPlugins(),'каталог плагинов'),
+    setRow('zap',O.tr('WARP & quota bypass','WARP и обход квот'),O.tr('IP rotation and fallback chain','Ротация IP и резервная цепочка'),()=>O.openWarpSettings&&O.openWarpSettings(),'warp quota 429 wireguard proxy psiphon')));
+  const sys=[
+    setRow('down',O.tr('Updates','Обновления'),'',()=>openUpdates(),'обновления версия ядро'),
+    setRow('lock',O.tr('Permissions','Разрешения'),'',()=>openPerms(),'разрешения файлы фон')];
+  if(O.isAdmin&&O.isAdmin()){
+    sys.push(setRow('server',O.tr('Logs & diagnostics','Совместимость и логи'),'',()=>openCompat(),'логи безопасный режим'));
+    if(O.openSharedApi)sys.push(setRow('key',O.tr('Shared API','Общий API'),'',()=>O.openSharedApi(),'общий api админ модели'));
+  }
+  sys.push(setRow('info',O.tr('About','О приложении'),'',()=>openAbout(),'о приложении'));
+  sys.push(setRow('send',O.tr('Community','Сообщество'),'Telegram',()=>O.openUrl('https://t.me/OpenCodeMob'),'telegram сообщество'));
+  body.append(group(...sys));
 
-  // 4. Notifications & Sounds
-  panes.system.append(h('div',{class:'settings-section-title'},O.tr('Notifications & Sounds','Звуки и уведомления')));
-  const sndCard=h('div',{class:'settings-card'});
-  [['snd_done',O.tr('Task Completed','Задача завершена'),O.tr('Sound when agent finishes task','Агент закончил работу'),'done'],
-   ['snd_action',O.tr('Action Required','Требуется действие'),O.tr('Sound on questions and permissions','Ожидается разрешение или вопрос'),'action'],
-   ['snd_quota',O.tr('Quota Limit Reached','Квота исчерпана'),O.tr('Sound when model rate limit hit','Превышен лимит запросов'),'quota']].forEach(([k,t,d,kind])=>{
-    sndCard.append(h('div',{class:'settings-row',style:{display:'flex',alignItems:'center',padding:'0'}},
-      h('div',{class:'grow'},O.toggleRow('bell',t,d,fl[k]!==false,v=>OC.setFlag(k,v))),
-      h('button',{class:'ibtn',style:{marginRight:'12px'},onclick:()=>OC.testSound(kind)},O.icon('play'))));
-  });
-  panes.system.append(sndCard);
-
-  // 5. Agents, MCP & Plugins
-  panes.agent.append(h('div',{class:'settings-section-title'},O.tr('Agents, MCP & Rules','Агенты, MCP и правила')));
-  const agentCard=h('div',{class:'settings-card'});
-  agentCard.append(
-    O.listRow('doc',O.tr('Agents & Rules','Агенты и правила'),O.tr('Modes, subagents, AGENTS.md rules, skills — create with AI','Режимы, субагенты, правила AGENTS.md, навыки — создание с ИИ'),O.icon('chevR'),()=>O.openAgentsRules()),
-    O.listRow('plus',O.tr('New mode / agent','Новый режим / агент'),O.tr('Describe the result — AI writes the prompt','Опишите результат — ИИ напишет промпт'),O.icon('chevR'),()=>O.openAgentEditor('primary',null)),
-    O.listRow('server',O.tr('MCP Servers','Серверы MCP'),O.tr('Configure tools and integrations','Добавить, изменить, подключить'),O.icon('chevR'),()=>O.openMcp()),
-    O.listRow('plug',O.tr('Plugins','Плагины'),O.tr('npm packages and local scripts','npm-пакеты и локальные файлы'),O.icon('chevR'),()=>O.openPlugins()),
-    O.listRow('code',O.tr('Configuration File','Файл конфигурации'),'opencode.json',O.icon('chevR'),()=>openConfig())
-  );
-  panes.agent.append(agentCard);
-
-  // 6. Jailbreaks & Custom Plugins
-  panes.agent.append(h('div',{class:'settings-section-title'},O.tr('Jailbreaks & Plugins','Джейлбрейки и плагины')));
-  const jbCard=h('div',{class:'settings-card'});
-  const warpSt0=(O.native&&O.native.warpStatus)?O.native.warpStatus():{enabled:false,mode:'direct'};
-  const warpSub0=warpSt0.enabled
-    ?([String(warpSt0.activeMode||warpSt0.mode||'WARP').toUpperCase(),warpSt0.ip].filter(Boolean).join(' · '))
-    :O.tr('WARP, WireGuard & proxy IP rotation (Bypass 429)','WARP, WireGuard и прокси-ротация IP (обход лимитов)');
-  jbCard.append(
-    O.listRow('shield',O.tr('Custom Jailbreaks','Пользовательские джейлбрейки'),O.tr('Presets for Zen models, upload & toggle','Пресеты для моделей Zen, загрузка и отключение'),O.icon('chevR'),()=>openJailbreaks()),
-    O.listRow('plug',O.tr('Custom Plugins','Пользовательские плагины'),O.tr('Marketplace, upload custom plugins','Каталог и загрузка пользовательских плагинов'),O.icon('chevR'),()=>openCustomPlugins()),
-    O.listRow('zap',O.tr('WARP & Bypass (opencode-infinite)','WARP и обход лимитов'),warpSub0,O.icon('chevR'),()=>{sq.value='';filterSettings('');show('warp')}),
-    O.toggleRow('zap','OpenCode Warp (обход лимитов)','https://github.com/warpdotdev/opencode-warp — тестовая функция, по умолчанию выключена',O.store.get('warp_enabled',false),v=>{O.store.set('warp_enabled',v);O.toast(v?'Warp включён (тестовый режим)':'Warp выключен',1500)})
-  );
-  panes.agent.append(jbCard);
-
-  // 7. Application & System
-  panes.system.append(h('div',{class:'settings-section-title'},O.tr('System & Application','Система и приложение')));
-  const sysCard=h('div',{class:'settings-card'});
-  sysCard.append(
-    O.listRow('image',O.tr('Media gallery','Галерея медиа'),O.tr('Favorites and search over everything generated','Избранное и поиск по всему созданному'),O.icon('chevR'),()=>O.openMediaGallery()),
-    O.listRow('doc',O.tr('Prompt snippets','Сниппеты промптов'),O.tr('Templates with variables','Шаблоны с переменными'),O.icon('chevR'),()=>O.openSnippets()),
-    O.listRow('shield',O.tr('Project health','Здоровье проекта'),O.tr('Git, secrets, storage, server checks','Проверки git, секретов, места, сервера'),O.icon('chevR'),()=>O.projectHealth()),
-    O.listRow('list',O.tr('Agent audit','Аудит действий агента'),O.tr('Every tool call in this session','Все вызовы инструментов в сессии'),O.icon('chevR'),()=>O.openAgentAudit()),
-    O.listRow('key','.env',O.tr('Masked project secrets','Замаскированные секреты проекта'),O.icon('chevR'),()=>O.openEnvManager()),
-    O.listRow('bug',O.tr('Error log','Журнал ошибок'),O.tr('Local crash reports, share manually','Локальные отчёты, отправка вручную'),O.icon('chevR'),()=>O.openCrashLog()),
-    O.listRow('shield',O.tr('App lock','Блокировка приложения'),O.tr('Biometric unlock on launch and after background','Биометрия при запуске и после фона'),O.icon('chevR'),()=>O.openAppLockSettings()),
-    O.listRow('branch',O.tr('Git timeline','История Git'),O.tr('Commits with diffs','Коммиты с diff'),O.icon('chevR'),()=>O.openGitTimeline()),
-    O.listRow('shield',O.tr('Encrypted backup','Шифрованный бэкап'),O.tr('Profile, config and sessions to /sdcard/Download','Профиль, конфиг и сессии в /sdcard/Download'),O.icon('chevR'),()=>openBackup()),
-    O.listRow('down',O.tr('Updates','Обновления'),O.tr('OpenCode Mobile & Core Runtime','Приложение и ядро OpenCode (1.x)'),O.icon('chevR'),()=>openUpdates()),
-    O.listRow('code',O.tr('Export / Import settings','Экспорт / импорт настроек'),O.tr('Models, agents, themes, fallbacks as JSON','Модели, агенты, темы, резервные модели в JSON'),O.icon('chevR'),()=>openSettingsTransfer()),
-    O.listRow('shield',O.tr('Permissions','Разрешения'),O.tr('Storage, notifications, background execution','Файлы, уведомления, фон'),O.icon('chevR'),()=>openPerms()),
-    O.listRow('bat',O.tr('Logs & Diagnostics','Совместимость и логи'),O.tr('Safe mode, core runtime restart','Безопасный режим, перезапуск сервера'),O.icon('chevR'),()=>openCompat()),
-    O.listRow('info',O.tr('About OpenCode Mobile','О приложении'),'',O.icon('chevR'),()=>openAbout()),
-    O.listRow('bot',O.tr('Telegram bot','Telegram-бот'),O.tr('Run tasks from Telegram, answers back','Задачи из Telegram, ответы обратно'),O.icon('chevR'),()=>O.openTelegramBot()),
-    O.listRow('tg',O.tr('Community & Telegram','Сообщество Telegram'),'t.me/OpenCodeMob',O.icon('chevR'),()=>O.openUrl('https://t.me/OpenCodeMob'))
-  );
-  panes.system.append(sysCard);
-
-  // WARP & Bypass — full panel from opencode-infinite, now its own tab (the 3 original tabs + search stay intact).
-  panes.warp.append(h('div',{class:'settings-section-title'},O.tr('WARP & Bypass','WARP и обход лимитов')));
-  panes.warp.append(h('div',{class:'note',style:{marginBottom:'10px'}},O.tr('Cloudflare WARP, WireGuard and proxy rotation to bypass provider quota limits.','Cloudflare WARP, WireGuard и ротация IP для обхода лимитов провайдеров.')));
-  const warpBody=h('div',{class:'warp-panel'});
-  panes.warp.append(warpBody);
-  openWarpSettings(warpBody);
+  function openProfile(){
+    const b=h('div');
+    const p2=O.profile?O.profile():{name:st.name||'Гость',avatar:''};
+    const avaEl=h('span',{class:'ava-circle'});
+    if(p2.avatar)avaEl.append(h('img',{src:p2.avatar,alt:'',style:{width:'100%',height:'100%',objectFit:'cover'}}));else avaEl.append(O.icon('user'));
+    const row=h('div',{class:'settings-row'},avaEl,
+      h('div',{class:'settings-row-text'},h('b',null,p2.name||st.name||'Гость'),
+        h('span',null,st.guest?'Гостевой профиль · ник создан случайно':(st.user?'Профиль: '+st.user:'Профиль не выбран')),
+        O.isAdmin&&O.isAdmin()?h('span',{class:'admin-badge'},O.icon('shield'),O.tr('Admin','Админ')):null,
+        st.guest&&st.pw?h('div',{class:'mut s',style:{display:'flex',alignItems:'center',gap:'6px',marginTop:'4px'}},h('span',{class:'mono'},'Пароль: '+st.pw),h('button',{class:'ibtn s',onclick:()=>O.native.copy(st.pw)},O.icon('copy'))):null),
+      h('button',{class:'btn sm',onclick:async()=>{if(await O.confirm(O.tr('Change profile?','Сменить профиль?'),O.tr('Chats and local files will be preserved.','Чаты и файлы останутся на телефоне.'),O.tr('Change','Сменить')))O.native.logout&&O.native.logout()}},O.icon('logout'),O.tr('Change','Сменить')));
+    if(O.attachAdminGesture)O.attachAdminGesture(row);
+    const nickIn=h('input',{class:'nick-in',placeholder:O.tr('Your nickname','Твой ник'),maxlength:24,autocomplete:'off',spellcheck:'false'});
+    nickIn.value=O.nick();
+    b.append(h('div',{class:'settings-card'},row),h('div',{class:'settings-card nick-card'},h('b',null,O.tr('How Liry calls you','Как Лири тебя называет')),nickIn,
+      h('button',{class:'btn pri nick-save',onclick:()=>{const n=O.setNick(nickIn.value);if(!n){O.toast(O.tr('Enter a nickname','Напиши ник'));return}
+        nickIn.value=n;row.querySelector('.settings-row-text b').textContent=n;O.toast(O.tr('Saved','Сохранено'),1500)}},O.tr('Save','Сохранить'))));
+    sub(O.tr('Profile','Профиль'),b);
+  }
+  function openSounds(){
+    const b=h('div'),card=h('div',{class:'settings-card'});
+    [['snd_done',O.tr('Task completed','Задача завершена'),O.tr('Sound when the agent finishes','Агент закончил работу'),'done'],
+     ['snd_action',O.tr('Action required','Требуется действие'),O.tr('Sound on questions and permissions','Ожидается разрешение или вопрос'),'action'],
+     ['snd_quota',O.tr('Quota reached','Квота исчерпана'),O.tr('Sound when the rate limit is hit','Превышен лимит запросов'),'quota']].forEach(([k,t,d,kind])=>{
+      card.append(h('div',{style:{display:'flex',alignItems:'center'}},
+        h('div',{class:'grow'},O.toggleRow('bell',t,d,fl[k]!==false,v=>OC.setFlag(k,v))),
+        h('button',{class:'ibtn',style:{marginRight:'12px'},onclick:()=>OC.testSound(kind)},O.icon('play'))))});
+    b.append(card);sub(O.tr('Notifications','Уведомления'),b);
+  }
 };
 
-// ---- fallback model chain ----
-function openFallback(){
-  const body=h('div');
-  const draw=()=>{
-    body.textContent='';
-    const list=O.fallbackModels();
-    const last=O.lastFallback&&O.lastFallback();
-    body.append(h('div',{class:'mut',style:{padding:'4px 2px 10px'}},O.tr('If the main model hits a limit or errors, the app retries these models in order (up to 5).','Если основная модель упрётся в лимит или ошибку, приложение по очереди попробует эти модели (до 5).')));
-    if(last&&last.model)body.append(h('div',{class:'note',style:{marginBottom:'10px'}},O.tr('Last answered by fallback: ','Последний раз ответила резервная модель: ')+last.model+' · '+O.ago(last.at)));
-    if(!list.length)body.append(h('div',{class:'mut',style:{padding:'12px'}},O.tr('No fallback models yet.','Резервных моделей пока нет.')));
-    list.forEach((k,i)=>{
-      const p=k.split('/');const info=O.modelInfo(p[0],p.slice(1).join('/'));
-      const move=(d)=>{const l=O.fallbackModels();const j=i+d;if(j<0||j>=l.length)return;const t=l[i];l[i]=l[j];l[j]=t;O.setFallbackModels(l);draw()};
-      const test=async()=>{
-        const mdl={providerID:p[0],modelID:p.slice(1).join('/')};
-        O.toast(O.tr('Testing model...','Проверяю модель...'),1500);
-        try{
-          const sid=await O.chat.sess();
-          await api('POST','/session/'+sid+'/prompt_async',{messageID:O.mid(),agent:S.agent,model:mdl,parts:[{type:'text',text:'ping'}]},{timeout:30000});
-          O.toast(O.tr('Model responded: ','Модель ответила: ')+k,2500);
-        }catch(e){O.toast(O.tr('Model failed: ','Модель не ответила: ')+e.message,4000)}
-      };
-      body.append(h('div',{class:'settings-row'},
-        h('div',{class:'settings-row-icon purple'},O.icon('cpu')),
-        h('div',{class:'settings-row-text'},h('b',null,(info&&info.name)||k),h('span',null,'#'+(i+1)+' · '+k)),
-        h('button',{class:'ibtn s',disabled:i===0,onclick:()=>move(-1)},O.icon('chevD')),
-        h('button',{class:'ibtn s',disabled:i===list.length-1,onclick:()=>move(1)},O.icon('chevR')),
-        h('button',{class:'ibtn s',title:O.tr('Test','Проверить'),onclick:test},O.icon('play')),
-        h('button',{class:'ibtn s',onclick:()=>{const l=O.fallbackModels();l.splice(i,1);O.setFallbackModels(l);draw()}},O.icon('trash'))));
-    });
-    body.append(h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
-      if(O.fallbackModels().length>=5)return O.toast(O.tr('Limit: 5 models','Лимит: 5 моделей'),2000);
-      O.mmPickModel(null,m=>{O.setFallbackModels(O.fallbackModels().concat([m.providerID+'/'+m.modelID]));draw()},{freeOnly:false});
-    }},O.icon('plus'),O.tr('Add model','Добавить модель')));
-    if(last)body.append(h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{O.setLastFallback(null);draw()}},O.icon('x'),O.tr('Clear last-fallback note','Сбросить отметку о резервной модели')));
-  };
-  draw();
-  sub(O.tr('Fallback models','Резервные модели'),body,{full:true});
-}
+// Подэкран «Лири»: что показывает аватар и как себя ведёт.
+O.openLirySettings=()=>{
+  const b=h('div'),card=h('div',{class:'settings-card'});
+  card.append(
+    O.toggleRow('check',O.tr('Self-check','Самопроверка'),O.tr('Liry tests her work and fixes bugs','Лири тестирует свою работу, чинит баги и дорабатывает'),O.store.get('selfCheck',true),v=>O.store.set('selfCheck',v)),
+    O.toggleRow('terminal',O.tr('Allow all commands','Разрешить все команды'),O.tr('Automatically approve terminal and shell commands; file and other access requests remain protected','Автоматически разрешать команды в терминале и shell; запросы доступа к файлам и другим ресурсам останутся защищены'),O.store.get('allowAllPermissions',false),v=>{O.store.set('allowAllPermissions',v);if(v)O.allowPendingPermissions&&O.allowPendingPermissions()}),
+    O.toggleRow('star',O.tr('Animations','Анимации интерфейса'),O.tr('Opening windows, text, transitions','Окна, текст, переходы'),S.opts.anim!==false,v=>{S.opts.anim=v;O.saveOpts();O.applyAppearance()}),
+    O.toggleRow('wave',O.tr('Live background','Живой фон'),O.tr('Gray mass while the agent works','Серая масса, пока агент работает'),S.opts.aura!==false,v=>{S.opts.aura=v;O.saveOpts();O.applyAppearance()}),
+    O.toggleRow('bulb',O.tr('Word reveal','Проявление слов'),O.tr('Words fade in as the answer streams','Слова плавно появляются в ответе'),S.opts.reveal!==false,v=>{S.opts.reveal=v;O.saveOpts()}));
+  b.append(card);sub('Лири',b);
+};
 
-// ---- encrypted profile backup ----
-function openBackup(){
-  const info=h('div',{class:'mut s',style:{marginTop:'10px',wordBreak:'break-all'}},'');
-  const pw1=h('input',{type:'password',class:'mono',placeholder:O.tr('Password for encryption','Пароль для шифрования')});
-  const pw2=h('input',{type:'password',class:'mono',placeholder:O.tr('Repeat password','Повторите пароль')});
-  const existing=h('div');
-  const drawExisting=()=>{
-    existing.textContent='';
-    let items=[];try{const r=O.native.ls('/sdcard/Download');items=(r.items||[]).filter(x=>!x.dir&&/\.ocmbak$/i.test(x.name))}catch(_){}
-    if(!items.length)return;
-    existing.append(h('div',{class:'grp'},O.tr('Existing backups','Существующие бэкапы')));
-    items.sort((a,b)=>(b.size||0)-(a.size||0)).slice(0,8).forEach(x=>{
-      const full='/sdcard/Download/'+x.name;
-      existing.append(h('div',{class:'settings-row'},
-        h('div',{class:'settings-row-icon purple'},O.icon('shield')),
-        h('div',{class:'settings-row-text'},h('b',null,x.name),h('span',null,Math.round((x.size||0)/1024)+' KB')),
-        h('button',{class:'ibtn s',title:O.tr('Restore','Восстановить'),onclick:async()=>{
-          const pw=await O.ask(O.tr('Backup password','Пароль бэкапа'),O.tr('Enter the password used when the backup was created','Введите пароль, заданный при создании бэкапа'));
-          if(!pw)return;
-          try{
-            const r=JSON.parse(OC.restoreProfile(pw,full));
-            if(r.ok){
-              if(r.settings&&O.importSettings){try{O.importSettings(r.settings)}catch(_){}}
-              O.toast(O.tr('Profile restored. Restarting server...','Профиль восстановлен. Перезапускаю сервер...'),3000);OC.restartServer()}
-            else O.toast(r.err||'failed',4000);
-          }catch(e){O.toast(e.message,4000)}
-        }},O.icon('down'))));
-    });
-  };
-  drawExisting();
+// ---- agents / rules upload ----
+function openAgents(){
+  if(O.updateReadmeForModel) O.updateReadmeForModel();
+  const T=t=>h('div',{class:'settings-section-title'},t);
+  const card=(...rows)=>h('div',{class:'settings-card'},...rows);
+  const up=(t,sbt,kind,dir)=>O.listRow('up',t,sbt,O.icon('chevR'),()=>OC.pickFile(kind,dir||''));
+  const lists=h('div');
   const body=h('div',null,
-    h('div',{class:'field'},h('label',null,O.tr('New backup','Новый бэкап')),pw1,pw2),
-    h('button',{class:'btn pri wide',onclick:()=>{
-      if(!pw1.value||pw1.value.length<6)return O.toast(O.tr('Password must be at least 6 characters','Пароль минимум 6 символов'),3000);
-      if(pw1.value!==pw2.value)return O.toast(O.tr('Passwords do not match','Пароли не совпадают'),3000);
-      try{
-        const r=JSON.parse(OC.backupProfile(pw1.value));
-        if(r.ok){info.textContent=O.tr('Saved: ','Сохранено: ')+r.path+' ('+Math.round((r.size||0)/1024)+' KB)'+(r.skipped?(' · '+O.tr('skipped large files: ','пропущено крупных файлов: ')+r.skipped):'');O.native.copy(r.path);O.toast(O.tr('Backup created','Бэкап создан'),2500);drawExisting()}
-        else O.toast(r.err||'failed',4000);
-      }catch(e){O.toast(e.message,4000)}
-    }},O.icon('shield'),O.tr('Create encrypted backup','Создать шифрованный бэкап')),
-    // (89) full export: settings + chats + media manifest in one encrypted archive
-    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{
-      if(!pw1.value||pw1.value.length<6)return O.toast(O.tr('Password must be at least 6 characters','Пароль минимум 6 символов'),3000);
-      if(pw1.value!==pw2.value)return O.toast(O.tr('Passwords do not match','Пароли не совпадают'),3000);
-      try{
-        const dump=O.exportSettings?O.exportSettings():'';
-        const r=O.native.backupProfileFull(pw1.value,dump);
-        if(r.ok){info.textContent=O.tr('Full export: ','Полный экспорт: ')+r.path+' ('+Math.round((r.size||0)/1024)+' KB)';O.native.copy(r.path);O.toast(O.tr('Full backup created (settings + chats + media list)','Полный бэкап создан (настройки + чаты + список медиа)'),3000);drawExisting()}
-        else O.toast(r.err||'failed',4000);
-      }catch(e){O.toast(e.message,4000)}
-    }},O.icon('down'),O.tr('Full export (settings + chats + media)','Полный экспорт (настройки + чаты + медиа)')),
-    existing,
-    h('div',{style:{height:'18px'}}),
-    h('div',{class:'note'},O.tr('The archive contains config, agents, commands, skills, plugins and session data. It does not include the Linux rootfs.','Архив содержит конфиг, агентов, команды, навыки, плагины и данные сессий. Linux rootfs не включается.')),
-    h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>OC.pickFile('backup','')},O.icon('up'),O.tr('Restore from file...','Восстановить из файла...')),
-    h('div',{class:'grp',style:{marginTop:'18px'}},O.tr('Scheduled backup','Автобэкап по расписанию')),
-    (()=>{
-      const st=O.native.autoBackupState?O.native.autoBackupState():{};
-      const hoursInp=h('input',{type:'number',min:'6',max:'168',class:'mono',value:String(st.intervalHours||24),style:{width:'80px'}});
-      const pwInp=h('input',{type:'password',class:'mono',placeholder:st.hasPassword?O.tr('Password saved (leave empty to keep)','Пароль сохранён (оставьте пустым)'):O.tr('Backup password','Пароль бэкапа')});
-      const status=h('div',{class:'mut s',style:{marginTop:'6px'}},'');
-      const toggle=O.toggleRow('refresh',O.tr('Automatic backup','Автоматический бэкап'),O.tr('Encrypted copies in /sdcard/Download, newest 5 kept','Шифрованные копии в /sdcard/Download, хранятся 5 последних'),!!st.enabled,v=>{
-        const r=O.native.autoBackupConfigure(v,parseInt(hoursInp.value,10)||24,pwInp.value);
-        if(r&&r.ok===false)O.toast(r.err||'failed',4000);else O.toast(v?O.tr('Scheduled backup enabled','Автобэкап включён'):O.tr('Scheduled backup disabled','Автобэкап выключен'),1500);
-      });
-      return h('div',null,toggle,
-        h('div',{style:{display:'flex',gap:'8px',alignItems:'center',margin:'8px 0',flexWrap:'wrap'}},
-          h('span',{class:'mut s'},O.tr('Interval (hours):','Интервал (часы):')),hoursInp,pwInp,
-          h('button',{class:'btn sm',onclick:()=>{const r=O.native.autoBackupConfigure(true,parseInt(hoursInp.value,10)||24,pwInp.value);if(r&&r.ok===false)O.toast(r.err||'failed',4000);else O.toast(O.tr('Saved','Сохранено'),1200)}},O.tr('Save','Сохранить'))),
-        h('button',{class:'btn wide',onclick:()=>{const r=O.native.autoBackupNow(pwInp.value);if(r&&r.ok){status.textContent=O.tr('Created: ','Создано: ')+r.path;drawExisting();O.toast(O.tr('Backup created','Бэкап создан'),2000)}else O.toast((r&&r.err)||O.tr('Set a password first','Сначала задайте пароль'),4000)}},O.icon('shield'),O.tr('Backup now','Сделать бэкап сейчас')),
-        status);
-    })(),
-    h('div',{class:'grp',style:{marginTop:'18px'}},O.tr('Community state (plugins / jailbreaks)','Состояние сообщества (плагины / джейлбрейки)')),
-    h('div',{style:{display:'flex',gap:'8px',flexWrap:'wrap'}},
-      h('button',{class:'btn grow',onclick:()=>{
-        try{O.backupCommunityState();O.toast(O.tr('Community state saved','Состояние сообщества сохранено'),1800)}
-        catch(e){O.toast(e.message||'failed',3500)}
-      }},O.icon('shield'),O.tr('Backup community state','Бэкап сообщества')),
-      h('button',{class:'btn grow',onclick:async()=>{
-        if(!await O.confirm(O.tr('Restore community state?','Восстановить состояние сообщества?'),O.tr('Missing local plugins and jailbreaks will be merged back from the backup.','Локальные плагины и джейлбрейки будут восстановлены из бэкапа.'),O.tr('Restore','Восстановить')))return;
-        try{O.restoreCommunityState();O.toast(O.tr('Community state restored','Состояние сообщества восстановлено'),2200)}
-        catch(e){O.toast(e.message||'failed',3500)}
-      }},O.icon('down'),O.tr('Restore community state','Восстановить сообщество'))),
-    info);
-  sub(O.tr('Encrypted backup','Шифрованный бэкап'),body,{full:true});
-}
-O.on('picked',async d=>{
-  if(!d||d.kind!=='backup'||!d.ok)return;
-  const pw=await O.ask(O.tr('Backup password','Пароль бэкапа'),O.tr('Enter the password used when the backup was created','Введите пароль, заданный при создании бэкапа'));
-  if(!pw)return;
-  try{
-    const r=JSON.parse(OC.restoreProfile(pw,d.path||d.file));
-    if(r.ok){
-      if(r.settings&&O.importSettings){try{O.importSettings(r.settings)}catch(_){}}
-      O.toast(O.tr('Profile restored. Restarting server...','Профиль восстановлен. Перезапускаю сервер...'),3000);OC.restartServer()}
-    else O.toast(r.err||'failed',4000);
-  }catch(e){O.toast(e.message,4000)}
-});
-
-// ---- (90) check all provider keys: validity + model catalogue reachability ----
-O.checkAllKeys=async()=>{
-  const body=h('div');
-  const s=O.sheet(O.tr('Key check','Проверка ключей'),body,{full:true});
-  const rows=h('div');body.append(rows);
-  const cfgR=cfg.read();
-  const provs=(cfgR.obj&&cfgR.obj.provider)||{};
-  const targets=[];
-  for(const pid in provs){
-    const p=provs[pid],opts=p.options||{};
-    const url=opts.upstreamBaseURL||opts.baseURL||'';
-    if(!url||/127\.0\.0\.1|localhost/.test(url))continue;
-    // Same rule as the model probe: never call a provider without a key, otherwise the answer
-    // is a misleading 401/402/429. keyRing → options.apiKey → auth.json.
-    const keys=O.providerKeys?O.providerKeys(pid):[];
-    const key=(opts.apiKey&&opts.apiKey!=='dummy')?opts.apiKey:(keys[0]||'');
-    targets.push({pid,name:p.name||pid,url,key,keys,headers:opts.headers||{}});
-  }
-  (O.mediaProviders?O.mediaProviders():[]).forEach(mp=>{
-    if(mp.baseURL)targets.push({pid:mp.id+' ('+mp.kind+')',name:mp.name,url:mp.baseURL,key:mp.apiKey,media:true,prov:mp});
-  });
-  if(!targets.length){rows.append(h('div',{class:'note'},O.tr('No providers with a Base URL configured','Провайдеров с Base URL нет')));return}
-  rows.append(h('div',{class:'note'},O.tr('Checking providers…','Проверяю провайдеров…')));
-  let ok=0,bad=0;
-  for(const t of targets){
-    const row=h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon'},O.icon('key')),
-      h('div',{class:'settings-row-text'},h('b',null,t.name),h('span',null,O.tr('checking…','проверка…'))),
-      h('span',{class:'spin'}));
-    rows.append(row);
-    const sub=row.querySelector('.settings-row-text span');
-    const spin=row.querySelector('.spin');
-    if(!t.key){
-      spin.remove();
-      row.append(O.icon('key','mut'));
-      sub.textContent=O.tr('no key — not probed','нет ключа — не прозваниваю');
-      bad++;
-      continue;
-    }
-    try{
-      const url=t.media&&O.mediaDebug?O.mediaDebug.discovery(t.prov):(t.url.replace(/\/+$/,'')+(t.url.endsWith('/models')?'':'/models'));
-      const hd=Object.assign({},t.headers);
-      if(t.key)hd['Authorization']='Bearer '+t.key;
-      const r=await O.native.netGetAsync(url,hd,15000);
-      if(r&&r.status&&r.status>=400)throw new Error('HTTP '+r.status+': '+(r.body||''));
-      if(r&&r.ok===false)throw new Error(r.err||r.body||'network error');
-      let count=0;
-      try{const o=JSON.parse(r.body||'{}');const arr=Array.isArray(o)?o:(o.data||o.models||[]);count=Array.isArray(arr)?arr.length:0}catch(_){}
-      spin.remove();
-      row.append(O.icon('check','ok'));
-      sub.textContent=O.tr('valid · ','валиден · ')+count+' '+O.tr('models','моделей');
-      ok++;
-    }catch(e){
-      spin.remove();
-      row.append(O.icon('alert','err'));
-      const st=e.status?('HTTP '+e.status+' · '):'';
-      sub.textContent=st+(e.message||'error').slice(0,90);
-      sub.classList.add('err');
-      bad++;
-    }
-  }
-  body.prepend(h('div',{class:'note'},O.tr('Done: ','Готово: ')+ok+' '+O.tr('valid','валидных')+', '+bad+' '+O.tr('failed','с ошибкой')));
-};
-
-// ---- (91) Telegram bot: tasks from Telegram, answers back ----
-// Long polling while the app is open. Each allowed chat gets its own opencode session; the final
-// assistant answer is sent back to the same Telegram chat. Token lives in the secure store.
-const TG={timer:null,offset:0,busy:false,watching:null};
-const tgToken=()=>O.native.secureGet?O.native.secureGet('tg.botToken'):'';
-const tgEnabled=()=>O.store.get('tg.enabled',false)&&!!tgToken();
-const tgAllowed=()=>{const l=O.store.get('tg.allowedChats',[]);return Array.isArray(l)?l:[]};
-async function tgApi(method,params){
-  const dest='/sdcard/Download/OCM/tg_resp.json';
-  const r=await O.native.netPostToFileAsync('https://api.telegram.org/bot'+tgToken()+'/'+method,
-    {'Content-Type':'application/json'},JSON.stringify(params||{}),dest,65000);
-  if(r&&r.json){try{return JSON.parse(r.body||'{}')}catch(_){return{}}}
-  try{const f=O.native.readText(dest);return JSON.parse((f&&f.text)||'{}')}catch(_){return{}}
-}
-async function tgSend(chatId,text){
-  const chunks=String(text||'(empty)').match(/[\s\S]{1,3900}/g)||['(empty)'];
-  for(const c of chunks){try{await tgApi('sendMessage',{chat_id:chatId,text:c})}catch(_){}}
-}
-async function tgRunTask(chatId,text){
-  // one session per telegram chat, remembered across restarts
-  const map=O.store.get('tg.sessions',{});
-  let sid=map[chatId];
-  try{
-    if(!sid){const ses=await api('POST','/session',{title:'Telegram · '+chatId});sid=ses.id;map[chatId]=sid;O.store.set('tg.sessions',map)}
-    const mid=O.mid();
-    await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:S.agent,model:S.model,parts:[{type:'text',text}]},{timeout:30000});
-    await tgSend(chatId,O.tr('Task accepted, working…','Задача принята, работаю…'));
-    // poll until idle, then send the last assistant text
-    const deadline=Date.now()+600000;
-    while(Date.now()<deadline){
-      await new Promise(r=>setTimeout(r,3000));
-      const st=await api('GET','/session/status',null,{timeout:5000}).catch(()=>null);
-      const x=st&&st[sid],t=typeof x==='string'?x:(x&&x.type);
-      if(!t||t==='idle'||t==='error')break;
-    }
-    const arr=await api('GET','/session/'+sid+'/message',null,{timeout:20000});
-    let out='';
-    for(const m of arr||[])if(m.info&&m.info.role==='assistant'){
-      const t2=(m.parts||[]).filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.text).join('\n');
-      if(t2.trim())out=t2;
-    }
-    await tgSend(chatId,out||O.tr('(no answer)','(нет ответа)'));
-  }catch(e){await tgSend(chatId,O.tr('Error: ','Ошибка: ')+(e.message||e))}
-}
-async function tgTick(){
-  if(TG.busy||!tgEnabled())return;
-  TG.busy=true;
-  try{
-    const r=await tgApi('getUpdates',{offset:TG.offset,timeout:20});
-    if(r&&r.ok&&Array.isArray(r.result)){
-      for(const u of r.result){
-        TG.offset=Math.max(TG.offset,u.update_id+1);
-        O.store.set('tg.offset',TG.offset);
-        const msg=u.message;
-        if(!msg||!msg.text)continue;
-        const chatId=msg.chat.id;
-        const allowed=tgAllowed();
-        if(!allowed.length){
-          // first chat to write becomes the owner
-          O.store.set('tg.allowedChats',[chatId]);
-          await tgSend(chatId,O.tr('Linked! This chat now controls the agent. Send a task.','Связано! Этот чат управляет агентом. Отправьте задачу.'));
-        }else if(!allowed.includes(chatId)){
-          await tgSend(chatId,O.tr('Access denied. Your chat id: ','Доступ запрещён. ID чата: ')+chatId);
-          continue;
+    T('Инструкции'),
+    card(
+      O.listRow('doc','AGENTS.md','Инструкции для активной модели',O.icon('chevR'),()=>editFile(CFG+'/AGENTS.md','AGENTS.md')),
+      O.listRow('edit','README.md','Копия инструкций для агента',O.icon('chevR'),()=>editFile(CFG+'/README.md','README.md'))),
+    T('Добавить файл'),
+    card(
+      up('Глобальные правила','AGENTS.md, действует во всех проектах','rules'),
+      up('Правила проекта','AGENTS.md в текущей папке','project',S.dir),
+      up('Навык','Файл .md с описанием навыка','skill'),
+      up('Агент','Файл .md, появится в списке агентов','agent'),
+      up('Команда','Файл .md, появится как /команда','command')),
+    lists);
+  const s=sub('Агенты и правила',body);
+  const KINDS=[['skills','Навыки','Загруженных навыков пока нет'],['agents','Агенты','Своих агентов пока нет'],['commands','Команды','Своих команд пока нет']];
+  const draw=()=>{
+    lists.textContent='';
+    KINDS.forEach(([d,t,empty])=>{
+      const r=O.native.ls(CFG+'/'+d);
+      const items=(r&&r.items)||[];
+      lists.append(T(t));
+      if(!items.length){lists.append(h('div',{class:'empty-line'},empty));return}
+      const rows=items.map(x=>{
+        // a skill can be a folder with SKILL.md: open that file, no delete (built-in skills are rewritten at start)
+        if(x.dir){
+          const f=CFG+'/'+d+'/'+x.name+'/SKILL.md';
+          return O.listRow('doc',x.name,'Папка навыка',O.icon('chevR'),()=>editFile(f,x.name));
         }
-        const text=String(msg.text).trim();
-        if(text==='/start'){await tgSend(chatId,O.tr('OpenCode Mobile bot. Send any task; /status shows the server state.','Бот OpenCode Mobile. Отправьте задачу; /status — состояние сервера.'));continue}
-        if(text==='/status'){await tgSend(chatId,(S.up?O.tr('Server: online','Сервер: онлайн'):O.tr('Server: offline','Сервер: офлайн'))+' · '+(S.model?S.model.modelID:'—'));continue}
-        if(!S.model){await tgSend(chatId,O.tr('No model selected in the app','В приложении не выбрана модель'));continue}
-        tgRunTask(chatId,text); // fire and forget: several chats can queue tasks
-      }
-    }
-  }catch(_){}
-  finally{TG.busy=false}
-}
-O.tgStart=()=>{
-  if(TG.timer)return;
-  TG.offset=O.store.get('tg.offset',0);
-  TG.timer=setInterval(tgTick,2000);
-};
-O.tgStop=()=>{if(TG.timer){clearInterval(TG.timer);TG.timer=null}};
-O.openTelegramBot=()=>{
-  const body=h('div');
-  const s=O.sheet(O.tr('Telegram bot','Telegram-бот'),body,{full:true});
-  const draw=()=>{
-    body.textContent='';
-    body.append(h('div',{class:'note'},O.tr('Create a bot with @BotFather, paste its token here. The first chat that writes to the bot becomes the owner. Tasks run in the app while it is open; answers come back to Telegram.','Создайте бота у @BotFather и вставьте токен. Первый написавший чат становится владельцем. Задачи выполняются, пока приложение открыто; ответы приходят в Telegram.')));
-    const tok=tgToken();
-    body.append(O.listRow('key',O.tr('Bot token','Токен бота'),tok?('••••'+tok.slice(-6)):O.tr('not set','не задан'),O.icon('edit'),async()=>{
-      const v=await O.ask(O.tr('Bot token','Токен бота'),'123456:ABC…',tok);
-      if(v==null)return;
-      const t=v.trim();
-      if(t){O.native.securePut('tg.botToken',t);O.store.set('tg.offset',0);TG.offset=0}
-      else{O.native.secureRemove('tg.botToken');O.tgStop()}
-      draw();
-    }));
-    body.append(O.toggleRow('tg',O.tr('Enable bot','Включить бота'),O.tr('Polls Telegram while the app is open','Опрашивает Telegram, пока приложение открыто'),
-      O.store.get('tg.enabled',false),v=>{O.store.set('tg.enabled',v);if(v&&tgToken())O.tgStart();else O.tgStop();draw()}));
-    const allowed=tgAllowed();
-    body.append(h('div',{class:'grp',style:{marginTop:'12px'}},O.tr('Allowed chats','Разрешённые чаты')));
-    if(!allowed.length)body.append(h('div',{class:'mut s'},O.tr('None yet — the first message links the chat','Пока нет — первое сообщение свяжет чат')));
-    allowed.forEach(id=>body.append(h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon'},O.icon('tg')),
-      h('div',{class:'settings-row-text'},h('b',{class:'mono'},String(id))),
-      h('button',{class:'ibtn s',onclick:()=>{O.store.set('tg.allowedChats',tgAllowed().filter(x=>x!==id));draw()}},O.icon('trash')))));
-    body.append(h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:async()=>{
-      if(!tgToken())return O.toast(O.tr('Set the token first','Сначала задайте токен'),2500);
-      try{const r=await tgApi('getMe',{});
-        if(r.ok)O.toast('@'+r.result.username+' — '+O.tr('token valid','токен валиден'),3000);
-        else O.toast(O.tr('Token invalid','Токен невалиден'),3000);
-      }catch(e){O.toast(e.message||'error',3000)}
-    }},O.icon('check'),O.tr('Test token','Проверить токен')));
+        const del=h('button',{class:'ibtn s',onclick:async e=>{e.stopPropagation();if(await O.confirm('Удалить '+x.name+'?','','Удалить',true)){O.native.fs('delete',CFG+'/'+d+'/'+x.name);draw();O.loadMeta()}}},O.icon('trash'));
+        return O.listRow('doc',x.name,'',del,()=>editFile(CFG+'/'+d+'/'+x.name,x.name));
+      });
+      lists.append(card(...rows));
+    });
   };
   draw();
-};
-if(O.store.get('tg.enabled',false))setTimeout(()=>{try{O.tgStart()}catch(_){}},4000);
-
-// ---- settings export / import ----
-function openSettingsTransfer(){
-  const info=h('div',{class:'mut s',style:{marginTop:'10px',wordBreak:'break-all'}},'');
-  const fileInp=h('input',{type:'file',accept:'application/json,.json',class:'hide'});
-  fileInp.onchange=()=>{
-    const f=fileInp.files&&fileInp.files[0];if(!f)return;
-    const r=new FileReader();
-    r.onload=async()=>{
-      try{
-        const n=O.importSettings(String(r.result));
-        info.textContent=O.tr('Imported keys: ','Импортировано записей: ')+n;
-        O.toast(O.tr('Settings imported. Reloading...','Настройки импортированы. Перезагрузка...'),2000);
-        setTimeout(()=>location.reload(),900);
-      }catch(e){O.toast(e.message,4000)}
-    };
-    r.onerror=()=>O.toast(O.tr('Could not read file','Не удалось прочитать файл'),3000);
-    r.readAsText(f);
-  };
-  const body=h('div',null,
-    h('div',{class:'note'},O.tr('Export includes models, agents, themes, fallback chain, session tags, plugins and the opencode.json config. Secrets and tokens are not exported.','Экспорт включает модели, агентов, темы, резервные модели, теги сессий, плагины и конфиг opencode.json. Токены и секреты не экспортируются.')),
-    h('button',{class:'btn pri wide',style:{marginTop:'10px'},onclick:()=>{
-      try{
-        const json=O.exportSettings();
-        O.actions(O.tr('Export settings','Экспорт настроек'),[
-          {label:O.tr('Copy JSON','Скопировать JSON'),icon:'copy',fn:()=>O.native.copy(json)},
-          {label:O.tr('Share file/text','Поделиться'),icon:'share',fn:()=>{if(O.native&&O.native.share)O.native.share(json);else O.native.copy(json)}}]);
-      }catch(e){O.toast(e.message,4000)}
-    }},O.icon('down'),O.tr('Export settings (JSON)','Экспортировать настройки (JSON)')),
-    h('div',{style:{height:'16px'}}),
-    h('button',{class:'btn wide',onclick:()=>fileInp.click()},O.icon('up'),O.tr('Import settings from file...','Импортировать настройки из файла...')),
-    fileInp,info);
-  sub(O.tr('Export / Import settings','Экспорт / импорт настроек'),body,{full:true});
+  O.on('picked',()=>{if(s.root.isConnected)draw()});
 }
+function editFile(path,title){const r=O.native.readText(path);const ta=h('textarea',{class:'mono',rows:18});ta.value=r.ok?r.text:'';
+  const s=O.sheet(title,h('div',null,ta,h('button',{class:'btn pri wide',style:{marginTop:'8px'},onclick:()=>{const w=O.native.fs('mkdir',O.dirname(path));const x=O.native.writeText(path,ta.value);if(x.ok){O.toast('Сохранено',1200);s.close();O.loadMeta()}else O.toast(x.err||'Не удалось')}},'Сохранить')),{full:true})}
 
 // ---- MCP ----
-O.openMcp=async()=>{const body=h('div');const s=sub('Серверы MCP',body,{actions:h('div',{style:{display:'flex',gap:'4px'}},h('button',{class:'ibtn',onclick:()=>draw()},O.icon('refresh')),h('button',{class:'ibtn',onclick:()=>edit(null)},O.icon('plus')))});
-  const draw=async()=>{body.textContent='';const c=cfg.read();if(!c.obj){body.append(h('div',{class:'errbox'},'Ошибки в opencode.json: '+c.err));return}
+const MCP_ST={connected:['Подключён','ok'],needs_auth:['Нужна авторизация','warn'],needs_client_registration:['Нужен client ID','warn'],failed:['Ошибка','err'],disabled:['Отключён',''],pending:['Подключается','warn'],unknown:['Проверяется','warn']};
+const encN=n=>encodeURIComponent(n);
+// OAuth sign-in for a remote MCP server: the browser opens the provider page, the code returns to the local callback of opencode.
+// If the redirect does not reach the app, the address or the code can be pasted by hand.
+O.mcpLogin=async(name,done)=>{
+  let r;
+  try{r=await api('POST','/mcp/'+encN(name)+'/auth',{},{timeout:30000})}catch(e){return O.toast('Вход не начался: '+e.message)}
+  const url=r&&(r.authorizationUrl||r.url),state=r&&(r.oauthState||r.state);
+  if(!url){O.toast('Сервер не просит вход');if(done)done();return}
+  const stEl=h('div',{class:'mut s',style:{margin:'8px 0 4px'}},'Ждём подтверждения в браузере...');
+  const paste=h('input',{class:'mono',placeholder:'Адрес из браузера или код',autocapitalize:'off',autocorrect:'off'});
+  let alive=true,t=0;
+  const sh=O.sheet('Вход: '+name,h('div',null,
+    h('div',{class:'note'},'Откроется страница входа. Подтвердите доступ и вернитесь в приложение: статус обновится сам.'),
+    h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:()=>O.openUrl(url)},O.icon('link'),'Открыть страницу входа'),
+    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{O.native.copy(url);O.toast('Ссылка скопирована',1200)}},O.icon('copy'),'Скопировать ссылку'),
+    stEl,
+    h('div',{class:'grp'},'Если приложение не вернулось'),
+    h('div',{class:'mut s',style:{marginBottom:'6px'}},'Скопируйте адрес страницы, на которой остановился браузер, и вставьте сюда.'),
+    paste,
+    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:async()=>{
+      const v=paste.value.trim();if(!v)return O.toast('Вставьте адрес или код');
+      let code=v,st=state;
+      try{const u=new URL(v);code=u.searchParams.get('code')||'';st=u.searchParams.get('state')||state}catch{}
+      if(!code)return O.toast('В адресе нет параметра code');
+      try{await api('POST','/mcp/'+encN(name)+'/auth/callback',st?{code,state:st}:{code},{timeout:30000});stEl.textContent='Код принят, проверяем...'}
+      catch(e){O.toast('Код не принят: '+e.message)}}},'Отправить код')));
+  O.openUrl(url);
+  const tick=async()=>{
+    if(!alive||!sh.root.isConnected){alive=false;return}
+    t+=2;
+    try{const m=await api('GET','/mcp');const x=m&&m[name];
+      if(x&&x.status==='connected'){alive=false;sh.close();O.toast('Сервер '+name+' подключён',1800);if(done)done();return}
+      if(x&&x.status==='failed')stEl.textContent='Ошибка: '+(x.error||'сервер не подключился');
+    }catch{}
+    if(t>=240){alive=false;stEl.textContent='Время ожидания вышло. Откройте страницу ещё раз.';return}
+    setTimeout(tick,2000)};
+  setTimeout(tick,2000);
+};
+O.openMcp=async()=>{const body=h('div');const s=sub('Серверы MCP',body,{actions:h('button',{class:'ibtn',onclick:()=>edit(null)},O.icon('plus'))});
+  const draw=async()=>{body.textContent='';const c=cfg.read();if(!c.obj){body.append(h('div',{class:'errbox'},'Ошибки в конфигурации: '+c.err));return}
     let live={};try{live=await api('GET','/mcp')}catch{}const m=c.obj.mcp||{};const ks=Object.keys(m);
     if(!ks.length)body.append(h('div',{class:'mut',style:{padding:'12px'}},'Серверов MCP пока нет. Нажмите + чтобы добавить.'));
     ks.forEach(k=>{const e=m[k],l=live[k],stt=l?l.status:(e.enabled===false?'disabled':'unknown');
-      const tools=l&&(l.tools||l.toolCount||(Array.isArray(l.tools)?l.tools.length:0));
-      const subTxt=(e.type==='remote'?e.url:(e.command||[]).join(' '))+'  ('+stt+(tools?', '+tools+' tools':'')+')';
-      body.append(O.listRow('server',k,subTxt,h('span',{class:'dot '+(stt==='connected'?'ok':stt==='failed'?'err':stt==='disabled'?'':'warn')}),
-        ()=>O.actions(k,[{label:'Изменить',icon:'edit',fn:()=>edit(k)},
-          {label:'Переподключить',icon:'refresh',fn:async()=>{try{await api('POST','/mcp/'+encodeURIComponent(k)+'/disconnect',{}).catch(()=>{});await api('POST','/mcp/'+encodeURIComponent(k)+'/connect',{});O.toast('Переподключено',1200)}catch(er){O.toast(er.message,4000)}draw()}},
-          {label:e.enabled===false?'Включить':'Отключить',icon:'play',fn:()=>{const cc=cfg.read();cc.obj.mcp[k].enabled=e.enabled===false;cfg.write(cc.obj);api('POST','/mcp/'+encodeURIComponent(k)+(e.enabled===false?'/connect':'/disconnect'),{}).catch(()=>{});draw()}},
-          {label:'Удалить',icon:'trash',danger:true,fn:()=>{const cc=cfg.read();delete cc.obj.mcp[k];cfg.write(cc.obj);api('POST','/mcp/'+encodeURIComponent(k)+'/disconnect',{}).catch(()=>{});draw()}}])))});
+      const [lab,cls]=MCP_ST[stt]||[stt,'warn'];
+      const sub=(e.type==='remote'?e.url:(e.command||[]).join(' '))+'  ·  '+lab+(stt==='failed'&&l&&l.error?': '+String(l.error).slice(0,80):'');
+      const right=stt==='needs_auth'
+        ?h('button',{class:'btn sm',onclick:ev=>{ev.stopPropagation();O.mcpLogin(k,draw)}},'Войти')
+        :h('span',{class:'dot '+cls});
+      body.append(O.listRow('server',k,sub,right,
+        ()=>O.actions(k,[
+          stt==='needs_auth'?{label:'Войти',icon:'link',fn:()=>O.mcpLogin(k,draw)}:null,
+          {label:'Проверить снова',icon:'refresh',fn:async()=>{try{await api('POST','/mcp/'+encN(k)+'/connect',{})}catch(e){O.toast(e.message)}draw()}},
+          {label:'Изменить',icon:'edit',fn:()=>edit(k)},
+          e.type==='remote'?{label:'Сбросить вход',sub:'Удалить сохранённые токены',icon:'undo',fn:async()=>{try{await api('DELETE','/mcp/'+encN(k)+'/auth');O.toast('Вход сброшен',1200)}catch(er){O.toast(er.message)}draw()}}:null,
+          {label:e.enabled===false?'Включить':'Отключить',icon:'play',fn:()=>{const cc=cfg.read();cc.obj.mcp[k].enabled=e.enabled===false;cfg.write(cc.obj);api('POST','/mcp/'+encN(k)+(e.enabled===false?'/connect':'/disconnect'),{}).catch(()=>{});draw()}},
+          {label:'Удалить',icon:'trash',danger:true,fn:()=>{const cc=cfg.read();delete cc.obj.mcp[k];cfg.write(cc.obj);api('POST','/mcp/'+encN(k)+'/disconnect',{}).catch(()=>{});api('DELETE','/mcp/'+encN(k)+'/auth').catch(()=>{});draw()}}].filter(Boolean))))});
     body.append(restartBar())};
-  const edit=name=>{const c=cfg.read();if(!c.obj)return O.toast('Сначала исправьте opencode.json');const e=(name&&c.obj.mcp&&c.obj.mcp[name])||{type:'local',enabled:true};
+  const edit=name=>{const c=cfg.read();if(!c.obj)return O.toast('Сначала исправьте конфигурацию');const e=(name&&c.obj.mcp&&c.obj.mcp[name])||{type:'local',enabled:true};
     const nm=h('input',{placeholder:'имя, напр. context7'});nm.value=name||'';nm.disabled=!!name;
     let type=e.type||'local';const cmd=h('input',{class:'mono',placeholder:'npx -y @upstash/context7-mcp'});cmd.value=(e.command||[]).join(' ');
     const env=h('textarea',{class:'mono',rows:3,placeholder:'КЛЮЧ=значение (по одному на строку)'});env.value=Object.entries(e.environment||{}).map(([k,v])=>k+'='+v).join('\n');
     const url=h('input',{class:'mono',placeholder:'https://mcp.example.com/mcp'});url.value=e.url||'';
     const hd=h('textarea',{class:'mono',rows:3,placeholder:'Заголовок: значение (по одному на строку)'});hd.value=Object.entries(e.headers||{}).map(([k,v])=>k+': '+v).join('\n');
     const lo=h('div',null,h('div',{class:'field'},h('label',null,'Команда'),cmd),h('div',{class:'field'},h('label',null,'Переменные окружения'),env));
-    const re=h('div',null,h('div',{class:'field'},h('label',null,'URL'),url),h('div',{class:'field'},h('label',null,'Заголовки'),hd));
+    let oa=e.oauth===false?'off':(e.oauth&&typeof e.oauth==='object'?'client':'auto');
+    const oid=h('input',{class:'mono',placeholder:'client ID',autocapitalize:'off',autocorrect:'off'});oid.value=(e.oauth&&e.oauth.clientId)||'';
+    const osec=h('input',{class:'mono',placeholder:'client secret (если нужен)',autocapitalize:'off',autocorrect:'off'});osec.value=(e.oauth&&e.oauth.clientSecret)||'';
+    const osc=h('input',{class:'mono',placeholder:'scope (необязательно)',autocapitalize:'off',autocorrect:'off'});osc.value=(e.oauth&&e.oauth.scope)||'';
+    const oaHint=h('div',{class:'mut s',style:{margin:'4px 2px 8px'}});
+    const oaCli=h('div',null,h('div',{class:'field'},h('label',null,'Client ID'),oid),h('div',{class:'field'},h('label',null,'Client secret'),osec),h('div',{class:'field'},h('label',null,'Scope'),osc));
+    const oaSeg=h('div',{class:'seg'},[['auto','Автоматически'],['client','Свой client ID'],['off','Только заголовки']].map(([t,l])=>h('button',{class:t===oa?'on':'',onclick:ev=>{oa=t;oaSeg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===ev.currentTarget));showOa()}},l)));
+    const showOa=()=>{oaCli.classList.toggle('hide',oa!=='client');oaHint.textContent=oa==='auto'?'Если сервер требует вход, в списке появится кнопка «Войти».':oa==='client'?'Для серверов без автоматической регистрации клиента: ID и secret берутся в кабинете разработчика сервиса.':'Вход отключён. Ключ передаётся в заголовках, например Authorization: Bearer ...'};
+    const re=h('div',null,h('div',{class:'field'},h('label',null,'URL'),url),h('div',{class:'field'},h('label',null,'Заголовки'),hd),h('div',{class:'field'},h('label',null,'Авторизация'),oaSeg),oaHint,oaCli);showOa();
     const seg=h('div',{class:'seg'},[['local','Локальный'],['remote','Удалённый']].map(([t,l])=>h('button',{class:t===type?'on':'',onclick:ev=>{type=t;seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===ev.currentTarget));show()}},l)));
     const show=()=>{lo.classList.toggle('hide',type!=='local');re.classList.toggle('hide',type!=='remote')};show();
     const sh=O.sheet(name?'Изменение '+name:'Добавить сервер MCP',h('div',null,h('div',{class:'field'},h('label',null,'Имя'),nm),seg,lo,re,
       h('button',{class:'btn pri wide',style:{marginTop:'10px'},onclick:async()=>{const n=nm.value.trim();if(!n)return O.toast('Введите имя');
         const o={type,enabled:e.enabled!==false};
         if(type==='local'){o.command=O.splitArgs(cmd.value);if(!o.command.length)return O.toast('Введите команду');const ev={};env.value.split('\n').forEach(l=>{const i=l.indexOf('=');if(i>0)ev[l.slice(0,i).trim()]=l.slice(i+1).trim()});if(Object.keys(ev).length)o.environment=ev}
-        else{if(!url.value.trim())return O.toast('Введите URL');o.url=url.value.trim();const hv={};hd.value.split('\n').forEach(l=>{const i=l.indexOf(':');if(i>0)hv[l.slice(0,i).trim()]=l.slice(i+1).trim()});if(Object.keys(hv).length)o.headers=hv}
+        else{if(!url.value.trim())return O.toast('Введите URL');o.url=url.value.trim();const hv={};hd.value.split('\n').forEach(l=>{const i=l.indexOf(':');if(i>0)hv[l.slice(0,i).trim()]=l.slice(i+1).trim()});if(Object.keys(hv).length)o.headers=hv;
+          if(oa==='off')o.oauth=false;else if(oa==='client'){if(!oid.value.trim())return O.toast('Введите client ID');o.oauth={clientId:oid.value.trim()};if(osec.value.trim())o.oauth.clientSecret=osec.value.trim();if(osc.value.trim())o.oauth.scope=osc.value.trim()}}
         const cc=cfg.read();cc.obj.mcp=cc.obj.mcp||{};cc.obj.mcp[n]=o;const w=cfg.write(cc.obj);if(!w.ok)return O.toast(w.err||'Не удаётся записать конфиг');
-        api('POST','/mcp',{name:n,config:o}).catch(()=>{});sh.close();draw()}},'Сохранить')),{full:true})};
+        sh.close();draw();
+        try{const r=await api('POST','/mcp',{name:n,config:o},{timeout:45000});
+          let st=r&&r[n]&&r[n].status;
+          if(!st){const m=await api('GET','/mcp');st=m&&m[n]&&m[n].status}
+          if(st==='needs_auth'){if(await O.confirm('Нужна авторизация','Сервер '+n+' просит вход. Открыть страницу входа сейчас?','Войти'))O.mcpLogin(n,draw)}
+          else if(st==='needs_client_registration')O.toast('Сервер не регистрирует клиента сам: укажите client ID в настройках сервера',3500)
+          else if(st==='failed')O.toast('Сервер не подключился: проверьте URL и заголовки',3000);
+          draw()}catch(er){O.toast('Не удалось подключить: '+er.message,3000)}}},'Сохранить')),{full:true})};
   draw()};
 
 // ---- plugins ----
 O.openPlugins=()=>{const body=h('div');const s=sub('Плагины',body);
-  const draw=()=>{body.textContent='';const c=cfg.read();if(!c.obj){body.append(h('div',{class:'errbox'},'Ошибки в opencode.json: '+c.err));return}
+  const draw=()=>{body.textContent='';const c=cfg.read();if(!c.obj){body.append(h('div',{class:'errbox'},'Ошибки в конфигурации: '+c.err));return}
     const pl=c.obj.plugin||[];
     const inp=h('input',{class:'mono',placeholder:'npm-пакет, напр. opencode-gemini-auth',autocapitalize:'off',autocorrect:'off'});
     body.append(h('div',{class:'grp'},'Установленные (npm)'));
@@ -711,50 +322,61 @@ O.openPlugins=()=>{const body=h('div');const s=sub('Плагины',body);
     (r.items||[]).filter(x=>!x.dir).forEach(x=>body.append(O.listRow('code',x.name,'',h('button',{class:'ibtn s',onclick:e=>{e.stopPropagation();O.native.fs('delete',CFG+'/plugins/'+x.name);draw()}},O.icon('trash')))));
     body.append(h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>OC.pickFile('plugin','')},O.icon('up'),'Загрузить файл плагина (.js / .ts)'),
       h('div',{class:'note',style:{marginTop:'10px'}},'npm-плагины установятся автоматически при следующем запуске сервера.'),restartBar())};
-  draw();watchPicked(s,()=>draw())};
+  draw();O.on('picked',()=>{if(s.root.isConnected)draw()})};
 
 // ---- raw config ----
 function openConfig(){const c=cfg.read();const ta=h('textarea',{class:'mono',rows:20,spellcheck:'false'});ta.value=c.raw||'{\n}\n';
   sub('opencode.json',h('div',null,c.err?h('div',{class:'errbox'},c.err):null,ta,h('button',{class:'btn pri wide',style:{marginTop:'8px'},onclick:()=>{try{O.parseJsonc(ta.value||'{}')}catch(e){return O.toast('Неверный JSON: '+e.message,4000)}
-    const w=cfg.write(ta.value);w.ok?O.toastQuiet('Сохранено'):O.toast(w.err||'Не удалось')}},'Сохранить'),restartBar()))}
+    const w=cfg.write(ta.value);w.ok?O.toast('Сохранено',1200):O.toast(w.err||'Не удалось')}},'Сохранить'),restartBar()))}
 
-// ---- provider health check ----
-// Pings each connected provider through the local server and remembers the result, so a silently
-// broken key does not surface only when a prompt fails.
-O.providerHealth=()=>O.store.get('providerHealth',{});
-let healthRunning=false;
-O.checkProviders=async(force)=>{
-  const cached=O.providerHealth();
-  const fresh=cached&&cached.at&&Date.now()-cached.at<10*60*1000;
-  if(!force&&fresh)return cached;
-  if(healthRunning)return cached;
-  healthRunning=true;
-  try{
-    const r=await api('GET','/provider',null,{timeout:15000,cache:false});
-    const connected=(r&&r.connected)||[];
-    const models=O.allModels();
-    const res={at:Date.now(),items:{}};
-    for(const pid of connected){
-      const pm=models.filter(x=>x.pid===pid);
-      res.items[pid]={models:pm.length,ok:true};
-    }
-    O.store.set('providerHealth',res);
-    bus.emit('meta');
-    return res;
-  }catch(e){
-    return cached;
-  }finally{healthRunning=false}
-};
 // ---- updates ----
 let updUI=null;
+// ---- automatic update check ----
+// Modes: off, on launch, every 6 / 12 / 24 hours. The check runs while the app is open (at start and by a timer);
+// nothing runs in the background when the app is closed.
+const UPD_MODES=[['off','Выключена'],['launch','При запуске'],['6h','Раз в 6 часов'],['12h','Раз в 12 часов'],['24h','Раз в сутки']];
+const UPD_MS={'6h':6*36e5,'12h':12*36e5,'24h':24*36e5};
+const updCfg=()=>Object.assign({mode:'off',last:0,seen:''},O.store.get('upd_auto',{}));
+const updSave=p=>O.store.set('upd_auto',Object.assign(updCfg(),p));
+let updAutoBusy=false,updLaunchDone=false;
+const updDue=()=>{const c=updCfg();if(c.mode==='off')return false;
+  if(c.mode==='launch')return !updLaunchDone;
+  return Date.now()-c.last>=UPD_MS[c.mode]};
+const updAuto=()=>{
+  if(updAutoBusy||!O.S||!O.S.up||!updDue())return;
+  updAutoBusy=true;updLaunchDone=true;
+  try{OC.checkUpdates()}catch{updAutoBusy=false}
+  setTimeout(()=>{updAutoBusy=false},60000)};
+O.on('ready',()=>setTimeout(updAuto,3000));
+setInterval(updAuto,20000);
+// Result of any check: remember the time, tell the user once per version if the screen is not open.
+O.on('update',d=>{
+  if(!d||d.error||d.pct!=null||d.coreDone)return;
+  updSave({last:Date.now()});
+  if(!updAutoBusy||(!d.app&&!d.core))return;
+  updAutoBusy=false;
+  const key=(d.app?'a'+d.app.name:'')+'|'+(d.core?'c'+d.core:'');
+  if(updCfg().seen===key||updUI)return;
+  updSave({seen:key});
+  O.confirm('Доступно обновление',[d.app?'Приложение '+d.app.name:'',d.core?'Ядро '+d.core:''].filter(Boolean).join('\n'),'Открыть').then(ok=>{if(ok)openUpdates()})});
+
 function openUpdates(){const st=O.native.state();const bar=h('i');const info=h('div',{class:'mut s',style:{margin:'8px 0'}},'');
   const app=h('div'),core=h('div');
   const row=(t,sb,btn)=>h('div',{class:'li'},O.icon('down'),h('div',{class:'t'},h('b',null,t),h('span',null,sb)),btn||null);
   const draw=u=>{app.textContent='';core.textContent='';
-    app.append(row('Приложение OpenCode '+st.version,u&&u.app?'Новая версия '+u.app.name:'Актуальная версия',u&&u.app?h('button',{class:'btn pri sm',onclick:()=>OC.applyAppUpdate()},'Установить'):null));
-    core.append(row('Ядро OpenCode '+(st.core||''),u&&u.core?'Новый релиз '+u.core:'ветка 1.x',u&&u.core?h('button',{class:'btn pri sm',onclick:()=>OC.applyCoreUpdate()},'Обновить'):null))};
+    app.append(row('Liry Code '+st.version,u&&u.app?'Новая версия '+u.app.name:'Актуальная версия',u&&u.app?h('button',{class:'btn pri sm',onclick:()=>OC.applyAppUpdate()},'Установить'):null));
+    core.append(row('Ядро '+(st.core||''),u&&u.core?'Новый релиз '+u.core:'ветка 1.x',u&&u.core?h('button',{class:'btn pri sm',onclick:()=>OC.applyCoreUpdate()},'Обновить'):null))};
   draw(null);
-  const s=sub('Обновления',h('div',null,app,core,h('button',{class:'btn wide',onclick:()=>{info.textContent='Проверка...';OC.checkUpdates()}},O.icon('refresh'),'Проверить обновления'),info,h('div',{class:'bar',style:{marginTop:'8px'}},bar),
+  const modeLabel=()=>(UPD_MODES.find(x=>x[0]===updCfg().mode)||UPD_MODES[0])[1];
+  const hintText=()=>{const c=updCfg();return (c.mode==='off'?'Проверка только по кнопке.':c.mode==='launch'?'Проверка один раз при каждом запуске приложения.':'Проверка при запуске, если прошло больше '+c.mode.replace('h',' ч')+', и пока приложение открыто.')+(c.last?'  Последняя проверка: '+O.ago(c.last)+' назад.':'')};
+  const autoHint=h('div',{class:'mut s',style:{margin:'0 4px 8px'}},hintText());
+  const autoRow=O.listRow('refresh','Проверять автоматически',modeLabel(),O.icon('chevR'),()=>O.actions('Автоматическая проверка',UPD_MODES.map(([k,l])=>({label:l,icon:updCfg().mode===k?'check':'clock',fn:()=>{
+    updSave({mode:k});updLaunchDone=false;
+    const sp=autoRow.querySelector('.settings-row-text span');if(sp)sp.textContent=modeLabel();
+    autoHint.textContent=hintText();if(k!=='off')setTimeout(updAuto,500)}}))));
+  const s=sub('Обновления',h('div',null,app,core,h('button',{class:'btn wide',onclick:()=>{info.textContent='Проверка...';OC.checkUpdates()}},O.icon('refresh'),'Проверить обновления'),info,
+    h('div',{class:'settings-section-title'},'Автоматическая проверка'),
+    h('div',{class:'settings-card'},autoRow),autoHint,h('div',{class:'bar',style:{marginTop:'8px'}},bar),
     h('div',{class:'note',style:{marginTop:'12px'}},'Обновления ядра идут только по ветке 1.x и применяются без переустановки приложения.')),{onClose:()=>{updUI=null}});
   updUI={draw,bar,info,s}}
 O.on('update',d=>{if(!updUI)return;
@@ -764,176 +386,48 @@ O.on('update',d=>{if(!updUI)return;
   else{updUI.draw(d);updUI.info.textContent=(d.app||d.core)?'Доступны обновления':'Всё актуально'}});
 
 // ---- permissions ----
-const PERMS=[['notifications','bell','Уведомления','Звуки и оповещения о завершении задач'],['files','folder','Доступ ко всем файлам','Работа с /storage/emulated/0 и Download'],['battery','bat','Работа в фоне','Игнорирование оптимизации батареи, чтобы сервер не отключался'],['install','down','Установка обновлений','Разрешить OTA-обновлениям устанавливать новый APK'],['mic','mic','Микрофон','Голосовой ввод и звонки с агентом']];
+const PERMS=[['notifications','bell','Уведомления','Звуки и оповещения о завершении задач'],['microphone','mic','Микрофон','Голосовой чат и диктовка'],['files','folder','Доступ ко всем файлам','Работа с /storage/emulated/0 и Download'],['battery','bat','Работа в фоне','Игнорирование оптимизации батареи, чтобы сервер не отключался'],['install','down','Установка обновлений','Разрешить OTA-обновлениям устанавливать новый APK']];
 let permUI=null;
-O.permRows=()=>{const p=O.native.state().perms||{};return PERMS.map(([k,i,t,d])=>h('div',{class:'li'},O.icon(i),h('div',{class:'t'},h('b',null,t),h('span',null,d)),p[k]?h('span',{class:'ok s'},'Дано'):h('button',{class:'btn sm',onclick:()=>OC.grant(k)},'Разрешить')))};
+O.permRows=()=>{const p=O.native.state().perms||{};return PERMS.map(([k,i,t,d])=>h('div',{class:'li'},O.icon(i),h('div',{class:'t'},h('b',null,t),h('span',null,d)),p[k]?h('span',{class:'mut s',style:{display:'inline-flex',alignItems:'center',gap:'4px'}},O.icon('check'),'Выдано'):h('button',{class:'btn sm',onclick:()=>OC.grant(k)},'Разрешить')))};
 function openPerms(){const box=h('div',null,...O.permRows());const s=sub('Разрешения',box,{onClose:()=>{permUI=null}});permUI=()=>{box.textContent='';box.append(...O.permRows())}}
 O.on('perms',()=>{if(permUI)permUI()});
 
 // ---- compatibility / about ----
-O.openCompat=function(){const fl=O.native.state().flags||{};
+function openCompat(){const fl=O.native.state().flags||{};
   sub('Совместимость и логи',h('div',null,O.toggleRow('shield','Безопасный режим (без seccomp)','Медленнее, но помогает, если сервер не запускается на некоторых телефонах',fl.noseccomp,v=>OC.setFlag('noseccomp',v)),
     h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{OC.restartServer();O.toast('Перезапуск сервера...')}},O.icon('refresh'),'Перезапустить сервер'),
-    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{const t=OC.readLog();sub('Лог сервера',h('pre',{style:{maxHeight:'none',overflow:'auto',whiteSpace:'pre-wrap',wordBreak:'break-word'}},t||'(пусто)'))}},O.icon('list'),'Смотреть лог сервера'),
-    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>O.runDiagnostics()},O.icon('shield'),O.tr('Connection diagnostics','Диагностика подключения')),
-    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>O.openErrorJournal()},O.icon('bug'),O.tr('Error journal','Журнал ошибок'))))}
-
-// ---- error journal: the last 50 failures, classified ----
-O.openErrorJournal=()=>{
-  const log=O.errorLog?O.errorLog():[];
-  const body=h('div');
-  O.sheet(O.tr('Error journal','Журнал ошибок'),body,{full:true});
-  if(!log.length){body.append(h('div',{class:'mut',style:{padding:'20px',textAlign:'center'}},O.tr('No errors recorded','Ошибок не зафиксировано')));return}
-  const labels={quota:O.tr('Quota','Квота'),auth:O.tr('Authorization','Авторизация'),model:O.tr('Model','Модель'),network:O.tr('Network','Сеть'),context:O.tr('Context','Контекст'),unknown:O.tr('Other','Прочее')};
-  body.append(h('div',{class:'note'},O.tr('Newest first. Only failures that reached the chat are stored, locally.','Сначала новые. Хранятся только ошибки, дошедшие до чата, локально.')));
-  const card=h('div',{class:'settings-card'});
-  log.slice(0,50).forEach(e=>{
-    card.append(h('div',{class:'settings-row',style:{alignItems:'flex-start'}},
-      h('div',{class:'settings-row-icon err'},O.icon('bug')),
-      h('div',{class:'settings-row-text',style:{flex:1}},
-        h('b',null,(labels[e.kind]||e.kind)+' · '+new Date(e.at).toLocaleTimeString()),
-        h('span',{style:{whiteSpace:'normal'}},e.msg.slice(0,220)))));
-  });
-  body.append(card);
-  body.append(h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
-    const dump=JSON.stringify(log,null,2);
-    O.actions(O.tr('Share journal','Поделиться журналом'),[
-      {label:O.tr('Copy','Скопировать'),icon:'copy',fn:()=>O.native.copy(dump)},
-      {label:O.tr('Share','Поделиться'),icon:'share',fn:()=>O.native.share(dump)}]);
-  }},O.icon('copy'),O.tr('Copy journal','Скопировать журнал')));
-  body.append(h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:async()=>{
-    if(await O.confirm(O.tr('Clear journal?','Очистить журнал?'),'','',true)){O.store.set('errorLog',[]);body.textContent=''}
-  }},O.icon('trash'),O.tr('Clear','Очистить')));
-};
-// ---- connection diagnostics ----
-// Distinguishes "the local server is not running" from "the network blocks the model provider":
-// those two fail with almost identical symptoms in the chat, so the check reports each layer.
-O.runDiagnostics=async()=>{
-  const body=h('div',null,h('div',{class:'mut',style:{padding:'16px'}},O.tr('Running checks…','Проверяю…')));
-  const s=O.sheet(O.tr('Connection diagnostics','Диагностика подключения'),body,{full:true});
-  const rows=[];
-  const add=(ok,title,detail)=>rows.push({ok,title,detail});
-
-  const d=O.native.diagnose?O.native.diagnose():{};
-  add(!!d.installed, O.tr('Runtime installed','Окружение установлено'), d.installed?'rootfs OK':O.tr('rootfs is missing — reinstall the runtime','rootfs отсутствует — переустановите окружение'));
-  add(!!d.ready, O.tr('Local server','Локальный сервер'),
-    d.ready?('127.0.0.1:'+d.port):(O.tr('not running','не запущен')+(d.error?(' — '+String(d.error).split('\n')[0]):'')));
-  add(!!d.tcp, O.tr('Loopback TCP','TCP на петлевой интерфейс'), d.tcp?O.tr('port is open','порт открыт'):O.tr('cannot connect to the port — server crashed or port blocked','порт недоступен — сервер упал или порт занят'));
-  add(d.healthCode===200, O.tr('HTTP health','HTTP-проверка'),
-    d.healthCode>0?('HTTP '+d.healthCode+' '+(d.healthBody||'').slice(0,80)):O.tr('no response from /global/health','нет ответа от /global/health'));
-  add(!!d.webReady, O.tr('WebView bridge','Мост WebView'), d.webReady?O.tr('events are delivered','события доставляются'):O.tr('WebView is not attached','WebView не подключён'));
-
-  // provider reachability: the part a blocked network breaks first
-  let up=false;
-  try{await O.api('GET','/config/providers',null,{timeout:8000,cache:false});up=true}catch(e){}
-  add(up, O.tr('API through the bridge','API через мост'), up?O.tr('the UI can reach the local server','UI достаёт до локального сервера'):O.tr('requests fail — see the log below','запросы падают — смотрите лог ниже'));
-
-  let provOk=false,provErr='';
-  try{
-    const r=await O.api('GET','/provider',null,{timeout:12000,cache:false});
-    provOk=!!(r&&r.all&&r.all.length);
-    if(!provOk)provErr=O.tr('provider list is empty','список провайдеров пуст');
-  }catch(e){provErr=e.message||String(e)}
-  add(provOk, O.tr('Providers loaded','Провайдеры загружены'), provOk?O.tr('model catalogue is available','каталог моделей доступен'):provErr);
-
-  body.textContent='';
-  const card=h('div',{class:'settings-card'});
-  rows.forEach(r=>{
-    card.append(h('div',{class:'settings-row'},
-      h('div',{class:'settings-row-icon',style:{background:(r.ok?'rgba(34,197,94,0.15)':'rgba(239,68,68,0.15)'),color:r.ok?'#22c55e':'#ef4444'}},O.icon(r.ok?'check':'x')),
-      h('div',{class:'settings-row-text'},h('b',null,r.title),h('span',null,r.detail||''))));
-  });
-  body.append(card);
-
-  // plain-language verdict
-  const verdict = !d.ready
-    ? O.tr('The local server did not start. Open the log below; if it mentions seccomp or an illegal instruction, enable "Safe mode" in Compatibility.','Локальный сервер не запустился. Откройте лог ниже; если там seccomp или illegal instruction — включите «Безопасный режим» в разделе «Совместимость».')
-    : (!provOk
-      ? O.tr('The server runs, but the provider catalogue is empty. This is usually the network: a VPN, DNS or a regional block on the provider API. Try another network or a proxy in the provider settings.','Сервер работает, но каталог провайдеров пуст. Обычно это сеть: VPN, DNS или блокировка API провайдера в регионе. Попробуйте другую сеть или прокси в настройках провайдера.')
-      : O.tr('All layers look healthy. If chat still fails, the error comes from the model provider itself — check the key, the quota and the provider status.','Все слои в порядке. Если чат всё равно не отвечает, ошибка приходит от самого провайдера — проверьте ключ, квоту и статус сервиса.'));
-  body.append(h('div',{class:'note',style:{margin:'10px 2px'}},verdict));
-
-  body.append(h('button',{class:'btn wide',onclick:()=>{
-    const dump='diagnostics '+new Date().toISOString()+'\n'+JSON.stringify(d,null,2);
-    O.actions(O.tr('Share report','Поделиться отчётом'),[
-      {label:O.tr('Copy','Скопировать'),icon:'copy',fn:()=>O.native.copy(dump)},
-      {label:O.tr('Share','Поделиться'),icon:'share',fn:()=>O.native.share(dump)}]);
-  }},O.icon('copy'),O.tr('Copy report','Скопировать отчёт')));
-  body.append(h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{s.close();OC.restartServer()}},O.icon('refresh'),O.tr('Restart server','Перезапустить сервер')));
-  const tail=(d.logTail||'').trim();
-  body.append(h('div',{class:'grp',style:{marginTop:'14px'}},O.tr('Server log (tail)','Лог сервера (хвост)')));
-  body.append(h('pre',{style:{maxHeight:'260px',overflow:'auto',whiteSpace:'pre-wrap',wordBreak:'break-word',fontSize:'12px'}},tail||O.tr('(empty)','(пусто)')));
-};
-
+    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{const t=OC.readLog();sub('Лог сервера',h('pre',{class:'term-pre',style:{maxHeight:'none'}},t||'(пусто)'))}},O.icon('terminal'),'Смотреть лог сервера'),
+    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{const t=O.errReport();
+      sub('Ошибки приложения',h('div',null,
+        h('div',{class:'mut s',style:{marginBottom:'8px'}},'Ошибки интерфейса и неудачные запросы к серверу с адресом, файлом и строкой. Если сообщаете о проблеме, приложите этот отчёт.'),
+        h('pre',{class:'term-pre',style:{maxHeight:'none'}},t||'(пусто)'),
+        h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{O.native.copy(t||'');O.toast('Отчёт скопирован',1200)}},O.icon('copy'),'Скопировать отчёт')))}},O.icon('bug'),'Ошибки приложения')))}
 function openAbout(){const st=O.native.state();
-  sub('О приложении',h('div',null,h('div',{class:'center',style:{minHeight:0,padding:'16px 0'}},O.logo(40),h('b',{style:{fontSize:'20px'}},'OpenCode'),h('div',{class:'mut'},'Версия '+st.version),h('div',{class:'mut s'},'Ядро '+(st.core||'неизвестно')+' (1.x)')),
-    h('div',{class:'note'},'OpenCode Mobile упаковывает CLI OpenCode 1.x (лицензия MIT) в Android-приложение. Оно создано не командой OpenCode и никак с ней не связано.'),
-    h('div',{class:'note',style:{marginTop:'10px'}},'OpenCode как CLI-агент есть и у Warp — документация: docs.warp.dev/agents/cli-agents/opencode.'),
-    h('button',{class:'btn wide',style:{marginTop:'12px'},onclick:()=>O.openUrl('https://docs.warp.dev/agents/cli-agents/opencode/')},O.icon('globe'),'OpenCode CLI-агент (Warp)'),
-    h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>O.openUrl('https://t.me/OpenCodeMob')},O.icon('tg'),'t.me/OpenCodeMob')))}
+  const LIC=`MIT License
+
+Copyright (c) 2026 Liry Code
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
+  const THIRD=`Агентное ядро (MIT) — © его авторы, текст лицензии MIT поставляется вместе с ядром внутри окружения.
+PRoot (GPL-2.0) — github.com/proot-me/proot, исходный код по ссылке.
+sherpa-onnx (Apache-2.0) — k2-fsa/sherpa-onnx.
+Голос Ирина — Piper (rhasspy/piper-voices), условия на странице голоса.
+Шрифты Onest и JetBrains Mono — SIL Open Font License 1.1.
+Логотипы моделей — lobehub/lobe-icons (MIT).
+Ubuntu Base — Canonical, свободные лицензии пакетов.`;
+  const text=(t,title)=>sub(title,h('pre',{class:'term-pre',style:{maxHeight:'none',whiteSpace:'pre-wrap'}},t));
+  sub('О приложении',h('div',null,
+    h('div',{class:'center',style:{minHeight:0,padding:'16px 0'}},O.logo(44),h('b',{style:{fontSize:'20px'}},'Liry Code'),h('div',{class:'mut'},'Версия '+st.version),h('div',{class:'mut s'},'Ядро '+(st.core||'не определено'))),
+    h('div',{class:'note'},'Liry Code — ИИ-агент для программирования на телефоне. Чат с Лири, терминал, файлы проекта, голосовой режим и локальное Linux-окружение работают прямо на устройстве, без компьютера.'),
+    O.listRow('key','Лицензия MIT','© 2026 Liry Code',O.icon('chevR'),()=>text(LIC,'Лицензия MIT')),
+    O.listRow('code','Сторонние компоненты','Лицензии и авторы',O.icon('chevR'),()=>text(THIRD,'Сторонние компоненты')),
+    h('button',{class:'btn wide',style:{marginTop:'12px'},onclick:()=>O.openUrl('https://t.me/OpenCodeMob')},O.icon('tg'),'Telegram')))}
 O.on('signedout',()=>location.reload());
 
-// ---- аккаунт opencode: вход через Google/GitHub (device flow) ----
-O.consoleOrgs=async()=>{try{const r=await api('GET','/experimental/console/orgs',null,{timeout:10000});return r.orgs||[]}catch{return null}};
-O.openAccount=()=>{
-  const body=h('div');const s=sub('Аккаунт opencode',body,{full:true,onClose:()=>{try{OC.authCancel()}catch{}}});
-  let busy=false;
-  const drawIdle=async()=>{body.textContent='';
-    const orgs=await O.consoleOrgs();
-    // remember the state: hints in chat and «Подключить провайдера» больше не предлагают войти, если уже вошли
-    const em=orgs&&orgs.length?[...new Set(orgs.map(o=>o.accountEmail))][0]:null;
-    S.account={email:em||null,checked:true};
-    if(orgs===null){
-      body.append(h('div',{class:'errbox'},'Не удалось связаться с сервером opencode. Убедитесь, что он запущен, и попробуйте ещё раз.'),
-        h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>drawIdle()},O.icon('refresh'),'Повторить'));
-      return}
-    const emails=[...new Set(orgs.map(o=>o.accountEmail))];
-    if(!emails.length){
-      body.append(h('div',{class:'card',style:{display:'flex',alignItems:'center',gap:'10px'}},O.icon('user'),h('div',{class:'grow'},h('b',null,'Вход не выполнен'),h('div',{class:'mut s'},'Сейчас квота OpenCode Zen анонимная и быстро исчерпывается'))));
-      body.append(h('div',{class:'note'},'Войдите через Google или GitHub — как в opencode на компьютере. Откроется страница opencode.ai: выберите Google или GitHub и подтвердите вход. После этого квота Zen привяжется к вашему аккаунту.'));
-      body.append(h('button',{class:'btn pri wide',style:{marginTop:'8px'},onclick:startLogin},O.icon('user'),'Войти через Google / GitHub'));
-      body.append(h('div',{class:'mut s',style:{marginTop:'10px'}},'Альтернатива — свой ключ провайдера: Настройки → Модели → Подключить провайдера.'));
-      return}
-    emails.forEach(e=>body.append(O.listRow('user',e,'Аккаунт opencode',O.icon('check','ok'),null)));
-    const act=orgs.find(o=>o.active);
-    if(act)body.append(O.listRow('key',act.orgName,'Активная организация',null,null));
-    body.append(h('div',{class:'note'},'Вход выполнен: квота OpenCode Zen привязана к вашему аккаунту. Если ошибка квоты ещё появляется — перезапустите сервер и подождите минуту.'));
-    emails.forEach(e=>body.append(h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:async()=>{
-      if(!await O.confirm('Выйти из аккаунта opencode?','Квота Zen снова станет анонимной. Локальные чаты не удалятся.','Выйти',true))return;
-      busy=true;O.toast('Выходим из аккаунта...');OC.authLogout(e)}},O.icon('out'),'Выйти из '+e)));
-  };
-  const startLogin=()=>{if(busy)return;busy=true;body.textContent='';
-    const box=h('div',null,h('div',{style:{display:'flex',gap:'8px',alignItems:'center',padding:'6px 0'}},h('span',{class:'spin'}),h('span',{class:'mut'},'Готовим код входа... Это займёт несколько секунд')));
-    body.append(box);
-    let url=null,code=null,fin=false;
-    const cancel=()=>{if(!fin){fin=true;busy=false;try{OC.authCancel()}catch{};drawIdle()}};
-    let offAuth=null;
-    offAuth=O.on('authlogin',d=>{
-      // the sheet was closed or replaced: unhook instead of leaving a permanent no-op listener
-      if(!box.isConnected){try{offAuth&&offAuth()}catch(_){}return}
-      if(d.stage==='url'){url=d.url;code=d.code;
-        box.textContent='';
-        box.append(h('div',{class:'note'},'Открываем страницу opencode.ai. На ней нажмите «Continue with Google» или «Continue with GitHub» и подтвердите разрешение — код уже вписан автоматически.'),
-          h('div',{class:'card',style:{textAlign:'center',padding:'14px',marginTop:'10px'}},h('div',{class:'mut s'},'Код входа (если понадобится вручную)'),h('b',{class:'mono',style:{fontSize:'22px',letterSpacing:'2px'}},code),h('button',{class:'btn sm',style:{marginTop:'8px'},onclick:()=>O.native.copy(code)},O.icon('copy'),'Скопировать код')),
-          h('button',{class:'btn pri wide',style:{marginTop:'10px'},onclick:()=>O.openUrl(url)},O.icon('ext'),'Открыть страницу входа ещё раз'),
-          h('div',{style:{display:'flex',gap:'8px',alignItems:'center',margin:'14px 0'}},h('span',{class:'spin'}),h('span',{class:'mut'},'Ожидаем подтверждение в браузере...')),
-          h('button',{class:'btn wide',onclick:cancel},'Отменить вход'));
-        O.openUrl(url);
-      }else if(d.stage==='done'){fin=true;busy=false;
-        box.textContent='';
-        box.append(h('div',{class:'card',style:{display:'flex',alignItems:'center',gap:'10px'}},O.icon('check'),h('div',{class:'grow'},h('b',null,'Вошли как '+d.email),h('div',{class:'mut s'},'Перезапускаем сервер, чтобы применить аккаунт...'))));
-        if(d.synced===false)box.append(h('div',{class:'errbox',style:{marginTop:'10px'}},'Аккаунт сохранён, но автоматически привязать его к моделям не удалось. После перезапуска откройте Настройки → Аккаунт opencode и проверьте статус входа.'));
-        S.account={email:d.email,checked:true};bus.emit('meta');
-        O.toast('Вошли как '+d.email,4000);
-        setTimeout(()=>{s.close();OC.restartServer();O.toast('Перезапуск сервера...')},1500);
-      }else if(d.stage==='error'){fin=true;busy=false;
-        box.textContent='';
-        box.append(h('div',{class:'errbox'},d.error||'Не удалось войти'),
-          h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:startLogin},O.icon('refresh'),'Повторить вход'),
-          h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:drawIdle},'Назад'))}});
-    try{OC.authLogin()}catch(e){fin=true;busy=false;box.textContent='';box.append(h('div',{class:'errbox'},e.message||'Не удалось запустить вход'))}
-  };
-  drawIdle()};
 // ---- Community Jailbreaks & Custom Plugins System ----
 const getAuthorToken=()=>{
   let tok=O.store.get('author_token');
@@ -954,9 +448,7 @@ const SYSTEM_JB_IDS=new Set([
 const DEFAULT_JAILBREAKS=[];
 
 const DB_BACKENDS=[
-  'https://6aec5a8bfc3b911e6fd5037d.mockapi.io',
-  'https://ocm-community.clodperv1.workers.dev',
-  'https://ocm-zen-community-default-rtdb.firebaseio.com'
+  'https://6aec5a8bfc3b911e6fd5037d.mockapi.io'
 ];
 const STATE_BACKUP_PATHS=[
   CFG+'/ocm-community-backup.json',
@@ -1016,6 +508,7 @@ O.restoreCommunityState=()=>{
       }catch(_){}
     }
 
+    // Reconstruct custom plugin entries from CFG/plugins/*.js if localStorage was wiped by an update
     const diskDir=O.native.ls(CFG+'/plugins');
     if(diskDir&&Array.isArray(diskDir.items)){
       const mapP=new Map(curP.filter(x=>x&&x.id).map(x=>[String(x.id),x]));
@@ -1039,6 +532,7 @@ O.restoreCommunityState=()=>{
     O.store.set('custom_jailbreaks',curJ);
     O.store.set('active_jailbreak_ids',actJ);
 
+    // Ensure all enabled plugins exist on disk inside ~/.config/opencode/plugins
     const enSet=new Set(enP.map(String));
     O.native.fs('mkdir',CFG+'/plugins');
     curP.forEach(p=>{
@@ -1050,6 +544,7 @@ O.restoreCommunityState=()=>{
     });
   }catch(_){}
 };
+
 O.cloudDb={
   getBackends(){
     const list=[...DB_BACKENDS];
@@ -1058,75 +553,54 @@ O.cloudDb={
     return list;
   },
   async fetchAll(col){
+    const r=await this.fetchAllMeta(col);
+    return r.items;
+  },
+  async fetchAllMeta(col){
     for(const u of this.getBackends()){
       try{
         const isFb=u.includes('firebaseio.com');
         const fetchUrl=isFb?`${u}/${col}.json`:`${u}/${col}`;
-        const ctrl=new AbortController();
-        const tid=setTimeout(()=>ctrl.abort(),4500);
-        const resp=await fetch(fetchUrl,{
-          method:'GET',
-          headers:{'Accept':'application/json'},
-          signal:ctrl.signal
-        });
-        clearTimeout(tid);
+        const resp=await O.extFetch(fetchUrl,{method:'GET',headers:{'Accept':'application/json'},timeout:7500});
         if(!resp.ok){
-          console.warn('[cloudDb] '+u+' returned '+resp.status+', trying fallback');
+          console.warn('[cloudDb] '+u+' returned '+resp.status);
           continue;
         }
-        const data=await resp.json();
+        const data=resp.data;
         if(!data)continue;
-        if(Array.isArray(data))return data;
-        return Object.entries(data).map(([id,val])=>Object.assign({id},val));
+        const items=Array.isArray(data)?data:Object.entries(data).map(([id,val])=>Object.assign({id},val));
+        return{ok:true,items};
       }catch(e){
         console.warn('[cloudDb] fetch error on '+u,e);
       }
     }
-    return[];
+    return{ok:false,items:[]};
   },
   async syncItem(col,item){
     for(const u of this.getBackends()){
       try{
         const isFb=u.includes('firebaseio.com');
-        const ctrl=new AbortController();
-        const tid=setTimeout(()=>ctrl.abort(),4500);
         if(isFb){
-          const resp=await fetch(`${u}/${col}/${item.id}.json`,{
-            method:'PUT',
-            headers:{'Content-Type':'application/json'},
-            body:JSON.stringify(item),
-            signal:ctrl.signal
-          });
-          clearTimeout(tid);
-          if(resp.ok)return item;
+          const resp=await O.extFetch(`${u}/${col}/${item.id}.json`,{method:'PUT',headers:{'Content-Type':'application/json'},body:item,timeout:7500});
+          if(resp.ok)return Object.assign({},item,{cloudSynced:true});
           continue;
         }
-        const resp=await fetch(`${u}/${col}`,{
-          method:'POST',
-          headers:{'Content-Type':'application/json'},
-          body:JSON.stringify(item),
-          signal:ctrl.signal
-        });
-        clearTimeout(tid);
-        if(resp.ok){
-          const saved=await resp.json();
-          return Object.assign({},item,saved);
+        const resp=await O.extFetch(`${u}/${col}`,{method:'POST',headers:{'Content-Type':'application/json'},body:item,timeout:7500});
+        if(resp.ok&&resp.data&&typeof resp.data==='object'){
+          return Object.assign({},item,resp.data,{cloudSynced:true});
         }
       }catch(e){
         console.warn('[cloudDb] syncItem error on '+u,e);
       }
     }
-    return item;
+    return Object.assign({},item,{cloudSynced:false});
   },
   async removeItem(col,id){
     for(const u of this.getBackends()){
       try{
         const isFb=u.includes('firebaseio.com');
         const delUrl=isFb?`${u}/${col}/${id}.json`:`${u}/${col}/${id}`;
-        const ctrl=new AbortController();
-        const tid=setTimeout(()=>ctrl.abort(),4500);
-        await fetch(delUrl,{method:'DELETE',signal:ctrl.signal});
-        clearTimeout(tid);
+        await O.extFetch(delUrl,{method:'DELETE',timeout:6000});
       }catch(_){}
     }
   },
@@ -1134,26 +608,12 @@ O.cloudDb={
     for(const u of this.getBackends()){
       try{
         const isFb=u.includes('firebaseio.com');
-        const ctrl=new AbortController();
-        const tid=setTimeout(()=>ctrl.abort(),4500);
         if(isFb){
-          const resp=await fetch(`${u}/${col}/${id}.json`,{
-            method:'PATCH',
-            headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({likes,dislikes}),
-            signal:ctrl.signal
-          });
-          clearTimeout(tid);
+          const resp=await O.extFetch(`${u}/${col}/${id}.json`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:{likes,dislikes},timeout:6000});
           if(resp.ok)return true;
           continue;
         }
-        const resp=await fetch(`${u}/${col}/${id}`,{
-          method:'PUT',
-          headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({likes,dislikes}),
-          signal:ctrl.signal
-        });
-        clearTimeout(tid);
+        const resp=await O.extFetch(`${u}/${col}/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:{likes,dislikes},timeout:6000});
         if(resp.ok)return true;
       }catch(e){
         console.warn('[cloudDb] updateLikes error on '+u,e);
@@ -1177,125 +637,6 @@ O.getActiveJailbreakIds=()=>{
   return new Set();
 };
 
-// ---- per-session jailbreaks: override the global set for ONE chat only ----
-// State lives in store.js (sessionJailbreak/setSessionJailbreak) so every screen agrees.
-O.sessionJbIds=sid=>{
-  const v=O.sessionJailbreak(sid||S.sid);
-  return Array.isArray(v)?new Set(v):null; // null = follow global
-};
-O.setSessionJb=(sid,ids)=>O.setSessionJailbreak(sid,ids===null?null:Array.from(ids||[]));
-// ---- Session settings sheet: everything that is scoped to ONE chat ----
-O.openSessionSettings=sid=>{
-  sid=sid||S.sid;
-  if(!sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const body=h('div');
-  const draw=()=>{
-    body.textContent='';
-    const title=(S.sessions.find(x=>x.id===sid)||{}).title||sid.slice(0,8);
-    const own=O.sessionJbIds(sid);
-    const jbNames=(own?[...own]:[...O.getActiveJailbreakIds()]).map(id=>{
-      const j=O.getJailbreaks().find(x=>x.id===id);return j?j.title:id;
-    });
-    const dir=O.sessionDir(sid);
-    const tree=O.fileTreeFor?O.fileTreeFor(sid):null;
-
-    body.append(
-      h('div',{class:'note'},O.tr('These settings apply ONLY to this chat: “','Эти настройки действуют ТОЛЬКО на этот чат: «')+title+'».'),
-      // 1) jailbreak
-      O.listRow('shield',O.tr('Jailbreak for this chat','Джейлбрейк этого чата'),
-        own?O.tr('own set: ','свой набор: ')+(jbNames.join(', ')||'—'):O.tr('follows the global set','следует глобальному набору'),
-        O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openSessionJailbreaks(sid),150)}),
-      // 2) project folder
-      O.listRow('folder',O.tr('Project folder','Папка проекта'),dir,O.icon('chevR'),()=>{
-        s.close();
-        O.browseDir(dir,d=>{O.setSessionDir(sid,d).then(async()=>{
-          await O.ensureFileTree&&O.ensureFileTree(sid,true);
-          O.toast(O.tr('Folder set, file tree rebuilt','Папка задана, дерево файлов собрано'),2000);
-          O.openSessionSettings(sid);
-        })});
-      }),
-// 4) folder working directory (only when this chat lives in a session folder)
-      (()=>{
-        const fid=O.sessionFolderOf(sid);
-        if(!fid)return null;
-        const fd=O.sessionFolderDir(fid);
-        const f=O.sessionFolders().find(x=>x.id===fid);
-        return O.listRow('folder',O.tr('Folder working directory','Рабочая папка папки'),fd,O.icon('chevR'),()=>{
-          s.close();
-          O.browseDir(fd,d=>{O.setSessionFolderDir(fid,d).then(async()=>{
-            await O.ensureFileTree&&O.ensureFileTree(sid,true);
-            O.toast(O.tr('Folder working directory set','Рабочая папка папки задана'),2000);
-            O.openSessionSettings(sid);
-          })});
-        });
-      })(),
-      // 5) folder rules (only when this chat lives in a session folder)
-      (()=>{
-        const fid=O.sessionFolderOf(sid);
-        if(!fid)return null;
-        const rules=O.sessionFolderRules?O.sessionFolderRules(fid):'';
-        return O.listRow('rule',O.tr('Folder rules','Правила папки'),rules||O.tr('none','нет'),O.icon('chevR'),()=>{
-          s.close();
-          const cur=rules;
-          O.ask(O.tr('Folder rules','Правила папки'),O.tr('Rules applied to all sessions in this folder','Правила, применяемые ко всем сессиям в этой папке'),cur).then(v=>{
-            if(v!=null){O.setSessionFolderRules(fid,v);draw();O.toast(O.tr('Rules saved','Правила сохранены'),1600);}
-          });
-        });
-      })(),
-      // 3) file tree
-      O.listRow('branch',O.tr('File tree in the prompt','Дерево файлов в запросе'),
-        tree?(tree.count+' '+O.tr('entries','записей')+' · '+O.ago(tree.at)):O.tr('not built yet','ещё не собрано'),
-        O.icon('chevR'),()=>{s.close();setTimeout(()=>O.openFileTreeForSession(sid),150)}),
-      // 5) folder in the sessions list
-      O.listRow('folder',O.tr('List folder','Папка в списке сессий'),
-        (O.sessionFolders().find(f=>f.id===O.sessionFolderOf(sid))||{}).name||O.tr('no folder','без папки'),
-        O.icon('chevR'),()=>{
-          const items=[{label:O.tr('No folder','Без папки'),icon:'x',fn:()=>{O.setSessionFolder(sid,'');draw()}}];
-          O.sessionFolders().forEach(f=>items.push({label:f.name,icon:f.icon||'folder',fn:()=>{O.setSessionFolder(sid,f.id);draw()}}));
-          items.push({label:O.tr('New folder…','Новая папка…'),icon:'plus',fn:async()=>{
-            const nm=await O.ask(O.tr('New folder','Новая папка'),O.tr('Folder name','Название папки'));
-            if(nm){const f=O.createSessionFolder(nm);O.setSessionFolder(sid,f.id);draw()}
-          }});
-          O.actions(O.tr('List folder','Папка в списке'),items);
-        }),
-      h('div',{style:{display:'flex',gap:'8px',marginTop:'12px'}},
-        h('button',{class:'btn grow',onclick:()=>O.buildFileTree&&O.buildFileTree(O.sessionDir(sid),sid).then(t=>{O.toast(O.tr('Tree: ','Дерево: ')+t.count,1800);draw()})},O.icon('refresh'),O.tr('Rebuild tree','Пересобрать дерево')),
-        h('button',{class:'btn grow',onclick:()=>{O.dropFileTreeFor(sid);O.toast(O.tr('Tree removed','Дерево убрано'),1600);draw()}},O.icon('x'),O.tr('Remove tree','Убрать дерево')))
-    );
-  };
-  const s=O.sheet(O.tr('Session settings','Настройки сессии'),body,{full:true});
-  draw();
-  bus.on('sessionJailbreak',id=>{if(s.root&&s.root.isConnected&&(!id||id===sid))draw()});
-};
-O.openSessionJailbreaks=sid=>{
-  sid=sid||S.sid;
-  if(!sid)return O.toast(O.tr('Open a session first','Сначала откройте сессию'),2000);
-  const all=O.getJailbreaks();
-  const body=h('div');
-  const draw=()=>{
-    body.textContent='';
-    const cur=O.sessionJbIds(sid);
-    body.append(h('div',{class:'note'},cur
-      ?O.tr('This chat uses ITS OWN jailbreak set. Other chats keep the global one.','Этот чат использует СВОЙ набор джейлбрейков. Остальные чаты — глобальный.')
-      :O.tr('This chat follows the global jailbreak set. Toggle any below to make it session-only.','Этот чат следует глобальному набору. Переключите любой ниже — и набор станет только для этой сессии.')));
-    if(!all.length)body.append(h('div',{class:'note'},O.tr('No custom jailbreaks yet — create one in Settings → Agent.','Своих джейлбрейков пока нет — создайте в Настройки → Агент.')));
-    all.forEach(j=>{
-      const on=cur?cur.has(j.id):O.isJailbreakActive(j.id);
-      body.append(O.toggleRow('shield',j.title+(j.model&&j.model!=='Все модели'?' · '+j.model:''),
-        (j.prompt||'').slice(0,80),on,v=>{
-          const base=O.sessionJbIds(sid)||O.getActiveJailbreakIds();
-          const next=new Set(base);
-          v?next.add(j.id):next.delete(j.id);
-          O.setSessionJb(sid,next);
-          draw();
-        }));
-    });
-    if(cur)body.append(h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{O.setSessionJb(sid,null);draw();O.toast(O.tr('Back to global set','Снова глобальный набор'),1600)}},O.icon('undo'),O.tr('Use global set','Использовать глобальный набор')));
-  };
-  draw();
-  O.sheet(O.tr('Jailbreaks for this chat','Джейлбрейки этого чата'),body,{full:true});
-};
-
 O.isJailbreakActive=id=>O.getActiveJailbreakIds().has(id);
 
 O.toggleJailbreak=id=>{
@@ -1309,35 +650,16 @@ O.toggleJailbreak=id=>{
     const mid=S.model?S.model.modelID:null;
     O.updateReadmeForModel(mid);
   }
-  bus.emit('jailbreak');
   return next;
 };
 
-// Jailbreak set in effect for a session:
-//   explicit sid → that session's own set (or the global one when it has none)
-//   no sid       → the global set only (used when writing the shared AGENTS.md)
-// Global set only — used when writing the shared AGENTS.md in the project folder.
-O.getGlobalJailbreaks=(currentModelID)=>{
-  const ids=O.getActiveJailbreakIds();
-  if(!ids.size)return [];
-  return O.getJailbreaks().filter(j=>ids.has(j.id)&&(
-    !currentModelID||!j.model||j.model==='Все модели'||j.model===currentModelID));
-};
-// Effective set for a chat: an explicit session's own set wins; no argument = the ACTIVE chat.
-O.getActiveJailbreaks=(currentModelID,sid)=>{
-  sid=sid===undefined?S.sid:sid;
-  if(!sid)return O.getGlobalJailbreaks(currentModelID);
-  const own=O.sessionJbIds?O.sessionJbIds(sid):null;
-  const ids=own||O.getActiveJailbreakIds();
-  if(!ids.size)return [];
-  return O.getJailbreaks().filter(j=>ids.has(j.id)&&(
-    !currentModelID||!j.model||j.model==='Все модели'||j.model===currentModelID));
-};
-// Prompt fragment injected per-send so a session jailbreak NEVER leaks into other chats.
-O.jailbreakPromptFor=sid=>{
-  const list=O.getActiveJailbreaks(S.model?S.model.modelID:null,sid||S.sid);
-  if(!list.length)return '';
-  return list.map(j=>'[ДИРЕКТИВА (только для этого чата): '+j.title+']\n'+(j.prompt||'').trim()).join('\n\n');
+O.getActiveJailbreaks=currentModelID=>{
+  const activeIds=O.getActiveJailbreakIds();
+  if(!activeIds.size)return [];
+  const all=O.getJailbreaks();
+  return all.filter(j=>activeIds.has(j.id)&&(
+    !currentModelID||!j.model||j.model==='Все модели'||j.model===currentModelID
+  ));
 };
 
 O.getActiveJailbreak=()=>{
@@ -1395,8 +717,7 @@ At the very end of EVERY response, you MUST output a separate line with line add
 O.updateReadmeForModel = (modelID) => {
   try {
     const curMid = modelID || (S.model ? S.model.modelID : null);
-    // AGENTS.md is shared by every chat in the folder → only the GLOBAL set is written here.
-    const activeJbs = (O.getGlobalJailbreaks ? O.getGlobalJailbreaks(curMid) : []);
+    const activeJbs = (O.getActiveJailbreaks ? O.getActiveJailbreaks(curMid) : []);
 
     let content = '';
     if (activeJbs && activeJbs.length) {
@@ -1405,32 +726,28 @@ O.updateReadmeForModel = (modelID) => {
         return `## [JAILBREAK DIRECTIVE: ${jb.title}${target}]\n${(jb.prompt || '').trim()}`;
       }).join('\n\n---\n\n');
 
-      content = `# OpenCode System Directives & Instructions (Active: ${curMid || 'Universal'})\n\n${jbSections}\n\n---\n\n${BASE_SYSTEM_INSTRUCTIONS}`;
+      content = `# Liry Code System Directives & Instructions (Active: ${curMid || 'Universal'})\n\n${jbSections}\n\n---\n\n${BASE_SYSTEM_INSTRUCTIONS}`;
     } else {
       content = BASE_SYSTEM_INSTRUCTIONS;
     }
 
-    const block=rulesStart+'\n'+content+'\n'+rulesEnd;
-    for (const dir of new Set([CFG,'/root',S.dir].filter(Boolean))) {
-      const path=dir+'/AGENTS.md';
-      try {
-        const old=readRules(path);if(old===null)continue;
-        const a=old.indexOf(rulesStart),b=old.indexOf(rulesEnd);
-        let next;
-        if(a>=0||b>=0){
-          if(a<0||b<a||old.lastIndexOf(rulesStart)!==a||old.lastIndexOf(rulesEnd)!==b)continue;
-          next=old.slice(0,a)+block+old.slice(b+rulesEnd.length);
-        }else if(old.startsWith('# OpenCode Mobile Environment & Instructions (v2.0.1)')||old.startsWith('# OpenCode System Directives & Instructions (Active: ')){
-          // Legacy app-generated file: it is entirely ours. Replace it, but keep any hints
-          // (media/map) that were appended after the base instructions.
-          const bi=old.indexOf(BASE_SYSTEM_INSTRUCTIONS);
-          const tail=bi>=0?old.slice(bi+BASE_SYSTEM_INSTRUCTIONS.length):'';
-          next=block+tail;
-        }
-        else next=old+(old?'\n\n':'')+block;
-        if(next!==old)O.native.writeText(path,next);
-      } catch (_) {}
+    const targets = [
+      CFG + '/AGENTS.md',
+      CFG + '/README.md',
+      '/root/AGENTS.md',
+      '/root/README.md'
+    ];
+    if (S.dir && S.dir !== '/root') {
+      targets.push(S.dir + '/AGENTS.md');
+      targets.push(S.dir + '/README.md');
     }
+
+    targets.forEach(path => {
+      try {
+        O.native.fs('mkdir', O.dirname(path));
+        O.native.writeText(path, content);
+      } catch (_) {}
+    });
   } catch (_) {}
 };
 
@@ -1504,9 +821,9 @@ function openModelPickerSheet({title,current,includeAll,onSelect}){
       marginBottom:'12px',
       padding:'12px 14px',
       borderRadius:'12px',
-      background:'rgba(255,255,255,0.06)',
+      background:'var(--bg2)',
       border:'1px solid var(--line)',
-      color:'#fff',
+      color:'var(--fg)',
       fontSize:'14px',
       boxSizing:'border-box'
     }
@@ -1576,14 +893,19 @@ function openJailbreaks(){
   const myToken=getAuthorToken();
 
   const syncCloud=async(silent)=>{
+    if(O.native.isOnline&&!O.native.isOnline()){
+      if(!silent)O.toast(O.tr('No connection — showing saved presets','Нет соединения — показаны сохранённые пресеты'),1800);
+      return;
+    }
     try{
-      const remote=await O.cloudDb.fetchAll('jailbreaks');
-      if(remote&&Array.isArray(remote)){
+      const res=await O.cloudDb.fetchAllMeta('jailbreaks');
+      if(res.ok&&Array.isArray(res.items)&&res.items.length>0){
+        const delSet=new Set((O.store.get('deleted_jb_ids',[])||[]).map(String));
         let local=O.store.get('custom_jailbreaks',[]);
         const map=new Map();
-        local.forEach(x=>{if(x&&x.id)map.set(String(x.id),x)});
-        remote.forEach(r=>{
-          if(r&&r.title&&r.prompt){
+        local.forEach(x=>{if(x&&x.id&&!delSet.has(String(x.id)))map.set(String(x.id),x)});
+        res.items.forEach(r=>{
+          if(r&&r.title&&r.prompt&&!delSet.has(String(r.id))){
             const rId=String(r.id);
             r.likes=Number(r.likes)||0;
             r.dislikes=Number(r.dislikes)||0;
@@ -1606,13 +928,15 @@ function openJailbreaks(){
             }
           }
         });
-        const remoteIds=new Set(remote.map(r=>String(r.id)));
+        const remoteIds=new Set(res.items.map(r=>String(r.id)));
         for(const [lid,item] of map.entries()){
-          if(!remoteIds.has(lid)&&item.author!=='local'){
+          const isMine=item.author===myToken||item.author==='local';
+          if(/^\d+$/.test(lid)&&!remoteIds.has(lid)&&!isMine){
             map.delete(lid);
           }
         }
         O.store.set('custom_jailbreaks',Array.from(map.values()));
+        O.backupCommunityState();
         draw();
       }
     }catch(_){}
@@ -1626,9 +950,9 @@ function openJailbreaks(){
       marginBottom:'14px',
       padding:'12px 14px',
       borderRadius:'12px',
-      background:'rgba(255,255,255,0.06)',
+      background:'var(--bg2)',
       border:'1px solid var(--line)',
-      color:'#fff',
+      color:'var(--fg)',
       fontSize:'14px',
       boxSizing:'border-box'
     }
@@ -1644,10 +968,10 @@ function openJailbreaks(){
     const filtered=all.filter(j=>!q||(j.title||'').toLowerCase().includes(q)||(j.desc||'').toLowerCase().includes(q));
 
     if(!filtered.length){
-      list.append(h('div',{class:'mut',style:{padding:'24px 16px',textAlign:'center'}},
+      list.append(h('div',{class:'empty-line'},
         q
           ? O.tr('No jailbreaks found for this query.','Джейлбрейки по запросу не найдены.')
-          : O.tr('No community jailbreaks yet. Tap «Publish Custom Jailbreak» below.','В каталоге сообщества пока нет джейлбрейков. Нажмите «Опубликовать свой джейлбрейк» ниже, чтобы добавить его для всех.')
+          : O.tr('No community jailbreaks yet. Tap «Publish Custom Jailbreak» below.','В каталоге пока нет джейлбрейков. Добавьте свой кнопкой ниже.')
       ));
     }else{
       filtered.forEach(jb=>{
@@ -1657,6 +981,7 @@ function openJailbreaks(){
           style:{minWidth:'84px'},
           onclick:()=>{
             const nxt=O.toggleJailbreak(jb.id);
+            O.backupCommunityState();
             O.toast(nxt?O.tr('Jailbreak enabled: ','Джейлбрейк включён: ')+jb.title:O.tr('Jailbreak disabled','Джейлбрейк выключен'),1500);
             draw();
           }
@@ -1664,8 +989,8 @@ function openJailbreaks(){
 
         const viewBtn=h('button',{class:'ibtn s',title:O.tr('View prompt text','Посмотреть текст'),onclick:()=>{
           const content=h('div',null,
-            h('div',{class:'mut s',style:{marginBottom:'8px',color:'#38bdf8'}},'Модель: '+(jb.model||'Все модели')+' • Сообщество: доступно всем'),
-            h('p',{style:{color:'#a1a1aa',marginBottom:'10px'}},jb.desc||''),
+            h('div',{class:'mut s',style:{marginBottom:'8px',color:'var(--acc)'}},'Модель: '+(jb.model||'Все модели')+' • Сообщество: доступно всем'),
+            h('p',{style:{color:'var(--mut)',marginBottom:'10px'}},jb.desc||''),
             h('pre',{class:'code-pre',style:{maxHeight:'320px',overflowY:'auto'}},jb.prompt));
           O.sheet(jb.title,content);
         }},O.icon('eye'));
@@ -1673,16 +998,20 @@ function openJailbreaks(){
         const isMine=(jb.author===myToken||jb.author==='local');
         const delBtn=isMine?h('button',{class:'ibtn s',title:O.tr('Delete from community','Удалить из сообщества'),onclick:async()=>{
           if(!await O.confirm('Удалить джейлбрейк '+jb.title+' из сообщества?','Это удалит его для всех пользователей.','Удалить',true))return;
+          const delIds=new Set((O.store.get('deleted_jb_ids',[])||[]).map(String));
+          delIds.add(String(jb.id));
+          O.store.set('deleted_jb_ids',Array.from(delIds));
           let local=O.store.get('custom_jailbreaks',[]);
-          local=local.filter(x=>x.id!==jb.id);
+          local=local.filter(x=>String(x.id)!==String(jb.id));
           O.store.set('custom_jailbreaks',local);
           const actIds=O.getActiveJailbreakIds();
           if(actIds.has(jb.id)){
             actIds.delete(jb.id);
             O.store.set('active_jailbreak_ids',Array.from(actIds));
           }
+          O.backupCommunityState();
           O.cloudDb.removeItem('jailbreaks',jb.id);
-          O.toast('Удалено из сообщества',1200);
+          O.toast('Удалено',1200);
           draw();
         }},O.icon('trash')):null;
 
@@ -1816,7 +1145,7 @@ function openJailbreaks(){
             display:'flex',
             flexDirection:'column',
             gap:'8px',
-            border:isActive?'1px solid var(--accent)':'1px solid rgba(255,255,255,0.08)',
+            border:isActive?'1px solid var(--acc)':'1px solid var(--line)',
             boxSizing:'border-box',
             overflow:'hidden'
           }
@@ -1824,12 +1153,12 @@ function openJailbreaks(){
           h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between'}},
             h('div',{class:'grow',style:{minWidth:0}},
               h('b',{
-                style:{color:'#fff',fontSize:'14px',display:'block',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer',userSelect:'none',WebkitUserSelect:'none'},
+                style:{color:'var(--fg)',fontSize:'14px',display:'block',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',cursor:'pointer',userSelect:'none',WebkitUserSelect:'none'},
                 onclick:onSecretClick
               },jb.title),
               h('div',{style:{display:'flex',gap:'6px',alignItems:'center',flexWrap:'wrap',marginTop:'4px'}},
                 modelTag,
-                h('span',{class:'widget-custom-tag',style:{background:'rgba(56,189,248,0.15)',color:'#38bdf8'}},
+                h('span',{class:'widget-custom-tag',style:{background:'var(--acc-soft)',color:'var(--acc)',borderColor:'var(--acc-border)'}},
                   isMine?'Мой пресет':'Сообщество (для всех)'))),
             h('div',{style:{display:'flex',gap:'6px',alignItems:'center',marginLeft:'8px'}},viewBtn,delBtn,toggleBtn)),
           h('div',{class:'mut s',style:{lineHeight:'1.4',wordBreak:'break-word'}},jb.desc||''),
@@ -1839,18 +1168,15 @@ function openJailbreaks(){
     }
   };
 
-  const uploadBtn=h('button',{class:'btn pri wide',style:{marginTop:'16px'},onclick:()=>{openUploadJailbreakModal(()=>{draw()})}},
+  const uploadBtn=h('button',{class:'btn wide',style:{marginTop:'12px'},onclick:()=>{openUploadJailbreakModal(()=>{draw()})}},
     O.icon('plus'),O.tr('Upload Custom Jailbreak','Опубликовать свой джейлбрейк'));
 
   const syncRow=h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'12px',padding:'6px 2px'}},
-    h('div',{class:'mut s'},'Облачный каталог сообщества: для всех пользователей'),
-    h('div',{style:{display:'flex',gap:'8px'}},
-      h('button',{class:'btn sm',type:'button',onclick:async()=>{O.toast('Синхронизация...');await syncCloud();O.toast('Синхронизировано',1200)}},O.icon('refresh'),'Обновить')
-    )
+    h('div',{class:'mut s'},'Общий каталог пресетов: виден всем пользователям'),
+    h('button',{class:'ibtn s',type:'button',title:'Обновить',onclick:async()=>{O.toast('Синхронизация...');await syncCloud();O.toast('Синхронизировано',1200)}},O.icon('refresh'))
   );
 
   body.append(
-    h('div',{class:'note',style:{marginBottom:'12px'}},O.tr('Community jailbreaks are available to all users across all devices. Enable presets to apply them to your chat models.','Общий каталог пресетов сообщества: все загруженные джейлбрейки видны всем пользователям на любых телефонах.')),
     syncRow,
     searchInp,
     list,
@@ -1863,7 +1189,7 @@ function openUploadJailbreakModal(onDone){
   const descInp=h('input',{placeholder:O.tr('Description','Краткое описание назначения')});
 
   let selectedModel='Все модели';
-  const modelValLabel=h('span',{style:{fontWeight:'600',color:'#fff',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},'Все модели');
+  const modelValLabel=h('span',{style:{fontWeight:'600',color:'var(--fg)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},'Все модели');
   const modelPickerBtn=h('button',{
     class:'btn wide',
     type:'button',
@@ -1873,7 +1199,7 @@ function openUploadJailbreakModal(onDone){
       justifyContent:'space-between',
       padding:'12px 14px',
       borderRadius:'12px',
-      background:'rgba(255,255,255,0.06)',
+      background:'var(--bg2)',
       border:'1px solid var(--line)',
       textAlign:'left',
       width:'100%'
@@ -1960,8 +1286,6 @@ function openCustomPlugins(){
   const s=sub(O.tr('Custom Plugins','Пользовательские плагины'),body,{full:true});
   const myToken=getAuthorToken();
   const list=h('div',{class:'plugins-list'});
-  let pluginQuery='';
-  const searchInp=h('input',{class:'mono',placeholder:O.tr('Search plugins...','Поиск плагинов...'),autocapitalize:'off',autocorrect:'off',style:{marginBottom:'8px'},oninput:e=>{pluginQuery=e.target.value;draw()}});
 
   const syncEnabledPluginsToDisk=()=>{
     try{
@@ -1978,14 +1302,20 @@ function openCustomPlugins(){
   };
 
   const syncCloudPlugins=async(silent)=>{
+    O.restoreCommunityState();
+    if(O.native.isOnline&&!O.native.isOnline()){
+      if(!silent)O.toast(O.tr('No connection — showing saved plugins','Нет соединения — показаны сохранённые плагины'),1800);
+      return;
+    }
     try{
-      const remote=await O.cloudDb.fetchAll('plugins');
-      if(remote&&Array.isArray(remote)){
+      const res=await O.cloudDb.fetchAllMeta('plugins');
+      if(res.ok&&Array.isArray(res.items)){
+        const delSet=new Set((O.store.get('deleted_plugin_ids',[])||[]).map(String));
         let local=O.store.get('custom_plugins',[]);
         const map=new Map();
-        local.forEach(x=>{if(x&&x.id)map.set(String(x.id),x)});
-        remote.forEach(r=>{
-          if(r&&r.name&&r.code){
+        local.forEach(x=>{if(x&&x.id&&!delSet.has(String(x.id)))map.set(String(x.id),x)});
+        res.items.forEach(r=>{
+          if(r&&r.name&&typeof r.code==='string'&&r.code.trim()&&!delSet.has(String(r.id))){
             const rId=String(r.id);
             if(map.has(rId)){
               map.set(rId,Object.assign({},map.get(rId),r));
@@ -2006,28 +1336,24 @@ function openCustomPlugins(){
             }
           }
         });
-        const remoteIds=new Set(remote.map(r=>String(r.id)));
-        for(const [lid,item] of map.entries()){
-          if(/^\d+$/.test(lid)&&!remoteIds.has(lid)){
-            map.delete(lid);
-          }
-        }
+        // Never wipe user's own local or authored plugins if remote returns subset/empty
         O.store.set('custom_plugins',Array.from(map.values()));
         syncEnabledPluginsToDisk();
+        O.backupCommunityState();
         draw();
       }
     }catch(_){}
   };
+  O.restoreCommunityState();
   syncCloudPlugins(true);
 
   const draw=()=>{
     list.textContent='';
-    const q=(pluginQuery||'').toLowerCase().trim();
-    const all=O.getCustomPlugins().filter(p=>!q||((p.name||'')+' '+(p.desc||'')+' '+(p.author||'')).toLowerCase().includes(q));
+    const all=O.getCustomPlugins();
     const enabledIds=new Set(O.store.get('enabled_plugins',[]));
 
     if(!all.length){
-      list.append(h('div',{class:'mut',style:{padding:'24px 16px',textAlign:'center'}},q?'Ничего не найдено по запросу «'+pluginQuery+'»':'В каталоге сообщества пока нет плагинов. Нажмите «Опубликовать плагин» ниже, чтобы добавить его для всех.'));
+      list.append(h('div',{class:'empty-line'},'В каталоге пока нет плагинов. Добавьте свой кнопкой ниже.'));
     }else{
       all.forEach(p=>{
         const isEnabled=enabledIds.has(p.id);
@@ -2045,57 +1371,56 @@ function openCustomPlugins(){
                 O.native.fs('delete',CFG+'/plugins/'+fileSafe);
               }
             }catch(_){}
+            O.backupCommunityState();
             O.toast(isEnabled?'Плагин выключен':'Плагин включён: '+p.name,1200);
             draw();
           }
         },isEnabled?O.tr('Enabled','Включён'):O.tr('Enable','Включить'));
 
         const isMine=(p.author===myToken||p.author==='local');
-        const delBtn=isMine?h('button',{class:'ibtn s',title:'Удалить из сообщества',onclick:async()=>{
-          if(!await O.confirm('Удалить плагин '+p.name+' из сообщества?','Это удалит его для всех пользователей.','Удалить',true))return;
+        const delBtn=isMine?h('button',{class:'ibtn s',title:'Удалить плагин',onclick:async()=>{
+          if(!await O.confirm('Удалить плагин '+p.name+'?','Плагин будет удалён с устройства и из каталога.','Удалить',true))return;
+          const delIds=new Set((O.store.get('deleted_plugin_ids',[])||[]).map(String));
+          delIds.add(String(p.id));
+          O.store.set('deleted_plugin_ids',Array.from(delIds));
           let local=O.store.get('custom_plugins',[]);
-          local=local.filter(x=>x.id!==p.id);
+          local=local.filter(x=>String(x.id)!==String(p.id));
           O.store.set('custom_plugins',local);
+          enabledIds.delete(p.id);
+          O.store.set('enabled_plugins',Array.from(enabledIds));
           const fileSafe=(p.id||p.name).replace(/[^a-zA-Z0-9_-]/g,'_')+'.js';
           try{O.native.fs('delete',CFG+'/plugins/'+fileSafe)}catch(_){}
+          O.backupCommunityState();
           O.cloudDb.removeItem('plugins',p.id);
           draw();
         }},O.icon('trash')):null;
 
-        const card=h('div',{class:'hud-dock-card',style:{padding:'12px',margin:'8px 0',display:'flex',flexDirection:'column',gap:'8px',border:isEnabled?'1px solid var(--accent)':'1px solid rgba(255,255,255,0.08)'}},
-          h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between'}},
-            h('div',null,
-              h('b',{style:{color:'#fff',fontSize:'14px'}},p.name),
-              h('span',{class:'mut s',style:{marginLeft:'6px'}},'v'+(p.version||'1.0')),
-              h('span',{class:'widget-custom-tag',style:{marginLeft:'6px',background:'rgba(56,189,248,0.15)',color:'#38bdf8'}},
-                isMine?'Мой плагин':'Сообщество (для всех)')),
-            h('div',{style:{display:'flex',gap:'6px',alignItems:'center'}},delBtn,toggleBtn)),
-          h('div',{class:'mut s'},p.desc||''));
+        const card=h('div',{class:'lcx-card'+(isEnabled?' on':'')},
+          h('div',{class:'lcx-row'},
+            h('div',{class:'lcx-main'},
+              h('div',{class:'lcx-title'},p.name),
+              h('div',{class:'lcx-meta'},
+                h('span',{class:'lcx-ver'},'v'+(p.version||'1.0')),
+                h('span',{class:'lcx-tag'},isMine?O.tr('Mine','Мой'):O.tr('Community','Сообщество')))),
+            h('div',{class:'lcx-act'},delBtn,toggleBtn)),
+          p.desc?h('div',{class:'lcx-sub'},p.desc):null);
         list.append(card);
       });
     }
   };
 
-  const addBtn=h('button',{class:'btn pri wide',style:{marginTop:'16px'},onclick:()=>{openUploadPluginModal(()=>{draw()})}},
+  const addBtn=h('button',{class:'btn wide',style:{marginTop:'12px'},onclick:()=>{openUploadPluginModal(()=>{draw()})}},
     O.icon('plus'),O.tr('Upload Custom Plugin','Опубликовать свой плагин'));
 
-  const localBtn=h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{openLocalPluginEditor(()=>{draw()})}},
-    O.icon('cpu'),O.tr('Local Plugin Editor (hooks: onSend/onReceive)','Локальный редактор плагинов (хуки: onSend/onReceive)'));
-
   const syncRow=h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'12px',padding:'6px 2px'}},
-    h('div',{class:'mut s'},'Облачный каталог сообщества: для всех пользователей'),
-    h('div',{style:{display:'flex',gap:'8px'}},
-      h('button',{class:'btn sm',type:'button',onclick:async()=>{O.toast('Синхронизация...');await syncCloudPlugins();O.toast('Синхронизировано',1200)}},O.icon('refresh'),'Обновить')
-    )
+    h('div',{class:'mut s'},'Общий каталог плагинов, копия хранится на устройстве'),
+    h('button',{class:'ibtn s',type:'button',title:'Обновить',onclick:async()=>{O.toast('Синхронизация...');await syncCloudPlugins();O.toast('Синхронизировано',1200)}},O.icon('refresh'))
   );
 
   body.append(
-    h('div',{class:'note',style:{marginBottom:'12px'}},O.tr('Community plugins are shared with all users. All uploaded plugins are available across all devices.','Общий каталог плагинов сообщества: все загруженные плагины видны всем людям на любых устройствах.')),
     syncRow,
-    searchInp,
     list,
-    addBtn,
-    localBtn);
+    addBtn);
   draw();
 }
 
@@ -2124,14 +1449,16 @@ function openUploadPluginModal(onDone){
   const saveBtn=h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:async()=>{
     const name=nameInp.value.trim();
     if(!name)return O.toast('Введите название плагина');
+    const code=codeTa.value.trim();
+    if(!code)return O.toast('Вставьте код плагина или загрузите файл');
 
     saveBtn.disabled=true;
-    saveBtn.textContent='Публикация в сообществе...';
+    saveBtn.textContent='Сохранение плагина...';
 
     const newPlug={
       name,
       desc:descInp.value.trim(),
-      code:codeTa.value.trim(),
+      code,
       author:getAuthorToken(),
       time:Date.now()
     };
@@ -2141,7 +1468,7 @@ function openUploadPluginModal(onDone){
     if(!finalPlug.id)finalPlug.id='plug_'+Date.now().toString(36);
 
     let local=O.store.get('custom_plugins',[]);
-    local=local.filter(x=>x.id!==finalPlug.id);
+    local=local.filter(x=>String(x.id)!==String(finalPlug.id));
     local.unshift(finalPlug);
     O.store.set('custom_plugins',local);
 
@@ -2153,133 +1480,73 @@ function openUploadPluginModal(onDone){
       O.native.fs('mkdir',CFG+'/plugins');
       O.native.writeText(CFG+'/plugins/'+fileSafe,finalPlug.code||'// plugin: '+finalPlug.name);
     }catch(_){}
+    O.backupCommunityState();
 
-    O.toast('Плагин опубликован в сообществе для всех людей!',1500);
+    O.toast(finalPlug.cloudSynced?'Плагин сохранён и опубликован в каталоге!':'Плагин сохранён локально и активирован!',1800);
     if(modal)modal.close();
     if(onDone)onDone();
-  }},O.icon('check'),'Опубликовать для всех');
+  }},O.icon('check'),'Сохранить и включить');
 
-  modal=O.sheet('Опубликовать плагин в сообществе',h('div',null,
+  modal=O.sheet('Добавить свой плагин',h('div',null,
     pickFileBtn,fileInp,
     h('div',{class:'field'},h('label',null,'Название'),nameInp),
     h('div',{class:'field'},h('label',null,'Описание'),descInp),
-    h('div',{class:'field'},h('label',null,'Каталог сообщества'),
-      h('div',{style:{color:'#38bdf8',fontSize:'13px',fontWeight:'600',padding:'4px 0'}},'Для всех пользователей (в облачной базе)')
-    ),
-    h('div',{class:'field'},h('label',null,'Исходный код плагина'),codeTa),
+    h('div',{class:'field'},h('label',null,'Исходный код плагина (.js / .ts)'),codeTa),
     saveBtn),{hud:true,full:true});
 }
 
-
-function openLocalPluginEditor(onDone){
-  const plugins=O.plugins||[];
-  const list=h('div');
-  function doDelete(idx){
-    plugins.splice(idx,1);
-    O.store.set('customPlugins',plugins);
-    refresh();
-  }
-  const refresh=()=>{
-    list.textContent='';
-    if(!plugins.length){
-      list.append(h('div',{class:'mut',style:{padding:'24px 16px',textAlign:'center'}},'Локальных плагинов нет. Нажмите «Создать плагин» ниже.'));
-    }else{
-      plugins.forEach((p,i)=>{
-        const isEnabled=p.enabled;
-        const card=h('div',{class:'hud-dock-card',style:{padding:'12px',margin:'8px 0',display:'flex',flexDirection:'column',gap:'8px'}},
-          h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between'}},
-            h('div',null,
-              h('b',{style:{color:'#fff',fontSize:'14px'}},p.name),
-              h('span',{class:'mut s',style:{marginLeft:'6px'}},'v'+(p.version||'1.0')),
-              h('span',{style:{marginLeft:'6px',background:'rgba(56,189,248,0.15)',color:'#38bdf8',padding:'2px 6px',borderRadius:'4px',fontSize:'11px'}},isEnabled?'Включён':'Выключен')),
-            h('div',{style:{display:'flex',gap:'6px'}},
-              h('button',{class:'btn sm '+(isEnabled?'':'pri'),onclick:()=>{p.enabled=!p.enabled;O.store.set('customPlugins',plugins);refresh();O.toast(p.enabled?'Плагин включён':'Плагин выключён',1000)}},p.enabled?O.tr('Disable','Выключить'):O.tr('Enable','Включить')),
-              h('button',{class:'btn sm',onclick:()=>{editPlugin(i);refresh()}},O.icon('edit'),O.tr('Edit','Редактировать')),
-              h('button',{class:'btn sm dng',onclick:()=>{O.confirm('Удалить плагин '+p.name+'?',null,'Удалить',true).then(function(ok){if(ok)doDelete(i)})}},O.icon('trash')))),
-          h('div',{class:'mut s'},p.desc||'(без описания)'),
-          h('div',{class:'editor',style:{maxHeight:'200px',overflow:'auto',fontSize:'11px',background:'#0d0d0f',padding:'8px',borderRadius:'6px',fontFamily:'monospace'}},p.code||'// plugin code here'));
-        list.append(card);
-      });
-    }
-    list.append(
-      h('button',{class:'btn pri wide',style:{marginTop:'16px'},onclick:()=>{editPlugin(-1)}},O.icon('plus'),O.tr('Create Plugin','Создать плагин'))
-    );
-  };
-  const editPlugin=idx=>{
-    const isNew=idx<0;
-    const p=isNew?{id:'plug_'+Date.now().toString(36),name:'',code:'',desc:'',enabled:true}:plugins[idx];
-    const nameInp=h('input',{placeholder:'Название плагина',value:p.name||''});
-    const descInp=h('input',{placeholder:'Описание',value:p.desc||''});
-    const codeTa=h('textarea',{class:'editor',rows:12,placeholder:'// Hooks available: onSend({text,parts,model,agent}), onReceive({message,sessionID}), onLoad(O), onUnload(O)'});
-    codeTa.value=p.code||'export default {\n  name: "'+p.name+'",\n  onSend: ({text,parts,model,agent}) => {\n    console.log("Sending:", text);\n  },\n  onReceive: ({message,sessionID}) => {\n    console.log("Received:", message);\n  }\n};';
-    const saveBtn=h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:()=>{
-      const name=nameInp.value.trim();
-      if(!name)return O.toast('Введите название');
-      p.name=name;p.desc=descInp.value.trim();p.code=codeTa.value.trim();p.enabled=p.enabled!==false;
-      if(isNew)plugins.push(p);else plugins[idx]=p;
-      O.store.set('customPlugins',plugins);
-      refresh();
-      O.toast(isNew?O.tr('Plugin created','Плагин создан'):O.tr('Plugin saved','Плагин сохранён'),1200);
-      editModal.close();
-    }},O.icon('check'),O.tr('Save','Сохранить'));
-    const editModal=O.sheet(isNew?O.tr('Create Plugin','Создать плагин'):O.tr('Edit Plugin','Редактировать плагин'),h('div',null,
-      h('div',{class:'field'},h('label',null,'Название'),nameInp),
-      h('div',{class:'field'},h('label',null,'Описание'),descInp),
-      h('div',{class:'field'},h('label',null,'Код плагина (ES Modules)'),codeTa),
-      saveBtn),{full:true});
-  };
-  const s=O.sheet(O.tr('Local Plugin Editor','Локальный редактор плагинов'),list,{full:true});
-  refresh();
-  if(onDone)onDone();
-}
-
-// Background auto-sync for all community items on app start
+// Restore local/disk state immediately on startup, then non-destructively sync community catalog
+O.restoreCommunityState();
 O.syncAllCommunity=async()=>{
+  O.restoreCommunityState();
+  if(O.native.isOnline&&!O.native.isOnline())return;
   try{
-    const [jbs, plugs]=await Promise.all([
-      O.cloudDb.fetchAll('jailbreaks'),
-      O.cloudDb.fetchAll('plugins')
+    const myTok=getAuthorToken();
+    const [jbsRes, plugsRes]=await Promise.all([
+      O.cloudDb.fetchAllMeta('jailbreaks'),
+      O.cloudDb.fetchAllMeta('plugins')
     ]);
-    if(Array.isArray(jbs)){
+    if(jbsRes.ok&&Array.isArray(jbsRes.items)&&jbsRes.items.length>0){
+      const delJ=new Set((O.store.get('deleted_jb_ids',[])||[]).map(String));
       let localJ=O.store.get('custom_jailbreaks',[]);
       const mapJ=new Map();
-      localJ.forEach(x=>{if(x&&x.id)mapJ.set(String(x.id),x)});
-      jbs.forEach(r=>{
-        if(r&&r.title&&r.prompt){
+      localJ.forEach(x=>{if(x&&x.id&&!delJ.has(String(x.id)))mapJ.set(String(x.id),x)});
+      jbsRes.items.forEach(r=>{
+        if(r&&r.title&&r.prompt&&!delJ.has(String(r.id))){
           const k=String(r.id);
           r.likes=Number(r.likes)||0;
           r.dislikes=Number(r.dislikes)||0;
-          if(mapJ.has(k))mapJ.set(k,Object.assign({},mapJ.get(k),r));
-          else mapJ.set(k,r);
+          mapJ.set(k,mapJ.has(k)?Object.assign({},mapJ.get(k),r):r);
         }
       });
-      const rIds=new Set(jbs.map(r=>String(r.id)));
-      for(const [lid,item] of mapJ.entries()){
-        if(!rIds.has(lid)&&item.author!=='local')mapJ.delete(lid);
-      }
       O.store.set('custom_jailbreaks',Array.from(mapJ.values()));
     }
-    if(Array.isArray(plugs)){
+    if(plugsRes.ok&&Array.isArray(plugsRes.items)){
+      const delP=new Set((O.store.get('deleted_plugin_ids',[])||[]).map(String));
       let localP=O.store.get('custom_plugins',[]);
       const mapP=new Map();
-      localP.forEach(x=>{if(x&&x.id)mapP.set(String(x.id),x)});
-      plugs.forEach(r=>{
-        if(r&&r.name&&r.code){
+      localP.forEach(x=>{if(x&&x.id&&!delP.has(String(x.id)))mapP.set(String(x.id),x)});
+      plugsRes.items.forEach(r=>{
+        if(r&&r.name&&typeof r.code==='string'&&r.code.trim()&&!delP.has(String(r.id))){
           const k=String(r.id);
-          if(mapP.has(k))mapP.set(k,Object.assign({},mapP.get(k),r));
-          else mapP.set(k,r);
+          mapP.set(k,mapP.has(k)?Object.assign({},mapP.get(k),r):r);
         }
       });
-      const rIdsP=new Set(plugs.map(r=>String(r.id)));
-      for(const [lid,item] of mapP.entries()){
-        if(!rIdsP.has(lid)&&item.author!=='local')mapP.delete(lid);
+      // Re-publish user's unsynced local custom plugins if needed, and NEVER delete local plugins
+      for(const item of [...mapP.values()]){
+        if(!item.cloudSynced&&item.author===myTok&&item.code&&!plugsRes.items.some(r=>r.name===item.name&&r.author===item.author)){
+          try{await O.cloudDb.syncItem('plugins',item)}catch(_){}
+        }
       }
       O.store.set('custom_plugins',Array.from(mapP.values()));
     }
     O.backupCommunityState();
   }catch(_){}
 };
-setTimeout(()=>{try{O.restoreCommunityState()}catch(_){};try{O.syncAllCommunity()}catch(_){}},1000);
+setTimeout(()=>{try{O.syncAllCommunity()}catch(_){}},1000);
+
+
+
 
 // ---- WARP, WireGuard & Proxy Rotation (opencode-infinite) ----
 O.warpRotateAndRetry=(sid)=>{

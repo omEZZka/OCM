@@ -40,7 +40,8 @@ O.openTeam=()=>{
  const draw=()=>{
    body.textContent='';modes.textContent='';content.textContent='';
   [['off','Выключена'],['manual','Вручную'],['auto','Авто']].forEach(([id,label])=>modes.append(h('button',{class:team.mode===id?'on':'',onclick:()=>{team.mode=id;persist();draw()}},label)));
-   const maxOut=h('b',null,String(team.max)),max=h('input',{type:'range',min:'1',max:'6',value:String(team.max),oninput:e=>{team.max=+e.target.value;maxOut.textContent=e.target.value;persist()}});
+    team.max=Math.max(1,Math.min(20,Number(team.max)||3));
+    const maxOut=h('b',null,String(team.max)),max=h('input',{type:'range',min:'1',max:'20',value:String(team.max),oninput:e=>{team.max=+e.target.value;maxOut.textContent=e.target.value;persist()}});
    const depthOut=h('b',null,String(team.promptDepth||3)),depthSlider=h('input',{type:'range',min:'1',max:'5',step:'1',value:String(team.promptDepth||3),oninput:e=>{team.promptDepth=+e.target.value;depthOut.textContent=e.target.value;persist()}});
    content.append(h('div',{class:'note'},'Лири может поручать независимые части задачи OpenCode-субагентам. Помощники создаются в общей конфигурации и видны проектам.'),h('div',{class:'settings-card'},O.listRow('users','Параллельно',null,maxOut,()=>{}),max,O.listRow('doc','Глубина промпта помощнику','1 — кратко, 5 — подробно',depthOut,()=>{}),depthSlider));
   if(team.mode==='manual'){
