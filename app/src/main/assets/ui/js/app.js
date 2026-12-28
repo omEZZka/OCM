@@ -216,9 +216,10 @@ function contextGrid(ctx){
   return grid;
 }
 O.openUsage=()=>{
-  const sid=S.sid,chat=O.visibleMsgs(sid),model=S.model&&O.modelInfo(S.model.providerID,S.model.modelID),name=model&&model.name||S.model&&S.model.modelID||'Модель',you=chat.filter(m=>m.info.role==='user').length;
-  const holder=h('div',{class:'usage-card'});let sh;
+  const sid=S.sid,model=S.model&&O.modelInfo(S.model.providerID,S.model.modelID),name=model&&model.name||S.model&&S.model.modelID||'Модель';
+  const holder=h('div',{class:'usage-card'});let sh,off=[];
   const paint=ctx=>{
+    const chat=O.visibleMsgs(sid),you=chat.filter(m=>m.info.role==='user').length;
     const fmt=n=>O.fmtK(Math.max(0,Math.round(Number(n)||0)));
     const head=h('div',{class:'usage-head'},h('b',null,'Расход'),h('button',{class:'usage-see',onclick:()=>{sh.close();O.openTokenCenter()}},'Смотреть все →'));
     const title=h('div',{class:'usage-sub'},name+', лимитов нет');
@@ -230,8 +231,17 @@ O.openUsage=()=>{
     holder.replaceChildren(head,title,chead,ctx.limit?contextGrid(ctx):h('div',{class:'mut'},'Лимит контекста для этой модели неизвестен.'),legend,h('div',{class:'usage-chat-title'},'Этот чат'),stats,h('div',{class:'usage-foot'},you+' от тебя, '+(chat.length-you)+' от OpenCode'),ctx.measured?'':h('div',{class:'usage-foot'},'Точная разбивка появится после первого ответа модели.'));
   };
   const initial=activeContext(sid);paint(initial);
-  sh=O.sheet('Расход',holder,{full:true,hud:true});
-  measureContext(sid).then(ctx=>{if(sh.root.isConnected)paint(ctx)});
+  sh=O.sheet('Расход',holder,{full:true,hud:true,onClose:()=>off.forEach(fn=>fn())});
+  let measured=initial;
+  measureContext(sid).then(ctx=>{measured=ctx;if(sh.root.isConnected)paint(ctx)});
+  const refresh=changedSid=>{
+    if(changedSid&&changedSid!==sid)return;
+    if(!sh.root.isConnected){off.forEach(fn=>fn());return}
+    const live=activeContext(sid);
+    if(measured.parts)live.parts=measured.parts;
+    paint(live);
+  };
+  off=['msg','part','status','idle','open'].map(event=>O.bus.on(event,(eventSid)=>refresh(eventSid)));
 };
 
 O.openTokenCenter=()=>{

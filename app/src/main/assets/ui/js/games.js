@@ -258,7 +258,7 @@ function poolStep(balls,dt){
     for(const k of ['x','y']){
       const v='v'+k;
       if(a[k]<52||a[k]>748){a[k]=clamp(a[k],52,748);a[v]=(a[k]===52?1:-1)*Math.abs(a[v])*.88}
-      a[v]*=Math.exp(-1.12*dt);
+      a[v]*=Math.exp(-1.55*dt);
     }
     if(Math.hypot(a.vx,a.vy)<9)a.vx=a.vy=0;
   }
@@ -268,7 +268,7 @@ function poolStep(balls,dt){
     const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(d>=40)continue;
     const nx=d?dx/d:1,ny=d?dy/d:0,shift=(40-d)/2;
     a.x-=nx*shift;a.y-=ny*shift;b.x+=nx*shift;b.y+=ny*shift;
-    const impulse=Math.max(0,(a.vx-b.vx)*nx+(a.vy-b.vy)*ny)*.98;
+    const impulse=Math.max(0,(a.vx-b.vx)*nx+(a.vy-b.vy)*ny)*.995;
     a.vx-=nx*impulse;a.vy-=ny*impulse;b.vx+=nx*impulse;b.vy+=ny*impulse;
   }
   return balls.some(a=>a.vx||a.vy);
@@ -287,7 +287,7 @@ function pool(g){
   const count=()=>balls.slice(1).filter(b=>b.out).length;
   const say=s=>g.say(`Ты ${scores[0]} : ${scores[1]} Лири · ${s}`);
   function shoot(){
-    busy=true;before=count();cue.vx=Math.cos(angle)*power*1550;cue.vy=Math.sin(angle)*power*1550;
+    busy=true;before=count();cue.vx=Math.cos(angle)*power*1900;cue.vy=Math.sin(angle)*power*1900;
     say(turn?'Лири бьёт':'Удар!');g.tone(220);g.run();
   }
   function aimAI(){
