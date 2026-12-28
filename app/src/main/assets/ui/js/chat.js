@@ -76,9 +76,11 @@ O.chatInit=root=>{
   comp=h('div',{id:'composer'},popEl,h('div',{class:'cbox'},nokeyEl,attsEl,ta,cbarRow),fileIn);
   const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,jumpEl);
   root.append(wrap,revEl,todoEl,statusEl,dockEl,childSessionsEl,comp);
+  const closedChildren=new Set(O.store.get('closedChildTabs',[]));
+  const closingChildren=new Set();
   const renderChildSessions=()=>{
     childSessionsEl.replaceChildren();
-    const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid);
+    const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid&&!closedChildren.has(x.id));
     if(!children.length){childSessionsEl.classList.add('hide');return}
     childSessionsEl.classList.remove('hide');
     const order=children.map(x=>x.id).sort();
@@ -88,8 +90,27 @@ O.chatInit=root=>{
       const chars=Array.from(name),short=chars.length>11?chars.slice(0,10).join('')+'…':name;
       const st=S.status[x.id]?.type,active=st&&st!=='idle';
       const status=st==='retry'?'Повтор':active?'В работе':st?'Завершено':'Нет статуса';
-      childSessionsEl.append(h('button',{class:'chat-child-chip',title:full,'aria-label':full+' · '+status,onclick:()=>openChild(x.id)},
-        active?h('i',{class:'spin'}):O.icon(st?'check':'bot'),h('span',null,(children.length>1?order.indexOf(x.id)+1+' · ':'')+short)));
+      const closeTab=async()=>{
+        const id=x.id;
+        if(!id||id===S.sid||x.parentID!==S.sid||closingChildren.has(id)||closedChildren.has(id))return;
+        const type=S.status[id]?.type;
+        if(type&&type!=='idle'){
+          closingChildren.add(id);
+          try{
+            if(await api('POST','/session/'+id+'/abort',{})===false)throw new Error();
+          }catch(e){
+            O.toast(O.tr('Could not stop child session','Не удалось остановить дочернюю сессию')+(e?.message?': '+e.message:''));
+            return;
+          }finally{closingChildren.delete(id)}
+        }
+        closedChildren.add(id);
+        O.store.set('closedChildTabs',Array.from(closedChildren));
+        renderChildSessions();
+      };
+      childSessionsEl.append(h('div',{class:'chat-child-chip'},
+        h('button',{class:'child-open',title:full,'aria-label':full+' · '+status,onclick:()=>openChild(x.id)},
+          active?h('i',{class:'spin'}):O.icon(st?'check':'bot'),h('span',null,(children.length>1?order.indexOf(x.id)+1+' · ':'')+short),O.icon('chevR')),
+        h('button',{class:'child-close',title:'Закрыть сессию','aria-label':'Закрыть сессию: '+full,onclick:closeTab},O.icon('x'))));
     });
   };
   bus.on('sessions',renderChildSessions);bus.on('session',renderChildSessions);bus.on('open',renderChildSessions);
@@ -99,10 +120,7 @@ O.chatInit=root=>{
   // отправить готовый ответ из кнопки-предложения, не трогая набранный черновик
   O.sendQuick=text=>{if(busy()||pending){O.toast('Подождите, Лири ещё отвечает');return false}const draft=ta.value;ta.value=text;onSend();ta.value=draft;onInput();return true};
   O.chatBar&&setTimeout(O.chatBar,0);
-  bus.on('msg',(sid,m)=>{if(sid!==S.sid)return;if(!m){renderAll();return;}const was=stick;ensureMsg(m);if(was)scrollEnd()});
-  bus.on('part',(sid,m)=>{if(sid!==S.sid)return;const was=stick;ensureMsg(m);if(busy()||statusEl._k)renderStatus();if(was)scrollEnd()});
-  bus.on('msg-removed',(sid,id)=>{const e=msgEls.get(id);if(e){e.remove();msgEls.delete(id)}});
-  bus.on('part-removed',(sid,m,pid)=>{const e=partEls.get(pid);if(e){e.remove();partEls.delete(pid)}});
+  bindMessages();
   bus.on('status',sid=>{if(sid===S.sid){renderStatus();updateSend();refreshStatusLine();if(queuedFollowup&&!busy()&&!followupTimer){const q=queuedFollowup;queuedFollowup=null;followupTimer=setTimeout(()=>{followupTimer=0;if(S.sid!==q.sid){queuedFollowup=q;return}if(ta.value.trim()||atts.length||pathAtts.length){q.text=[q.text,ta.value.trim()].filter(Boolean).join('\n\n');q.atts=q.atts.concat(atts);q.paths=q.paths.concat(pathAtts)}ta.value=q.text;atts=q.atts;pathAtts=q.paths;renderAtts();onInput();onSend({followup:true})},80)}}});
   bus.on('idle',sid=>{if(sid===S.sid&&queuedFollowup&&!followupTimer){const q=queuedFollowup;queuedFollowup=null;followupTimer=setTimeout(()=>{followupTimer=0;if(S.sid!==q.sid){queuedFollowup=q;return}ta.value=[q.text,ta.value.trim()].filter(Boolean).join('\n\n');atts=q.atts.concat(atts);pathAtts=q.paths.concat(pathAtts);renderAtts();onInput();onSend({followup:true})},140)}});
   let game;
@@ -179,14 +197,47 @@ function watchFinger(el){
   const end=()=>{touching=false};
   el.addEventListener('touchend',end,{passive:true});el.addEventListener('touchcancel',end,{passive:true});
   el.addEventListener('wheel',e=>{if(e.deltaY<0)stick=false},{passive:true})}
+function bindMessages(){
+  const update=(sid,m,p)=>{
+    if(sid!==S.sid)return;
+    if(!m)return renderAll();
+    const node=p&&msgEls.get(m.info.id)?._parts?.get(p.id);
+    if(node&&node._p.type===p.type&&m.info.role==='assistant'&&node._p.messageID===p.messageID){
+      if(p.type==='reasoning'&&showPart(m,p)&&node._end===p.time?.end){
+        node._p=p;sched(node,()=>renderR(node,node._d.lastChild));return;
+      }
+      if(p.type==='tool'&&node._status===p.state?.status){
+        node._p=p;sched(node,()=>fillTool(node,node._p));return;
+      }
+      if(p.type==='text'){
+      node._p=p;
+      if(node._t!==p.text)sched(node,()=>{render(node);if(statusEl._k||!node._t?.trim())renderStatus();if(m.info.time?.completed)updateResponseMetrics(msgEls.get(m.info.id),m)});
+      return;
+      }
+    }
+    ensureMsg(m);
+    if(busy()||statusEl._k)renderStatus();
+    if(stick)scrollEnd();
+  };
+  bus.on('msg',(sid,m)=>update(sid,m));
+  bus.on('part',update);
+  bus.on('msg-removed',sid=>{if(sid===S.sid)renderAll()});
+  bus.on('part-removed',(sid,m)=>update(sid,m));
+}
 let scrollFrame=0;
-const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;if(!stick||touching)return;msgsEl.scrollTop=msgsEl.scrollHeight;lastTop=msgsEl.scrollTop;jumpEl.classList.add('hide');if(O.syncMsgFade)O.syncMsgFade()})};
+const scrollEnd=f=>{if(f)stick=true;if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{
+  scrollFrame=0;if(!stick||touching)return;
+  const bottom=Math.max(0,msgsEl.scrollHeight-msgsEl.clientHeight);
+  if(Math.abs(msgsEl.scrollTop-bottom)>1)msgsEl.scrollTop=bottom;
+  lastTop=bottom;jumpEl.classList.add('hide')
+})};
 const revisionKey=()=>{const s=cur();return s&&s.revert?s.revert.messageID:''};
 
 let shownSid=null;
 function renderAll(){
   // перерисовка того же чата (переподключение, синхронизация) не должна уносить читающего вниз
   const keep=shownSid===S.sid&&!stick&&msgsEl.childElementCount?msgsEl.scrollTop:null;shownSid=S.sid;
+  timers.forEach(clearTimeout);timers.clear();
   msgsEl.innerHTML='';msgEls.clear();partEls.clear();revKey=revisionKey();
   let list=S.sid?O.visibleMsgs(S.sid):[];
   if(!list.length&&pending)list=[pending];          // чат ещё создаётся — сообщение уже на экране
@@ -276,34 +327,76 @@ function buildMsg(m){
   msgEls.set(m.info.id,el);syncParts(el,m);metaUpdate(el,m);return el}
 function showPart(m,p){
   if(m.info.role==='user')return(p.type==='text'&&!p.synthetic&&!p.ignored)||p.type==='file'||p.type==='agent';
-  switch(p.type){case'text':case'imagegen':return true;case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'tool':case'file':case'patch':case'retry':case'compaction':return true}return false}
+  switch(p.type){case'text':case'imagegen':return true;case'reasoning':{if(!S.opts.thinking)return false;const t=p.text||p.reasoning||p.thinking||'';return String(t).trim()!==''||!(p.time&&p.time.end)}case'agent':case'tool':case'file':case'patch':case'retry':case'compaction':return true}return false}
 function syncParts(el,m){
   if(el._compaction||el.classList.contains('context-compaction'))return;
-  const body=el.firstChild,stack=body.querySelector(':scope > .tool-stack');if(stack){for(const t of [...stack.querySelectorAll('.tool-stack-list > .tool-stack-action')])body.insertBefore(t,stack);stack.remove()}
-  const keep=new Set();let prev=null;
-  for(const p of m.parts){if(!showPart(m,p))continue;keep.add(p.id);
-    let pe=partEls.get(p.id);const fresh=!pe;
-    if(fresh){pe=h('div',{class:'part','data-pid':p.id});partEls.set(p.id,pe)}
-    const want=prev?prev.nextSibling:body.firstChild;
-    if(pe.parentNode!==body||want!==pe)body.insertBefore(pe,want);
-    fillPart(pe,p,m,fresh);prev=pe}
-  for(const c of [...body.children]){if(!c.dataset.pid)continue;if(!keep.has(c.dataset.pid)){partEls.delete(c.dataset.pid);c.remove()}}
-  collapseToolStack(body,m);
-  updateStatusLine(el,m);O.reactPaint&&O.reactPaint(el,m)}
-function collapseToolStack(body,m){
-  if(!body||m.info.role!=='assistant')return;
-  const wasExpanded=body._toolStackExpanded===true;
-  const tools=[...body.children].filter(x=>x.classList.contains('part')&&(x.classList.contains('tool')||x.classList.contains('think')||x._p&&['agent','file','patch','retry','compaction'].includes(x._p.type)));
-  const old=body.querySelector(':scope > .tool-stack');if(old)old.remove();
-  if(!tools.length)return;
-  const all=tools.length,expanded=wasExpanded,running=tools.filter(x=>x.classList.contains('running')||x.classList.contains('pending')).length,errors=tools.filter(x=>x.classList.contains('error')).length,done=tools.filter(x=>x.classList.contains('done')||x.classList.contains('completed')).length;
-  const state=running?('Выполняю команды · '+running):errors?('Ошибка · '+errors):done?('Выполнил команды · '+done):'Работаю';
-  const thoughts=tools.filter(x=>x._p&&x._p.type==='reasoning').length,helpers=tools.filter(x=>x._p&&x._p.type==='tool'&&x._p.tool==='task').length,commands=tools.filter(x=>x._p&&x._p.type==='tool'&&x._p.tool==='bash').length;
-  const stack=h('div',{class:'tool-stack'+(expanded?' expanded':'')+(errors?' has-error':'')+(running?' is-running':'' )}),summary=h('button',{class:'tool-stack-head',onclick:()=>{body._toolStackExpanded=!stack.classList.contains('expanded');stack.classList.toggle('expanded',body._toolStackExpanded)}},O.icon('terminal'),h('span',{class:'grow'},thoughts?'Подумал':null,helpers?' · Позвал помощника'+(helpers>1?' x'+helpers:''):null,commands?' · '+(running?'Выполняет команду':'Выполнил команду')+' ('+commands+')':null,(!thoughts&&!helpers&&!commands)?'Действия агента · '+all:null),h('span',{class:'tool-stack-state'+(errors?' err':running?' active':' ok')},running?h('span',{class:'spin'}):O.icon(errors?'alert':'check')),h('span',{class:'stack-state-text'},state),O.icon('chevR','chev'));
-  const list=h('div',{class:'tool-stack-list'});
-  for(const t of tools){t.classList.add('tool-stack-action');list.append(t)}
-  stack.append(summary,list);
-  body.append(stack);
+  const body=el.firstChild,parts=el._parts||(el._parts=new Map()),keep=new Set();
+  el._actions=[];el._order=[];
+  let next=body.firstChild;
+  for(const p of m.parts){
+    if(!showPart(m,p)||keep.has(p.id))continue;
+    keep.add(p.id);
+    let pe=parts.get(p.id);const fresh=!pe;
+    if(fresh){pe=h('div',{class:'part','data-pid':p.id});parts.set(p.id,pe);partEls.set(p.id,pe)}
+    const action=m.info.role==='assistant'&&!['text','imagegen'].includes(p.type);
+    el._order.push(pe);
+    if(action)el._actions.push(pe);
+    else{
+      if(next===el._stack)next=next?.nextSibling;
+      if(next!==pe)body.insertBefore(pe,next);
+      next=pe.nextSibling;
+    }
+    fillPart(pe,p,m,fresh);
+    if(action)pe.classList.add('tool-stack-action');
+  }
+  for(const [id,node] of parts)if(!keep.has(id)){
+    clearTimeout(timers.get(node));timers.delete(node);parts.delete(id);node.remove();
+    if(partEls.get(id)===node)partEls.delete(id);
+  }
+  O.reactPaint&&O.reactPaint(el,m)}
+const expandedTurns=new Set();
+function syncStack(turn){
+  const owners=turn.msgs.map(x=>msgEls.get(x.info.id)).filter(Boolean);
+  const actions=owners.flatMap(e=>e._actions||[]);
+  const host=owners.find(e=>e._actions?.length);
+  let stack=owners.find(e=>e._stack)?._stack;
+  for(const e of owners)if(e._stack&&e!==host){
+    if(e._stack!==stack||!host)e._stack.remove();
+    e._stack=null;
+  }
+  if(!host)return;
+  if(!stack){
+    const key=JSON.stringify([S.sid,turn.msgs[0].info.id]);
+    stack=h('div',{class:'tool-stack'+(expandedTurns.has(key)?' expanded':'')});
+    const head=h('button',{class:'tool-stack-head','aria-expanded':String(expandedTurns.has(key)),onclick:()=>{
+      const on=stack.classList.toggle('expanded');
+      if(on)expandedTurns.add(key);else expandedTurns.delete(key);
+      head.setAttribute('aria-expanded',String(on));
+    }},O.icon('terminal'),h('span',{class:'grow'}),h('span',{class:'tool-stack-state'}),h('span',{class:'stack-state-text'}),O.icon('chevR','chev'));
+    stack.append(head,h('div',{class:'tool-stack-list'}));
+  }
+  host._stack=stack;
+  const body=host.firstChild,list=stack.lastChild;
+  const after=host._order.slice(host._order.indexOf(actions[0])+1).find(n=>n.parentNode===body)||body.querySelector(':scope>.errbox,:scope>.st-line,:scope>.status-line,:scope>.response-metrics');
+  if(stack.parentNode!==body||stack.nextSibling!==after)body.insertBefore(stack,after);
+  let next=list.firstChild,running=0,errors=0;
+  for(const node of actions){
+    if(next!==node)list.insertBefore(node,next);
+    next=node.nextSibling;
+    const p=node._p,status=p.state?.status;
+    if(status==='running'||status==='pending'||(p.type==='reasoning'&&!p.time?.end))running++;
+    if(toolFailed(p)||p.type==='retry')errors++;
+  }
+  while(next){const old=next;next=next.nextSibling;old.remove()}
+  const key=[actions.length,running,errors].join(':');
+  if(stack._summary===key)return;
+  stack._summary=key;
+  stack.classList.toggle('has-error',!!errors);stack.classList.toggle('is-running',!!running);
+  stack.querySelector('.grow').textContent='Действия агента · '+actions.length;
+  stack.querySelector('.stack-state-text').textContent=[running?'В работе: '+running:'',errors?'Ошибки: '+errors:''].filter(Boolean).join(' · ')||'Готово';
+  const icon=stack.querySelector('.tool-stack-state');
+  icon.className='tool-stack-state '+(errors?'err':running?'active':'ok');
+  icon.replaceChildren(running?h('span',{class:'spin'}):O.icon(errors?'alert':'check'));
 }
 function fillPart(el,p,m,fresh){
   el._p=p;
@@ -311,12 +404,20 @@ function fillPart(el,p,m,fresh){
   case'imagegen':O.imggen.fill(el,p);break;
   case'text':
     if(m.info.role==='user'){el.className='part p-user';if(el._t!==p.text){el._t=p.text;O.renderUserText(el,p.text)}}
-    else{el.className='part p-text';const lm=O.visibleMsgs(S.sid).slice(-1)[0];el._anim=busy()&&lm&&lm.info.id===m.info.id;if(fresh)render(el);else sched(p.id,()=>render(el))}break;
+    else{el.className='part p-text';const lm=O.visibleMsgs(S.sid).slice(-1)[0];el._anim=busy()&&lm&&lm.info.id===m.info.id;
+      if(fresh||m.info.time?.completed){clearTimeout(timers.get(el));timers.delete(el);render(el)}
+      else if(el._t!==p.text)sched(el,()=>render(el))}break;
   case'reasoning':{el.className='part think';
     if(!el._d){el._d=h('div',{class:'think-body'},h('b',null,O.tr('Thinking','Размышления')),h('div',{class:'p-text'}));el.append(el._d)}
-    const b=el._d.lastChild;if(fresh)renderR(el,b);else sched(p.id,()=>renderR(el,b));break}
-  case'tool':{const st=p.state||{};if(st.status==='running'&&p.tool==='bash'&&!el._auto){el._auto=1;open.add(p.id)}else if(st.status!=='running'&&el._auto===1){el._auto=2;open.delete(p.id)}
-    if(fresh)fillTool(el,p);else sched(p.id,()=>fillTool(el,el._p));break}
+    const b=el._d.lastChild;
+    if(fresh||el._end!==p.time?.end){clearTimeout(timers.get(el));timers.delete(el);renderR(el,b)}
+    else if(b._t!==(p.text||p.reasoning||p.thinking||''))sched(el,()=>renderR(el,b));
+    el._end=p.time?.end;break}
+  case'tool':{const st=p.state||{};
+    if(fresh)el._openKey=JSON.stringify([S.sid,m.info.id,p.id]);
+    if(st.status==='running'&&p.tool==='bash'&&!el._auto){el._auto=1;open.add(el._openKey)}else if(st.status!=='running'&&el._auto===1){el._auto=2;open.delete(el._openKey)}
+    if(fresh||el._state!==st||el._status!==st.status){clearTimeout(timers.get(el));timers.delete(el);fillTool(el,p)}
+    el._state=st;el._status=st.status;break}
   case'file':{el.className='part fchips';
     const mediaSrc=p.url||p.uri||'';
     const fname=p.filename||p.name||O.basename(String(mediaSrc).split('?')[0])||'file';
@@ -495,9 +596,8 @@ function metaUpdate(el,m){
     if(i.cost)t.push('$'+i.cost.toFixed(4));
     meta.append(h('span',null,t.join('  ')));
 
-    updateStatusLine(el,m);
-
-    if(i.error&&i.error.name!=='MessageAbortedError'){const old=el.firstChild.querySelector('.errbox');if(old)old.remove();
+    el.firstChild.querySelector(':scope>.errbox')?.remove();
+    if(i.error&&i.error.name!=='MessageAbortedError'){
       let em=(i.error.data&&i.error.data.message)||i.error.name||'Ошибка';
       if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|\b429\b/i.test(String(em))){
         em+='\n\n'+quotaHint();
@@ -506,7 +606,8 @@ function metaUpdate(el,m){
       }
       el.firstChild.append(h('div',{class:'errbox'},em));el.classList.remove('msg-empty')}
     else if(i.error)meta.append(h('span',{class:'warn'},'прервано'))}
-  meta.append(h('span',{class:'grow'}),h('button',{class:'ibtn s',onclick:()=>msgActions(m)},O.icon('dots')))}
+  meta.append(h('span',{class:'grow'}),h('button',{class:'ibtn s',onclick:()=>msgActions(m)},O.icon('dots')));
+  updateStatusLine(el,m)}
 // ---- серая строка статуса под ответом: что делает агент сейчас и что сделал ----
 const VIEW_TOOLS=/^(read|view|view_image|look_at|open)$/i;
 const DONE_LABEL={search:'Поиск завершён',terminal:'Команда выполнена',code:'Правки внесены',files:'Файлы просмотрены',helpers:'Помощники закончили',connector:'Сервис ответил',plan:'План обновлён',skill:'Навык загружен',question:'Вопрос задан',working:'Готово'};
@@ -517,13 +618,15 @@ function turnOf(m){
   const list=O.visibleMsgs(S.sid),i=list.findIndex(x=>x.info.id===m.info.id);
   if(i<0)return{msgs:[m],last:true,newest:false};
   let a=i,b=i;
-  while(a>0&&list[a-1].info.role==='assistant')a--;
-  while(b<list.length-1&&list[b+1].info.role==='assistant')b++;
+  const step=x=>x.info.role==='assistant'&&!isCompactionMsg(x)&&!x.info.img;
+  while(a>0&&step(list[a-1]))a--;
+  while(b<list.length-1&&step(list[b+1]))b++;
   return{msgs:list.slice(a,b+1),last:i===b,newest:b===list.length-1};
 }
 const IMG_RE=/\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i;
 const toolPath=p=>{const i=(p.state&&p.state.input)||{};return String(i.filePath||i.path||i.file||'')};
 const isPhotoView=p=>VIEW_TOOLS.test(p.tool||'')&&IMG_RE.test(toolPath(p));
+const toolFailed=p=>p.state?.status==='error'||(p.tool==='bash'&&p.state?.metadata?.exit!=null&&Number(p.state.metadata.exit)!==0);
 function statusInfo(turn){
   const msgs=turn.msgs,lastM=msgs[msgs.length-1],all=msgs.flatMap(x=>x.parts);
   const tools=all.filter(p=>p.type==='tool');
@@ -542,6 +645,7 @@ function statusInfo(turn){
     const lp=lastM.parts[lastM.parts.length-1];
     if(lp&&lp.type==='text')return{live:true,label:'Пишу ответ',detail:'',kind:'run'};
     return{live:true,label:'Думаю',detail:'',kind:'run',think:true}}
+  if(lastM.info.error)return null;
   if(!tools.length)return null;
   const last=tools[tools.length-1];
   const ts=[...tools].reverse().find(p=>p.tool==='bash'&&TEST_RE.test(String((p.state&&p.state.input&&p.state.input.command)||'')));
@@ -550,8 +654,9 @@ function statusInfo(turn){
   const changed=diff.found&&(diff.added||diff.deleted),photos=tools.filter(isPhotoView).length;
   const a=classify(last);
   let label=(a&&DONE_LABEL[a.activity])||'Готово',kind='ok',detail='';
-  if(ts){const md=(ts.state&&ts.state.metadata)||{};const bad=(md.exit!=null&&md.exit!==0)||(ts.state&&ts.state.status==='error');label=bad?'Тесты не прошли':'Тесты прошли';kind=bad?'err':'ok'}
-  else if(last.state&&last.state.status==='error'){label='Ошибка';kind='err'}
+  if(ts&&toolFailed(ts)){label='Тесты не прошли';kind='err'}
+  else if(tools.some(toolFailed)){label='Ошибка';kind='err'}
+  else if(ts&&ts.state?.status==='completed')label='Тесты прошли';
   else if(changed)label=DONE_LABEL.code;
   else if(photos)label='Просмотрела фото';
   if(changed){
@@ -576,7 +681,9 @@ function updateStatusLine(el,m){
   if(el&&(el._compaction||el.classList.contains('context-compaction')))return;
   if(m.info.img){markEmpty(msgEls.get(m.info.id)||el);return}   // у картинки свой прогресс, строки статуса нет
   const turn=turnOf(m),lastM=turn.msgs[turn.msgs.length-1];
+  updateResponseMetrics(el,m);
   if(!turn.last){const lastEl=msgEls.get(lastM.info.id);if(lastEl&&lastEl!==el)updateStatusLine(lastEl,lastM);else markEmpty(el);return}
+  syncStack(turn);
   const body=el.firstChild;let st=body.querySelector(':scope>.st-line');
   // забираем строку у прошлых шагов этого же ответа
   for(const x of turn.msgs){if(x===lastM)continue;const e=msgEls.get(x.info.id),old=e&&e.firstChild.querySelector(':scope>.st-line');
@@ -593,23 +700,31 @@ function updateStatusLine(el,m){
     const blink=info.live&&st.classList.contains('live')&&S.opts.anim!==false&&st._shown!=null;
     if(!blink){clearTimeout(st._tm);st._tm=null;paintStatus(st)}
     else if(st._shown!==info.label+'|'+info.detail&&!st._tm)st._tm=setTimeout(()=>{st._tm=null;paintStatus(st)},BLINK-(performance.now()%BLINK));
-    // st-line всегда последний в теле сообщения
-    if(body.lastChild!==st){body.append(st)}
+    const metrics=body.querySelector(':scope>.response-metrics');
+    if(st.parentNode!==body||st.nextSibling!==metrics)body.insertBefore(st,metrics);
     st.style.setProperty('--blink-at',-(performance.now()%BLINK)+'ms')}
-  turn.msgs.forEach(x=>{const e=msgEls.get(x.info.id);if(e)markEmpty(e)});
-  updateResponseMetrics(el,lastM)}
+  turn.msgs.forEach(x=>{const e=msgEls.get(x.info.id);if(e&&!e._compaction)markEmpty(e)})}
 function updateResponseMetrics(el,m){
   if(!el||!m||m.info.role!=='assistant')return;
   if(el._compaction||el.classList.contains('context-compaction'))return;
   const body=el.firstChild,i=m.info,t=i.tokens||{},out=Number(t.output)||0;
   let row=body.querySelector(':scope>.response-metrics');
-    if(!row){row=h('div',{class:'response-metrics'});body.append(row)}
   const start=Number(i.time&&i.time.created),end=Number(i.time&&i.time.completed);
-  const elapsed=start>0&&end>=start?(end-start)/1000:null;
-  const rate=elapsed>0?out/elapsed:null;
-  const actualStamp=end>0?end:(start>0?start:0);
-  const actual=actualStamp?new Date(actualStamp).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-  row.textContent=['Т. '+out,'Т/с '+(rate!=null?rate.toFixed(1):'0'),'с '+(elapsed!=null?elapsed.toFixed(1):'0'),actual].join(' | ');
+  if(!(end>0&&Number.isFinite(end))||!m.parts.some(p=>p.type==='text'&&p.text?.trim())){row?.remove();return}
+  const elapsed=start>0&&end>start?(end-start)/1000:null;
+  const tokens=out>0&&Number.isFinite(out)?out:null;
+  const provider=i.providerID||i.model?.providerID;
+  const model=i.modelID||i.model?.modelID||(typeof i.model==='string'?i.model:'');
+  const label=[provider,model].filter(v=>typeof v==='string'&&v.trim()).join(' · ');
+  const key=JSON.stringify([end,elapsed,tokens,label]);
+  if(!row)row=h('div',{class:'response-metrics'});
+  if(body.lastChild!==row)body.append(row);
+  if(row._key===key)return;
+  row._key=key;
+  const actual=new Date(end).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const values=[actual,elapsed&&tokens?(tokens/elapsed).toFixed(1)+' Ток./с':'—',elapsed?elapsed.toFixed(1)+' С':'—',tokens?tokens+' ток.':'—'];
+  row.replaceChildren(h('span',null,values.join(' | ')));
+  if(label)row.append(h('span',{class:'response-model'},label));
 }
 O.contextAutoCompact=async()=>{
   if(!S.sid||!S.model||!O.contextUsage)return false;
@@ -703,7 +818,7 @@ function toolBody(p){const st=p.state||{},i=st.input||{},md=st.metadata||{};
   const pre=(t,c)=>h('pre',{class:c||'term-pre'},t);
   switch(p.tool){
   case'bash':{
-    const bad=md.exit!=null&&md.exit!==0,run=st.status==='running'||st.status==='pending';
+    const bad=md.exit!=null&&Number(md.exit)!==0,run=st.status==='running'||st.status==='pending'||st.status==='error'&&!bad;
     const box=h('div',{class:'term-box'},
       h('div',{class:'term-cmd'},h('span',{class:'term-prompt'},'$'),h('code',{class:'term-cmdtxt'},i.command||''),
         h('button',{class:'term-copy',title:O.tr('Copy','Копировать'),onclick:e=>{e.stopPropagation();try{O.native.copy(i.command||'');O.toast(O.tr('Copied','Скопировано'),1200)}catch(_){}}},O.icon('copy'))));
@@ -742,12 +857,12 @@ function extractToolMedia(p){
 function fillTool(el,p){
   el._p=p;el.textContent='';
   const st=p.state||{},m=toolMeta(p),run=st.status==='running'||st.status==='pending';
-  el.className='part tool '+(st.status||'pending');
-  const isOpen=open.has(p.id);
+  el.className='part tool tool-stack-action '+(toolFailed(p)?'error':st.status||'pending');
+  const key=el._openKey,isOpen=open.has(key);
   el.classList.toggle('open',isOpen);
-  const head=h('button',{class:'tool-h',onclick:()=>{open.has(p.id)?open.delete(p.id):open.add(p.id);fillTool(el,el._p)}},O.icon(m.ic),h('span',{class:'t'},m.t),h('span',{class:'sub grow'},m.s||''),run?h('span',{class:'spin'}):st.status==='error'?O.icon('alert','err'):O.icon('check','ok'),O.icon('chevR','chev'));
+  const head=h('button',{class:'tool-h',onclick:()=>{el._auto=2;open.has(key)?open.delete(key):open.add(key);fillTool(el,el._p)}},O.icon(m.ic),h('span',{class:'t'},m.t),h('span',{class:'sub grow'},m.s||''),run?h('span',{class:'spin'}):toolFailed(p)?O.icon('alert','err'):O.icon('check','ok'),O.icon('chevR','chev'));
   el.append(head);
-  const body=toolBody(p);
+  const body=isOpen&&toolBody(p);
   if(body&&body.childNodes.length&&isOpen)el.append(h('div',{class:'tool-b'},body));
   const media=extractToolMedia(p);
   if(media.length){const box=h('div',{class:'tool-media-box'});media.forEach(it=>box.append(O.renderMediaCard({rawSrc:it.rawSrc,filename:it.filename,caption:it.caption,compact:true})));el.append(box)}
@@ -792,7 +907,13 @@ function renderStatus(){const s=S.status[S.sid];
   const retry=!!s&&s.type==='retry';
   chatRoot&&chatRoot.classList.toggle('is-retry',retry);   // пока повторяем, строку «Думаю» не дублируем
   statusEl.classList.toggle('is-card',retry);
-  if(!s||s.type==='idle'||(!retry&&said)){statusEl.classList.add('hide');statusEl.textContent='';statusEl._k='';return}
+  const active=s&&s.type!=='idle'&&!retry&&!lm?.info.error;
+  const turn=active&&lm?.info.role==='assistant'&&!isCompactionMsg(lm)&&!lm.info.img?turnOf(lm):null;
+  const row=turn&&turn.msgs.slice().reverse().map(x=>msgEls.get(x.info.id)?.firstChild.querySelector(':scope>.response-metrics')).find(Boolean);
+  if(row){
+    if(statusEl.nextSibling!==row)row.parentNode.insertBefore(statusEl,row);
+  }else if(dockEl?.parentNode&&statusEl.nextSibling!==dockEl)dockEl.parentNode.insertBefore(statusEl,dockEl);
+  if(!retry&&!active){statusEl.classList.add('hide');statusEl.textContent='';statusEl._k='';return}
   statusEl.classList.remove('hide');
   const key=retry?'r'+s.attempt+'|'+(s.message||''):'typing';
   if(statusEl._k===key)return;statusEl._k=key;statusEl.textContent='';

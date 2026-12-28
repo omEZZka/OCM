@@ -259,22 +259,36 @@ O.openModels=()=>{
   }
    function modelActions(x){const key=x.pid+'/'+x.mid,a=O.store.get('pinnedModels',[]),custom=O.customProviderIds().has(x.pid),acts=[{label:a.includes(key)?'Открепить модель':'Закрепить модель',icon:'pin',fn:()=>{O.store.set('pinnedModels',a.includes(key)?a.filter(k=>k!==key):[key,...a]);draw()}}];if(custom)acts.push({label:'Удалить модель',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить модель?',x.name||x.mid,'Удалить',true))return;try{await O.removeCustomModel(x.pid,x.mid);if(S.model&&S.model.providerID===x.pid&&S.model.modelID===x.mid)S.model=null;O.toast('Модель удалена',1400);draw()}catch(e){O.toast(e.message,3000)}}});O.actions(x.name||x.mid,acts)}
    function providerActions(p){const a=O.store.get('pinnedProviders',[]),acts=[{label:a.includes(p.id)?'Убрать провайдера из закреплённых':'Закрепить провайдера',icon:'pin',fn:()=>{O.store.set('pinnedProviders',a.includes(p.id)?a.filter(k=>k!==p.id):[p.id,...a]);draw()}},{label:'Обновить модели',icon:'refresh',fn:()=>refreshProviderModels(p)}];if(O.customProviderIds().has(p.id)){acts.push({label:'Удалить провайдера',icon:'trash',danger:true,fn:async()=>{if(!await O.confirm('Удалить провайдера?',p.name,'Удалить',true))return;try{await O.removeProviderConfig(p.id);providerFilter='';O.toast('Провайдер удалён',1400);draw()}catch(e){O.toast(e.message,3000)}}})}O.actions(p.name,acts)}
-   async function probeModels(p,def){
-      let base=normalizeBaseUrl((def.options&&def.options.baseURL)||'',def.npm),key=(def.options&&def.options.apiKey)||'';
-      if(!key||key==='sk-local'){try{const ar=O.native.readText('/root/.local/share/opencode/auth.json');if(ar&&ar.ok){const ao=JSON.parse(ar.text||'{}');key=ao[p.id]&&ao[p.id].key||''}}catch(e){}}
-      if(!base)throw Error('У провайдера не указан Base URL');
-      const hd={'Accept':'application/json'};if(key&&key!=='sk-local'){hd.Authorization='Bearer '+key;if(def.npm==='@ai-sdk/anthropic'){hd['x-api-key']=key;hd['anthropic-version']='2023-06-01'}}
-      let urls=[base.replace(/\/$/,'')+'/models'];if(/\/v\d|\/openai|\/api\/paas/i.test(base)===false)urls.push(base+'/v1/models');
+   async function probeModels(def){
+      const raw=def.options.baseURL.trim();
+      if(!/^https?:\/\/[^/]/i.test(raw)||/[\\?#\s]/.test(raw))throw Error('Base URL');
+      const endpoint=new URL(raw);
+      if(endpoint.username||endpoint.password)throw Error('Base URL');
+      const base=normalizeBaseUrl(endpoint.href,def.npm),key=def.options.apiKey;
+      const hd={Accept:'application/json'};
+      const anthropic=def.npm==='@ai-sdk/anthropic',google=def.npm==='@ai-sdk/google';
+      if(anthropic)hd['anthropic-version']='2023-06-01';
+      if(typeof key==='string'&&key&&!['sk-local','ollama'].includes(key)&&!key.startsWith('{')){
+        if(anthropic)hd['x-api-key']=key;
+        else if(google)hd['x-goog-api-key']=key;
+        else hd.Authorization='Bearer '+key;
+      }
+      const urls=[base+'/models'];if(!/\/v\d|\/openai|\/api\/paas/i.test(endpoint.pathname))urls.push(base+'/v1/models');
       let empty=false;
       for(const url of urls){
         try{
-          const r=await O.extFetch(url,{method:'GET',headers:hd,timeout:15000});
+          if(new URL(url).origin!==endpoint.origin)continue;
+          // OkHttp strips Authorization on cross-origin redirects, not custom key headers.
+          const strict=hd['x-api-key']||hd['x-goog-api-key']||!window.OC?.extHttp&&hd.Authorization;
+          const r=strict?await fetch(url,{headers:hd,redirect:'error',credentials:'omit',signal:AbortSignal.timeout(15000)}):
+            await O.extFetch(url,{method:'GET',headers:hd,timeout:15000});
           if(!r.ok)continue;
-          const j=r.data,arr=Array.isArray(j)?j:j?.data||j?.models;
+          const j=strict?await r.json():r.data,arr=Array.isArray(j)?j:j?.data||j?.models;
           if(!Array.isArray(arr))continue;
-          const ids=arr.map(m=>typeof m==='string'?m:m?.id||m?.model||m?.name)
-            .filter(id=>typeof id==='string').map(id=>id.trim()).filter(Boolean);
-          if(ids.length)return [...new Set(ids)];
+          if(arr.length)return arr.map(m=>{
+            const id=typeof m==='string'?m:m?.id||m?.model||m?.name;
+            return [google&&typeof id==='string'?id.replace(/^models\//,''):id,m];
+          });
           if(!arr.length)empty=true;
         }catch(_){} // Try the alternate endpoint; never show raw headers or response bodies.
       }
@@ -289,33 +303,42 @@ O.openModels=()=>{
     const sh=O.sheet('Обновить модели',body,{full:true});
     if(!body.isConnected)return;
     const selected=new Set(),read=()=>O.readCfgObj().provider?.[p.id];
-    let source;
+    const candidates=new Map();
+    const sourceOf=d=>JSON.stringify([!!d,d?.npm,d?.options?.baseURL]);
+    let source,known;
     function sync(){save.disabled=!selected.size;save.textContent='Добавить · '+selected.size}
     async function scan(){
-      retry.disabled=true;save.hidden=true;list.replaceChildren();selected.clear();sync();
+      retry.disabled=true;save.hidden=true;list.replaceChildren();selected.clear();candidates.clear();sync();
       status.textContent='Обновляю каталог…';
       try{
+        const def=read();source=sourceOf(def);
+        known=new Set(O.allModels().filter(x=>x.pid===p.id).map(x=>x.mid));
+        for(const models of [def?.models,S.cfg?.provider?.[p.id]?.models])Object.keys(models||{}).forEach(id=>known.add(id));
+        const blocked=new Set(def?.blacklist||[]);
         try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
-        const live=await O.loadMeta();
+        const catalog=await O.loadMeta({previewProvider:p.id});
         if(sh._closed)return;
-        const def=read(),known=new Set(O.allModels().filter(x=>x.pid===p.id).map(x=>x.mid));
-        if(!def?.options?.baseURL){
-          status.textContent=live===false?'Не удалось обновить каталог. Показаны сохранённые данные.':
-            known.size?'Каталог обновлён · доступно моделей: '+known.size+'. Моделями управляет сервер.':'Каталог пуст.';
-          return;
+        let entries=catalog?Object.entries(catalog):null;
+        if(def?.options?.baseURL){
+          status.textContent='Проверяю модели провайдера…';
+          try{entries=[...(entries||[]),...await probeModels(def)]}
+          catch(e){if(!entries?.some(([id])=>!known.has(id)))throw e}
         }
-        source=def.options.baseURL;
-        Object.keys(def.models||{}).forEach(id=>known.add(id));
-        status.textContent='Проверяю модели провайдера…';
-        const ids=await probeModels(p,def);
         if(sh._closed)return;
-        const fresh=ids.filter(id=>!known.has(id));
-        status.textContent=!ids.length?'Провайдер вернул пустой список.':!fresh.length?'Новых моделей нет.':
-          `Найдено: ${ids.length} · новых: ${fresh.length}. Отметьте нужные. Существующие и ручные модели сохранятся.`;
+        if(!entries){status.textContent='Не удалось обновить каталог. Моделями управляет сервер.';return}
+        for(const [raw,m] of entries){
+          const id=typeof raw==='string'&&raw.trim();
+          if(!id||/[\x00-\x1f]/.test(id)||['__proto__','prototype','constructor'].includes(id)||known.has(id)||blocked.has(id)||candidates.has(id))continue;
+          candidates.set(id,m);
+        }
+        const fresh=[...candidates.keys()];
+        status.textContent=!entries.length?'Провайдер вернул пустой список.':!fresh.length?'Новых моделей нет.':
+          `Новых моделей: ${fresh.length}. Отметьте нужные. Существующие и ручные модели сохранятся.`;
         save.hidden=!fresh.length;
         for(const id of fresh){
           const cb=h('input',{type:'checkbox',onchange:()=>{if(cb.checked)selected.add(id);else selected.delete(id);sync()}});
-          list.append(h('label',{class:'scan-row'},cb,h('span',{class:'mono'},id)));
+          const name=candidates.get(id)?.name;
+          list.append(h('label',{class:'scan-row'},cb,h('span',{class:'mono'},typeof name==='string'&&name!==id?name+' · '+id:id)));
         }
       }catch(_){status.textContent='Не удалось обновить модели. Проверьте подключение и доступ к провайдеру.'}
       finally{retry.disabled=false}
@@ -326,12 +349,23 @@ O.openModels=()=>{
       const checks=list.querySelectorAll('input');checks.forEach(cb=>cb.disabled=true);
       try{
         const current=read();
-        if(current?.options?.baseURL!==source){status.textContent='Провайдер изменился. Повторите поиск.';return}
-        const models={...current.models};
+        if(sourceOf(current)!==source){status.textContent='Провайдер изменился. Повторите поиск.';return}
+        const models={...current?.models};
         for(const id of selected)if(!Object.prototype.hasOwnProperty.call(models,id)){
-          Object.defineProperty(models,id,{enumerable:true,value:{name:id,attachment:true,tool_call:true,temperature:true,limit:{context:128000,output:8192},cost:{input:0,output:0}}});
+          const m=candidates.get(id);
+          const entry={name:typeof m?.name==='string'?m.name:id};
+          for(const k of ['attachment','temperature','reasoning','tool_call']){
+            const value=m?.[k]??m?.capabilities?.[k];
+            if(typeof value==='boolean')entry[k]=value;
+          }
+          for(const [k,a,b] of [['limit','context','output'],['cost','input','output']]){
+            if(Number.isFinite(m?.[k]?.[a])&&Number.isFinite(m[k][b]))entry[k]={[a]:m[k][a],[b]:m[k][b]};
+          }
+          models[id]=entry;
         }
-        const result=await O.saveProviderConfig(p.id,{...current,models},'',{appendOnly:true});
+        const next={...current,models};
+        if(current?.whitelist||!current?.options?.baseURL)next.whitelist=[...new Set([...(current?.whitelist||[]),...known,...Object.keys(models)])];
+        const result=await O.saveProviderConfig(p.id,next,'',{appendOnly:true,selected:[...selected]});
         O.toast(result?.loaded===false?'Сохранено. Перезапустите сервер.':'Модели сохранены');sh.close();draw();
       }catch(_){status.textContent='Не удалось сохранить модели. Повторите попытку.'}
       finally{retry.disabled=false;checks.forEach(cb=>cb.disabled=false);sync()}

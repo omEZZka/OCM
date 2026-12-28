@@ -3,7 +3,7 @@ const O=window.OCM,api=O.api;
 const bus=O.bus={h:{},on(n,f){(this.h[n]=this.h[n]||[]).push(f);return()=>this.off(n,f)},off(n,f){const a=this.h[n];if(!a)return;const i=a.indexOf(f);if(i>=0)a.splice(i,1)},emit(n,...a){(this.h[n]||[]).slice().forEach(f=>{try{f(...a)}catch(e){console.error(n,e)}})}};
 const S=O.S={dir:'',sessions:[],childSessions:{},sid:null,status:{},unread:O.store.get('session_unread',{}),perms:[],questions:[],todos:{},diffs:{},
   providers:[],defaults:{},agents:[],commands:[],cfg:{},agent:'build',model:null,variant:null,mcp:{},lsp:[],branch:'',
-  offline:false,up:false,gstatus:{},account:{email:null,checked:false},opts:Object.assign({thinking:true,details:true,theme:'light',accent:'auto',immersive:true,fs:14,glass:true,anim:true,reveal:true,aura:true},O.store.get('opts',{}))};
+  offline:false,up:false,gstatus:{},account:{email:null,checked:false},opts:Object.assign({thinking:true,details:true,theme:'light',accent:'auto',fs:14,glass:true,anim:true,reveal:true,aura:true},O.store.get('opts',{}))};
 // тема по умолчанию идёт за временем телефона: днём светлая, с 21:00 до 7:00 тёмная
 if((S.opts.themeV||0)<4){S.opts.theme='auto';S.opts.themeV=4;delete S.opts.themeUntil}
 const activeWork=new Set(),seenUnreadMsgs=new Map();
@@ -99,9 +99,8 @@ O.applyAppearance=()=>{
   root.style.setProperty('--acc-soft',`rgba(${raw.r},${raw.g},${raw.b},${isLight?0.12:0.14})`);
   root.style.setProperty('--acc-border',`rgba(${raw.r},${raw.g},${raw.b},${isLight?0.34:0.32})`);
   root.style.setProperty('--acc-ring',`rgba(${raw.r},${raw.g},${raw.b},0.28)`);
-  // нативные панели и фон окна — под тему; полноэкранный режим по настройке
+  // Цвет значков системных панелей и фон окна — под тему.
   try{if(window.OC&&OC.setTheme&&O._nativeTheme!==theme){O._nativeTheme=theme;OC.setTheme(!isLight)}}catch(e){}
-  try{const im=S.opts.immersive!==false;if(window.OC&&OC.setImmersive&&O._nativeImm!==im){O._nativeImm=im;OC.setImmersive(im)}}catch(e){}
 };
 // Отступы системных панелей и выреза приходят из Android (edge-to-edge), в CSS это --sai-* и --kb
 O.setInsets=d=>{if(!d)return;const r=document.documentElement.style;
@@ -288,7 +287,18 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!S.up)
 // Подписка Go в приложении не продаётся и не показывается; бесплатные модели Zen — провайдер 'opencode'.
 const notGo=p=>p.id!=='opencode-go';
 // ---- loaders (network first, IndexedDB fallback) ----
-O.loadMeta=async()=>{
+O.loadMeta=async({previewProvider,preserveSelection=false}={})=>{
+  if(previewProvider){
+    const results=await Promise.allSettled(['/provider','/config/providers'].map(path=>api('GET',path)));
+    let catalog=null;
+    for(const {value} of results){
+      const providers=value?.all||value?.providers;
+      if(!Array.isArray(providers))continue;
+      const models=providers.find(p=>p.id===previewProvider)?.models;
+      if(models&&typeof models==='object'&&!Array.isArray(models))catalog={...catalog,...models};
+    }
+    return catalog;
+  }
   const [cp,ag,cm,cf,pr,br]=await Promise.allSettled([api('GET','/config/providers'),api('GET','/agent'),api('GET','/command'),api('GET','/config'),api('GET','/project',null,{dir:false}),api('GET','/vcs')]);
   if(cp.status==='fulfilled'){S.providers=(cp.value.providers||[]).filter(notGo);S.defaults=cp.value.default||{};O.kv.set('providers',cp.value)}
   else{const c=await O.kv.get('providers');if(c){S.providers=(c.providers||[]).filter(notGo);S.defaults=c.default||{}}}
@@ -298,7 +308,8 @@ O.loadMeta=async()=>{
   S.projects=pr.status==='fulfilled'?pr.value:((await O.kv.get('projects'))||[]);
   if(pr.status==='fulfilled')O.kv.set('projects',pr.value);
   if(br.status==='fulfilled')S.branch=br.value&&br.value.branch||'';
-  O.pickDefaults();bus.emit('meta');return cp.status==='fulfilled'};
+  if(!preserveSelection||!S.model)O.pickDefaults();
+  bus.emit('meta');return cp.status==='fulfilled'};
 O.readCfgObj=()=>{
   const t=(O.native&&O.native.cfgRead?O.native.cfgRead():'')||'';
   let obj={};
@@ -307,9 +318,18 @@ O.readCfgObj=()=>{
   obj.provider=obj.provider||{};
   return obj;
 };
-O.saveProviderConfig=async(pid,provDef,apiKey,{appendOnly=false}={})=>{
+O.saveProviderConfig=async(pid,provDef,apiKey,{appendOnly=false,selected}={})=>{
   const obj=O.readCfgObj();
   const hadPrev=Boolean(obj.provider&&obj.provider[pid]);
+  let patch=provDef;
+  if(appendOnly){
+    const prev=obj.provider[pid]||{},models=prev.models||{};
+    const ids=(selected||Object.keys(provDef.models||{})).filter(id=>!Object.hasOwn(models,id)&&Object.hasOwn(provDef.models,id));
+    const additions=Object.fromEntries(ids.map(id=>[id,provDef.models[id]]));
+    patch={models:additions};
+    if(provDef.whitelist)patch.whitelist=[...new Set([...(prev.whitelist||[]),...provDef.whitelist])];
+    provDef={...prev,...patch,models:{...models,...additions}};
+  }
   const fullObj=Object.assign({},obj,{provider:Object.assign({},obj.provider,{[pid]:provDef})});
 
   // Remove previous entry on disk first so PATCH /global/config replaces models cleanly and invalidates cachedGlobal
@@ -323,7 +343,7 @@ O.saveProviderConfig=async(pid,provDef,apiKey,{appendOnly=false}={})=>{
   let hotLoaded=false;
   if(S.up){
     try{
-      await api('PATCH','/global/config',{provider:{[pid]:provDef}},{dir:false,timeout:10000});
+      await api('PATCH','/global/config',{provider:{[pid]:patch}},{dir:false,timeout:10000});
       hotLoaded=true;
     }catch(_){}
   }
@@ -333,11 +353,11 @@ O.saveProviderConfig=async(pid,provDef,apiKey,{appendOnly=false}={})=>{
     if(!w.ok)throw new Error(w.err||'Ошибка записи конфигурации');
   }
 
-  if(apiKey)try{await api('PUT','/auth/'+pid,{type:'api',key:apiKey})}catch(_){}
+  if(!appendOnly&&apiKey)try{await api('PUT','/auth/'+pid,{type:'api',key:apiKey})}catch(_){}
   try{await api('POST','/instance/dispose',null)}catch(_){}
   await new Promise(r=>setTimeout(r,300));
-  await O.loadMeta();
-
+  const live=await O.loadMeta({preserveSelection:appendOnly});
+  if(appendOnly&&selected)return {loaded:!!live&&selected.every(id=>!!O.modelInfo(pid,id))};
   const loadedProv=S.providers.find(p=>p.id===pid&&p.models&&Object.keys(p.models).length>0);
   if(loadedProv)return{loaded:true};
 
@@ -384,7 +404,7 @@ O.removeCustomModel=async(pid,mid)=>{
 O.customProviderIds=()=>{
   try{
     const prov=O.readCfgObj().provider||{};
-    return new Set(Object.keys(prov).filter(k=>k!=='opencode'));
+    return new Set(Object.keys(prov).filter(k=>k!=='opencode'&&(!prov[k]?.whitelist||prov[k].npm||prov[k].options?.baseURL)));
   }catch(_){return new Set()}
 };
 O.isModelFree=x=>{

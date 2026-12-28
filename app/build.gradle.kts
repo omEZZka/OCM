@@ -14,7 +14,7 @@ android {
     defaultConfig {
         applicationId = "app.opencode_by_omma"
         minSdk = 29
-        targetSdk = 34
+        targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
         ndk { abiFilters.add("arm64-v8a") }

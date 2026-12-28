@@ -9,6 +9,18 @@ const O=window.OCM;
 const T=(id,name,tag,light,bg,fg,acc,accFg,acc2,mut,code,extra)=>Object.assign({id,name,tag,light,bg,fg,acc,accFg,acc2,mut,code},extra||{});
 
 const PACK=[
+  T('liry-ink','Чернильная ночь','Лири',false,'#101329','#eff1ff','#b2baff','#101329','#70e2da','#a1aaca','#090c1e'),
+  T('liry-fjord','Фьорд','Лири',false,'#09212a','#e3f9fc','#63dfeb','#06212a','#a2c9ff','#94b9c1','#04171f'),
+  T('liry-plum','Дикая слива','Лири',false,'#25162c','#fff0fd','#f4aaf7','#2e1038','#ffbd93','#c5a4c6','#180e20'),
+  T('liry-ember','Тлеющий уголь','Лири',false,'#211815','#fff0dd','#ffad73','#331605','#f38188','#c1aaa1','#160f0c'),
+  T('liry-pine','Хвойный лес','Лири',false,'#0b211c','#ebfff1','#8de5ad','#07271d','#cfdf81','#a0bcaf','#051612'),
+  T('liry-oled','Чёрный опал','Лири',false,'#000000','#fafafa','#e1fb72','#141b00','#a495ff','#aaaaaa','#101010'),
+  T('liry-linen','Лён','Лири',true,'#faf5ec','#332b23','#895023','#ffffff','#416951','#746355','#eee6db'),
+  T('liry-sakura','Лепестки','Лири',true,'#fff4f7','#3c1e2e','#a32960','#ffffff','#6845ae','#805968','#f6e5ec'),
+  T('liry-glacier','Ледник','Лири',true,'#f0f8ff','#102d4a','#145899','#ffffff','#006f73','#506985','#deecf8'),
+  T('liry-sage','Шалфей','Лири',true,'#f2f8ed','#1d3528','#236644','#ffffff','#845117','#526c59','#e0eddb'),
+  T('liry-iris','Ирис','Лири',true,'#f6f3ff','#2c2143','#6035aa','#ffffff','#9b365f','#695c82','#eae4fa'),
+  T('liry-apricot','Абрикос','Лири',true,'#fff4e8','#43271c','#a13814','#ffffff','#245e74','#805c4c','#f8e4d3'),
   // ---------------------------------------------------------------- darks (40)
   T('pk_obsidian','Obsidian','dark',false,'#0b0b0e','#e6e6ea','#8b9cff','#0b0b0e','#5eead4','#8a8a94','#07070a'),
   T('pk_midnight','Midnight Blue','dark',false,'#0d1524','#dbe4f0','#5aa9ff','#0d1524','#8b5cf6','#7d8ba1','#080f1c'),

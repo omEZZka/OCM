@@ -13,8 +13,8 @@ O.openMemory=()=>{
   try{ensure()}catch(e){return O.toast(e.message)}
   const shelfTitle=n=>n.replace(/\.md$/i,'').replace(/[-_]/g,' ');
   const factsOf=n=>read(DIR+'/'+n).split('\n').map(x=>x.trim()).filter(x=>/^[-*]\s+/.test(x)).map(x=>x.replace(/^[-*]\s+/,''));
-  const allFacts=()=>shelves().reduce((n,f)=>n+factsOf(f).length,0);
-  let current=null;
+  const search=h('input',{type:'search',class:'field',placeholder:'Поиск по полкам и фактам','aria-label':'Поиск по памяти'});
+  const list=h('div',{class:'memory-list'});
   const body=h('div',{class:'mem-screen'}),map=h('div',{class:'mem-map'}),graph=h('div',{class:'mem-graph'}),count=h('div',{class:'mem-count'});
   const hiddenImport=h('input',{type:'file',accept:'.md,.json,text/*',style:{display:'none'}});
   const openEditor=(n)=>{
@@ -44,25 +44,39 @@ O.openMemory=()=>{
     h('button',{class:'ibtn',title:'Экспорт',onclick:exportMem},O.icon('share')),
     h('button',{class:'ibtn',title:'Новая полка',onclick:()=>openEditor(null)},O.icon('plus')));
   const draw=()=>{
-    const fs=shelves();graph.textContent='';
-    const size=Math.min(320,Math.max(260,innerWidth-80)),r=size*.35;
+    const fs=shelves(),cache=new Map(fs.map(n=>[n,factsOf(n)]));
+    const total=fs.reduce((sum,n)=>sum+cache.get(n).length,0);
+    const visible=fs.slice(0,6);
+    graph.replaceChildren();
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('class','mem-edges');svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('aria-hidden','true');
     const card=(n,i)=>{
-      const facts=factsOf(n),a=fs.length===1?-Math.PI/2:(i/fs.length)*Math.PI*2-Math.PI/2,x=50+Math.cos(a)*34,y=50+Math.sin(a)*34;
+      const facts=cache.get(n),a=i/visible.length*Math.PI*2-Math.PI/2,x=50+Math.cos(a)*34,y=50+Math.sin(a)*34;
       const line=document.createElementNS('http://www.w3.org/2000/svg','line');line.setAttribute('x1','50');line.setAttribute('y1','50');line.setAttribute('x2',String(x));line.setAttribute('y2',String(y));svg.append(line);
-      const node=h('button',{class:'mem-node',title:n,style:{left:x+'%',top:y+'%'},onclick:()=>openEditor(n)},
-        h('span',{class:'mem-ring'},h('b',null,String(facts.length)),h('small',null,'\u2022')),h('em',{class:'mem-node-name'},shelfTitle(n)),
-        h('span',{class:'mem-sat'},...facts.slice(0,3).map(f=>h('i',{title:f},f.length>28?f.slice(0,27)+'…':f))));
+      const node=h('button',{class:'mem-node',title:shelfTitle(n),style:{left:x+'%',top:y+'%'},onclick:()=>openEditor(n)},
+        h('span',{class:'mem-ring'},h('b',null,String(facts.length))),h('em',{class:'mem-node-name'},shelfTitle(n)));
       return node;
     };
     const pluralFacts=n=>n%10===1&&n%100!==11?'факт':(n%10>=2&&n%10<=4&&!(n%100>=10&&n%100<=20)?'факта':'фактов');
-    fs.forEach((n,i)=>graph.append(card(n,i)));
-    graph.prepend(svg,h('div',{class:'mem-you'},h('span',null,'You'),h('small',null,fs.length?allFacts()+' '+pluralFacts(allFacts()):'пока пусто')));
-    if(!fs.length)map.append(h('div',{class:'mem-empty'},h('b',null,'Пока нет полок'),h('span',null,'Нажми + сверху или расскажи Лири, что важно помнить.')));
-    graph.style.setProperty('--mem-size',size+'px');
-    count.textContent=allFacts()+' '+pluralFacts(allFacts())+' на '+fs.length+' '+(fs.length%10===1&&fs.length%100!==11?'полке':(fs.length%10>=2&&fs.length%10<=4&&!(fs.length%100>=10&&fs.length%100<=20)?'полках':'полках'));
+    visible.forEach((n,i)=>graph.append(card(n,i)));
+    graph.prepend(svg,h('div',{class:'mem-you'},h('span',null,'Я'),h('small',null,total+' '+pluralFacts(total))));
+    count.textContent='Полки · '+fs.length;
+    search.hidden=!fs.length;
+    const filter=()=>{
+      const q=search.value.trim().toLowerCase();list.replaceChildren();
+      map.hidden=!!q||!fs.length;
+      for(const n of fs){
+        const facts=cache.get(n),title=shelfTitle(n),hit=q&&facts.find(f=>f.toLowerCase().includes(q));
+        if(q&&!hit&&!title.toLowerCase().includes(q))continue;
+        list.append(h('button',{class:'memory-item',onclick:()=>openEditor(n)},
+          h('strong',null,String(facts.length)),h('span',null,h('b',null,title),h('small',null,hit||facts[0]||'Нет фактов')),O.icon('chevR')));
+      }
+      count.textContent=q?'Найдено полок: '+list.childElementCount:'Полки · '+fs.length;
+      if(!fs.length)list.append(h('div',{class:'note'},'Собери факты по темам, например «Обо мне» или «Проекты». Здесь появится карта памяти.'),h('button',{class:'btn pri',onclick:()=>openEditor(null)},'Создать первую полку'));
+      else if(!list.childElementCount)list.append(h('div',{class:'note'},'Ничего не найдено. Измени запрос.'));
+    };
+    search.oninput=filter;filter();
   };
-  map.append(graph);body.append(map,h('div',{class:'mem-bottom'},count,h('button',{class:'btn sm',onclick:more},'Ещё')));
+  map.append(graph);body.append(search,map,h('div',{class:'mem-bottom'},count,h('button',{class:'btn sm',onclick:more},'Настройки')),list);
   draw();
   const s=O.sheet('Память',h('div',{class:'mem-wrap'},body,hiddenImport),{full:true,actions});
 };

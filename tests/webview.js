@@ -17,6 +17,13 @@ for(let i=0;i<5;i++){
   label.dispatchEvent(new window.Event('click',{bubbles:true}));
   assert.equal(room.box.querySelector('.sh-h b').textContent,title);
   assert(room.body.querySelector('canvas'));assert.equal(O.sheets.length,1);
+  if(title==='Крестики-нолики'){
+    const cv=room.body.querySelector('canvas');
+    cv.getBoundingClientRect=()=>({left:0,top:0,width:300,height:300});
+    const oldEvent=global.Event;
+    try{global.Event=window.Event;cv.onclick({clientX:150,clientY:150})}finally{global.Event=oldEvent}
+    assert.equal(room.body.querySelector('.arcade-note').textContent,'Твой ход · X');
+  }
   if(i%2)O.back();else room.box.querySelector('.sh-h button').click();
   assert.equal(rows().length,5);console.log('ok',title);
 }
@@ -61,4 +68,23 @@ async function models(){
   assert(writes.some(w=>w.provider.demo?.models.replacement));assert(!writes.some(w=>w.provider.demo?.models.manual));
   console.log('ok model scan, selection, metadata-preserving append, replacement, empty, error, server');
 }
-models().catch(e=>{console.error(e);process.exitCode=1});
+async function files(){
+  let response,writeOK=false,copied;
+  Object.assign(O,{S:{dir:'/test'},bus:{on:noop},api:async()=>response,codeView:text=>O.h('pre',null,text),
+    native:{copy:v=>{copied=v},writeText:()=>({ok:writeOK})}});
+  load('files');O.refreshFiles=noop;
+  const body=()=>O.sheets.at(-1).body;
+  const button=name=>[...body().querySelectorAll('.file-bottom-bar button')].find(b=>b.textContent===name);
+  response={type:'text',content:'original'};await O.openFile('a.HTML');
+  assert(button('Веб-предпросмотр'));button('Редактировать').click();
+  body().querySelector('textarea').value='draft';button('Сохранить').click();
+  assert.equal(body().querySelector('textarea').value,'draft');button('Отмена').click();
+  assert.equal(body().querySelector('pre').textContent,'original');button('Редактировать').click();
+  body().querySelector('textarea').value='edited';writeOK=true;button('Сохранить').click();
+  assert.equal(body().querySelector('pre').textContent,'edited');O.back();
+  response={type:'binary',encoding:'base64',content:'AA=='};await O.openFile('a.bin');
+  assert(!button('Редактировать'));button('Копировать путь').click();assert.equal(copied,'/test/a.bin');O.back();
+  response.mimeType='image/png';await O.openFile('a.png');assert(button('Поделиться'));O.back();
+  assert.equal(O.sheets.length,0);console.log('ok file actions, edit, save failure, cancel and navigation');
+}
+files().then(models).catch(e=>{console.error(e);process.exitCode=1});

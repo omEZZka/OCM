@@ -149,25 +149,40 @@ async function newEntry(dirRel,isDir){const name=await O.ask(isDir?'Новая �
 
 // ---- viewer / editor ----
 O.openFile=async n=>{const rel=typeof n==='string'?n:n.path,abs=typeof n==='string'?(n.startsWith('/')?n:S.dir+'/'+n):absOf(n);
-  const body=h('div',{style:{display:'flex',flexDirection:'column',height:'100%',margin:'-10px -12px -16px'}},h('div',{class:'mut',style:{padding:'20px'}},'Загрузка...'));
-  let text=null,editing=false,img=null;
-  const actions=h('span',{style:{display:'flex'}});
-  const s=O.sheet(O.basename(abs),body,{full:true,actions});
-  const paint=()=>{body.textContent='';actions.textContent='';
-    if(text==null){
-      if(img){const nm=O.basename(abs)||'image.png';body.append(h('div',{class:'file-preview'},h('div',{class:'file-preview-stage'},h('img',{src:img,style:{maxWidth:'100%',borderRadius:'12px'}})),h('div',{class:'file-bottom-bar'},h('button',{class:'btn sm',onclick:()=>O.openImageLightbox&&O.openImageLightbox(img,nm,nm)},O.icon('maximize'),'Открыть'),h('button',{class:'btn sm',onclick:()=>O.native.saveImage&&O.native.saveImage(img,nm)},O.icon('download'),'Скачать'),h('button',{class:'btn sm',onclick:()=>O.native.shareImage&&O.native.shareImage(img,nm)},O.icon('share'),'Поделиться'))))}
-      else body.append(h('div',{class:'mut',style:{padding:'20px'}},'Бинарный файл — не отображается'));return}
-    const isHtml=abs.endsWith('.html')||abs.endsWith('.htm');
-    if(isHtml){
-      actions.append(h('button',{class:'ibtn',title:'Веб-предпросмотр',onclick:()=>O.openPreview(abs)},O.icon('globe')));
-    }
-    actions.append(h('button',{class:'ibtn',onclick:()=>O.addMention(abs,false)||s.close()},O.icon('at')),h('button',{class:'ibtn',onclick:()=>O.native.copy(text)},O.icon('copy')),
-      h('button',{class:'ibtn',onclick:()=>{editing=!editing;paint()}},O.icon(editing?'check':'edit')));
-    if(editing){const ta=h('textarea',{class:'editor',spellcheck:'false'});ta.value=text;body.append(ta,h('div',{class:'cmdline'},h('button',{class:'btn grow',onclick:()=>{editing=false;paint()}},'Отмена'),h('button',{class:'btn pri grow',onclick:()=>{const r=O.native.writeText(abs,ta.value);if(r.ok){text=ta.value;editing=false;O.toast('Сохранено',1200);paint();O.refreshFiles(false)}else O.toast(r.err||'Не удалось сохранить')}},'Сохранить')))}
-    else body.append(O.codeView(text,abs))};
+  const nm=O.basename(abs),body=h('div',{class:'file-preview'},'Загрузка...');
+  const s=O.sheet(nm,body,{full:true});
+  s.box.classList.add('file-sheet');
+  let text=null,editing=false,img=null,error='';
+  const paint=()=>{
+    const bar=h('div',{class:'file-bottom-bar',role:'group','aria-label':'Действия с файлом'});
+    const action=(icon,label,onclick)=>bar.append(h('button',{class:'btn sm',onclick},O.icon(icon),label));
+    let view;
+    if(editing){
+      const ta=h('textarea',{class:'editor',spellcheck:'false'});ta.value=text;view=ta;
+      action('check','Сохранить',()=>{
+        const r=O.native.writeText(abs,ta.value);
+        if(!r.ok)return O.toast(r.err||'Не удалось сохранить');
+        text=ta.value;editing=false;paint();O.toast('Сохранено',1200);O.refreshFiles(false)});
+      action('x','Отмена',()=>{editing=false;paint()});
+      action('copy','Копировать',()=>O.native.copy(ta.value));
+    }else if(img){
+      view=h('div',{class:'file-preview-stage'},h('img',{src:img,alt:nm,style:{maxWidth:'100%',borderRadius:'12px'}}));
+      action('maximize','Открыть',()=>O.openImageLightbox(img,nm,nm));
+      action('download','Скачать',()=>O.native.saveImage(img,nm));
+      action('share','Поделиться',()=>O.native.shareImage(img,nm));
+    }else if(text!=null){
+      view=O.codeView(text,abs);
+      action('edit','Редактировать',()=>{editing=true;paint()});
+      if(/\.html?$/i.test(abs))action('globe','Веб-предпросмотр',()=>O.openPreview(abs));
+      action('copy','Копировать',()=>O.native.copy(text));
+    }else view=h('div',{class:'file-preview-stage mut'},error||'Бинарный файл — не отображается');
+    if(!editing)action('at','Спросить агента',()=>O.addMention(abs,false)||s.close());
+    action('copy','Копировать путь',()=>O.native.copy(abs));
+    body.replaceChildren(view,bar)};
   try{const r=await api('GET','/file/content?path='+encodeURIComponent(rel));
-    if(r.type==='text'||typeof r.content==='string'&&r.encoding!=='base64')text=r.content;else if(r.encoding==='base64'&&(r.mimeType||'').startsWith('image/'))img='data:'+r.mimeType+';base64,'+r.content}
-  catch(e){const r=O.native.readText(abs);if(r.ok)text=r.text;else body.textContent='Не удаётся открыть файл: '+(e.message||'')}
+    if(r.encoding==='base64'){if((r.mimeType||'').startsWith('image/'))img='data:'+r.mimeType+';base64,'+r.content}
+    else if(r.type!=='binary'&&typeof r.content==='string')text=r.content}
+  catch(e){const r=O.native.readText(abs);if(r.ok)text=r.text;else error='Не удаётся открыть файл: '+(e.message||'')}
   paint()};
 
 // ---- changes ----

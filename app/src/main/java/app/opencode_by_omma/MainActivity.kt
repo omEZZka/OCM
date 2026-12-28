@@ -69,8 +69,7 @@ import kotlin.concurrent.thread
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var rootView: FrameLayout
-    private var immersive = true
-    private var lastInsets = JSONObject().put("t", 0).put("b", 0).put("l", 0).put("r", 0).put("kb", 0)
+    @Volatile private var lastInsets = JSONObject().put("t", 0).put("b", 0).put("l", 0).put("r", 0).put("kb", 0)
     private val ui = Handler(Looper.getMainLooper())
     private var pendingKind: String? = null
     private var pendingDir = ""
@@ -430,7 +429,6 @@ class MainActivity : ComponentActivity() {
         unlockHighRefreshRate()
         // Edge-to-edge: приложение рисуется под системными панелями и вырезом камеры,
         // отступы передаются в страницу CSS-переменными (--sai-t/--sai-b/--sai-l/--sai-r/--kb).
-        immersive = Prefs.get(this, "immersive", "1") == "1"
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -455,14 +453,20 @@ class MainActivity : ComponentActivity() {
             keepScreenOn = true
         }
         rootView = root
+        var imeVisible = false
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
-            val bars = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val kb = if (ins.isVisible(WindowInsetsCompat.Type.ime())) ins.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
-            // клавиатура: сжимаем окно, а не отступы страницы
+            val bars = ins.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val visible = ins.isVisible(WindowInsetsCompat.Type.ime())
+            if (imeVisible != visible) {
+                imeVisible = visible
+                v.post { if (v.isAttachedToWindow) showSystemBars() }
+            }
+            val kb = if (visible) ins.getInsets(WindowInsetsCompat.Type.ime()).bottom else 0
+            // IME уменьшает WebView; CSS учитывает лишь неперекрытую часть нижней панели.
             v.setPadding(0, 0, 0, kb)
             val dp = resources.displayMetrics.density
             lastInsets = JSONObject()
-                .put("t", Math.round(bars.top / dp)).put("b", if (kb > 0) 0 else Math.round(bars.bottom / dp))
+                .put("t", Math.round(bars.top / dp)).put("b", Math.round((bars.bottom - kb).coerceAtLeast(0) / dp))
                 .put("l", Math.round(bars.left / dp)).put("r", Math.round(bars.right / dp)).put("kb", Math.round(kb / dp))
             pushInsets()
             WindowInsetsCompat.CONSUMED
@@ -558,7 +562,7 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
-        applyImmersive()
+        showSystemBars()
         checkOpenAppTrigger()
 
         onBackPressedDispatcher.addCallback(this) {
@@ -674,16 +678,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) { unlockHighRefreshRate(); applyImmersive() }
+        if (hasFocus) { unlockHighRefreshRate(); showSystemBars() }
     }
 
-    /** Полноэкранный режим: панели скрыты, по свайпу от края показываются на секунду. */
-    private fun applyImmersive() {
-        try {
-            val c = WindowCompat.getInsetsController(window, window.decorView) ?: return
-            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (immersive) c.hide(WindowInsetsCompat.Type.systemBars()) else c.show(WindowInsetsCompat.Type.systemBars())
-        } catch (_: Throwable) {}
+    private fun showSystemBars() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        controller.show(WindowInsetsCompat.Type.systemBars())
+        if (::rootView.isInitialized) ViewCompat.requestApplyInsets(rootView)
     }
 
     private fun pushInsets() {
@@ -696,6 +699,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        showSystemBars()
         unlockHighRefreshRate()
         emit("perms", JSONObject())
     }
@@ -1625,12 +1629,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // --- offline speech synthesis for the voice chat (Piper on sherpa-onnx) ---
+        // Старые страницы могут запрашивать immersive; сохраняем API, но не скрываем панели.
         @JavascriptInterface fun insets(): String = lastInsets.toString()
         @JavascriptInterface fun setImmersive(on: Boolean) {
-            immersive = on
-            Prefs.put(this@MainActivity, "immersive", if (on) "1" else "0")
-            runOnUiThread { applyImmersive() }
+            runOnUiThread { showSystemBars() }
         }
         @JavascriptInterface fun setTheme(dark: Boolean) {
             Prefs.put(this@MainActivity, "darkTheme", if (dark) "1" else "0")
@@ -1644,7 +1646,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        @JavascriptInterface fun immersiveOn(): Boolean = immersive
+        @JavascriptInterface fun immersiveOn(): Boolean = false
         @JavascriptInterface fun ttsSelect(id: String) = Tts.selectVoice(id)
         @JavascriptInterface fun ttsStatus(): String = Tts.status(this@MainActivity).toString()
         @JavascriptInterface fun ttsPrepare() { Tts.prepare(this@MainActivity) { n, d -> emit(n, d) } }
