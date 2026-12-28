@@ -9,6 +9,39 @@ window.HTMLCanvasElement.prototype.getContext=()=>new Proxy({},{get:()=>noop});
 const load=name=>require('../app/src/main/assets/ui/js/'+name+'.js');
 load('util');const O=window.OCM;
 Object.assign(O,{icon:()=>O.h('i'),store:{get:(_,v)=>v},toast:noop});
+function profile(){
+  const values=new Map([['permsSeen',true]]),st={installed:true,user:'',guest:false};
+  O.store={get:(k,v)=>values.get(k)??v,set:(k,v)=>values.set(k,v)};
+  window.OCM_LIRY_ASSETS={poster:''};
+  let save=noop;
+  window.OCG={claim:()=>JSON.stringify({key:'test',methods:['state','signInEmail']}),
+    run:(key,name,args)=>{
+      assert.equal(key,'test');
+      if(name==='state')return JSON.stringify({v:JSON.stringify(st)});
+      save(...JSON.parse(args));return '{}';
+    }};
+  load('gate');global.OC=window.OC;load('native');load('boot');O.bootRun();
+  const email=document.querySelector('#boot input'),create=document.querySelector('#boot details button');
+  email.value='Me@Example.org';
+  const submit=()=>email.dispatchEvent(Object.assign(new window.Event('keydown'),{key:'Enter'}));
+  const retry=()=>{
+    assert(!create.disabled);assert(document.querySelector('#boot [role=alert]').textContent);
+    assert.equal(email.value,'Me@Example.org');assert(email.isConnected);
+  };
+  create.click();retry();
+  save=()=>{throw Error('bridge')};submit();retry();
+  save=()=>{st.user='someone@example.org'};create.click();window.OCEvent('signin',{ok:true});retry();
+  save=v=>{st.user=v.toLowerCase();st.guest=true};submit();retry();
+  save=v=>{st.user=v.toLowerCase();st.guest=false};submit();
+  const nick=document.querySelector('.nick-in');assert(nick);
+  nick.value='Анна';nick.dispatchEvent(new window.Event('input'));
+  window.OCEvent('signin',{ok:true});assert.equal(document.querySelector('.nick-in'),nick);
+  let entered=0;O.enter=()=>entered++;window.OCEvent('ready',{});
+  document.querySelector('.nick-ok').click();assert.equal(entered,1);assert.equal(O.nick(),'Анна');
+  delete global.OC;delete window.OC;delete window.OCG;
+  console.log('ok email retry, exact profile, lost and late signin, nickname');
+}
+profile();
 load('games');load('chess');
 const room=O.openArcade(),rows=()=>room.body.querySelectorAll('.settings-row');
 assert.equal(rows().length,5);

@@ -16,6 +16,10 @@ O.esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>'
 // tab table at load time) called O.tr while it was still undefined, which threw during script
 // evaluation and silently left those modules half-defined.
 O.tr=(en,ru)=>(O.store.get('lang','ru')==='en'?en:ru);
+// Ник нужен уже при первом входе, независимо от загрузки ленты новостей.
+O.cleanNick=v=>String(v||'').replace(/[^\p{L}\p{N} _.\-]/gu,'').replace(/\s+/g,' ').trim().slice(0,24);
+O.nick=()=>O.cleanNick((O.store.get('profile',null)||{}).name);
+O.setNick=v=>{const n=O.cleanNick(v);if(!n)return'';const p=O.store.get('profile',null)||{};p.name=n;O.store.set('profile',p);O.store.set('nickAsked',true);O.bus&&O.bus.emit('profile');return n};
 // Error journal: script errors, rejected promises and failed server calls, with file:line and the request path.
 O.errLog=[];
 O.logErr=(kind,msg,at,stack)=>{O.errLog.push({t:Date.now(),kind,msg:String(msg).slice(0,300),at:at||'',stack:String(stack||'').split('\n').slice(0,6).join('\n')});if(O.errLog.length>60)O.errLog.shift()};

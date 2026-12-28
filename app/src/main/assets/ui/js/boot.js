@@ -13,30 +13,46 @@ const logo=()=>[h('img',{class:'boot-liry',src:window.OCM_LIRY_ASSETS.poster}),h
 // Универсальная стеклянная карточка-экран онбординга.
 const card=(...kids)=>h('div',{class:'glass-card'},...kids);
 
+let awaitingSignin=false;
 function login(msg){
   const st=O.native.state();
   let em=null,gb=null,gbtn=null;
-  const goEmail=()=>{const v=em.value.trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){O.toast('Введите корректный email');return}gb.disabled=true;OC.signInEmail(v)};
+  const error=h('div',{role:'alert',class:'err'});
+  const goEmail=()=>{
+    if(gb.disabled||!gb.isConnected)return;
+    const v=em.value.trim();
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)){error.textContent='Введите корректный email';return}
+    gb.disabled=true;error.textContent='';awaitingSignin=false;
+    try{
+      // Gate.run синхронный: Prefs уже обновлены, даже если событие потерялось.
+      OC.signInEmail(v);
+      const saved=O.native.state();
+      if(saved.user!==v.toLowerCase()||saved.guest!==false)throw Error('profile mismatch');
+      advance(saved);
+    }catch(e){
+      error.textContent='Не удалось создать профиль. Нажмите «Создать», чтобы повторить.';
+    }finally{gb.disabled=false}
+  };
   const emailBox=h('div',{style:{width:'100%',display:'flex',gap:'6px'}},
-    em=h('input',{type:'email',placeholder:'ваша@почта.ru',autocapitalize:'off',autocorrect:'off',style:{flex:1},onkeydown:e=>{if(e.key==='Enter')goEmail()}}),
+    em=h('input',{type:'email',placeholder:'ваша@почта.ru',autocapitalize:'off',autocorrect:'off',style:{flex:1,minWidth:0},onkeydown:e=>{if(e.key==='Enter')goEmail()}}),
     gb=h('button',{class:'btn pri',onclick:goEmail},'Создать'));
   if(st.user){
     // профиль уже есть на этом телефоне: продолжаем или создаём нового гостя
     screen(logo(),card(
       h('b',{style:{fontSize:'20px',textAlign:'center',display:'block'}},'Профиль на этом телефоне'),
       h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:next},'Продолжить как '+(st.name||st.user)),
-      h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>OC.signInGuest(true)},O.icon('user'),'Новый профиль гостя'),
+      h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{awaitingSignin=true;OC.signInGuest(true)}},O.icon('user'),'Новый профиль гостя'),
       h('div',{class:'note',style:{margin:'10px 0'}},'Новому гостю создастся свой случайный ник, пароль и отдельный профиль.')));
     return}
   screen(logo(),card(
     h('b',{style:{fontSize:'20px',textAlign:'center',display:'block'}},'Профиль на этом телефоне'),
     h('p',{class:'mut',style:{textAlign:'center'}},msg||'Чаты, файлы и ключи хранятся только на этом телефоне. Гостю ник и пароль создаются автоматически.'),
-    gbtn=h('button',{class:'btn pri wide',style:{marginTop:'6px'},onclick:()=>{gbtn.disabled=true;OC.signInGuest(false)}},O.icon('user'),'Продолжить как гость'),
+    gbtn=h('button',{class:'btn pri wide',style:{marginTop:'6px'},onclick:()=>{gbtn.disabled=true;awaitingSignin=true;OC.signInGuest(false)}},O.icon('user'),'Продолжить как гость'),
     h('details',{style:{width:'100%',marginTop:'10px'}},
       h('summary',{class:'mut',style:{cursor:'pointer',padding:'6px 0'}},'Войти по почте (не Google)'),
       h('p',{class:'mut s'},'Почта нужна только для имени профиля. Пароль не требуется, данные не покидают телефон.'),
-      emailBox),
-    st.googleConfigured?h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>OC.signIn()},O.icon('user'),'Войти через Google'):null,
+      emailBox,error),
+    st.googleConfigured?h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{awaitingSignin=true;OC.signIn()}},O.icon('user'),'Войти через Google'):null,
     h('span',{class:'mut s',style:{marginTop:'10px'}},'Бесплатные модели работают сразу. Свою квоту можно подключить позже: Настройки → Подписка Go.')))
 }
 function perms(){const render=()=>{const rows=O.permRows();const box=el&&el.querySelector('#pl');if(box){box.textContent='';box.append(...rows)}};permsRender=render;
@@ -120,14 +136,15 @@ function nick(after){
     h('p',{class:'mut',style:{textAlign:'center',margin:'0 0 14px'}},O.tr('I will call you by this name. You can change it in Settings.','Буду обращаться к тебе по этому имени. Его можно сменить в настройках.')),
     inp,btn));
 }
-function next(){const st=O.native.state(),p=st.perms||{};
+function next(){advance(O.native.state())}
+function advance(st){const p=st.perms||{};
   if(!O.store.get('permsSeen')&&!(p.notifications&&p.microphone&&p.files&&p.battery&&p.install))return perms();
   if(!st.installed)return langInstall();
   if(!st.user)return login();
   if(!O.store.get('nickAsked'))return nick(()=>readyWait?finish():next());
   start()}
 function finish(){readyWait=false;clearTimeout(waitT);O.bootHide();if(!entered){entered=true;O.enter()}else O.reconnect()}
-O.on('signin',d=>{if(!el)return;d.ok?next():login(d.error||'Не удалось войти')});
+O.on('signin',d=>{if(!el||!awaitingSignin)return;awaitingSignin=false;d.ok?next():login(d.error||'Не удалось войти')});
 O.on('perms',()=>{if(permsRender)permsRender()});
 O.on('boot',d=>{
   if(!el)return;

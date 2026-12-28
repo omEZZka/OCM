@@ -17,11 +17,6 @@ O.profile=()=>{
   };
 };
 
-// Ник, который человек назвал при входе: им Лири обращается и он виден в интерфейсе.
-O.cleanNick=v=>String(v||'').replace(/[^\p{L}\p{N} _.\-]/gu,'').replace(/\s+/g,' ').trim().slice(0,24);
-O.nick=()=>O.cleanNick((O.store.get('profile',null)||{}).name);
-O.setNick=v=>{const n=O.cleanNick(v);if(!n)return'';const p=O.store.get('profile',null)||{};p.name=n;O.store.set('profile',p);O.store.set('nickAsked',true);O.bus&&O.bus.emit('profile');return n};
-
 // Сжатие картинки с телефона до разумных размеров (dataURI jpeg).
 O.compressImage=(file,maxSide,quality)=>new Promise((res,rej)=>{
   try{
