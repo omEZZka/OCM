@@ -76,8 +76,19 @@ O.chatInit=root=>{
   comp=h('div',{id:'composer'},popEl,h('div',{class:'cbox'},nokeyEl,attsEl,ta,cbarRow),fileIn);
   const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,jumpEl);
   root.append(wrap,revEl,todoEl,statusEl,dockEl,childSessionsEl,comp);
-  const closedChildren=new Set(O.store.get('closedChildTabs',[]));
-  const closingChildren=new Set();
+   const closedChildren=new Set(O.store.get('closedChildTabs',[]));
+   const closingChildren=new Set();
+   const completedChildTimers=new Map();
+   const scheduleCompletedChildHide=id=>{
+     if(!id||completedChildTimers.has(id)||closedChildren.has(id))return;
+     completedChildTimers.set(id,setTimeout(()=>{
+       completedChildTimers.delete(id);
+       if(!S.childSessions?.[id]||S.childSessions[id].parentID!==S.sid)return;
+       closedChildren.add(id);
+       O.store.set('closedChildTabs',Array.from(closedChildren));
+       renderChildSessions();
+     },10000));
+   };
   const renderChildSessions=()=>{
     childSessionsEl.replaceChildren();
     const children=Object.values(S.childSessions||{}).filter(x=>x&&x.parentID===S.sid&&!closedChildren.has(x.id));
@@ -88,8 +99,12 @@ O.chatInit=root=>{
       const full=x.title||x.name||x.agent||'Субагент';
       const name=full.replace(/\s*\(@[^)]+\s+subagent\)$/i,'').trim()||full;
       const chars=Array.from(name),short=chars.length>11?chars.slice(0,10).join('')+'…':name;
-      const st=S.status[x.id]?.type,active=st&&st!=='idle';
-      const status=st==='retry'?'Повтор':active?'В работе':st?'Завершено':'Нет статуса';
+       const st=S.status[x.id]?.type,active=st&&st!=='idle';
+       const status=st==='retry'?'Повтор':active?'В работе':st?'Завершено':'Нет статуса';
+       if(active&&completedChildTimers.has(x.id)){
+         clearTimeout(completedChildTimers.get(x.id));
+         completedChildTimers.delete(x.id);
+       }else if(st==='idle')scheduleCompletedChildHide(x.id);
       const closeTab=async()=>{
         const id=x.id;
         if(!id||id===S.sid||x.parentID!==S.sid||closingChildren.has(id)||closedChildren.has(id))return;
@@ -113,8 +128,9 @@ O.chatInit=root=>{
         h('button',{class:'child-close',title:'Закрыть сессию','aria-label':'Закрыть сессию: '+full,onclick:closeTab},O.icon('x'))));
     });
   };
-  bus.on('sessions',renderChildSessions);bus.on('session',renderChildSessions);bus.on('open',renderChildSessions);
-  bus.on('status',sid=>{if(S.childSessions?.[sid]?.parentID===S.sid)renderChildSessions()});
+   bus.on('sessions',renderChildSessions);bus.on('session',renderChildSessions);bus.on('open',renderChildSessions);
+   bus.on('status',sid=>{if(S.childSessions?.[sid]?.parentID===S.sid){if(S.status[sid]?.type==='idle')scheduleCompletedChildHide(sid);renderChildSessions()}});
+   bus.on('idle',sid=>{if(S.childSessions?.[sid]?.parentID===S.sid){scheduleCompletedChildHide(sid);renderChildSessions()}});
   renderChildSessions();
   bus.on('open',()=>{renderAll();if(pending)showPending()});
   // отправить готовый ответ из кнопки-предложения, не трогая набранный черновик
