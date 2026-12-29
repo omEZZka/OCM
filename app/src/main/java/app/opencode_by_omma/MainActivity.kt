@@ -1347,41 +1347,47 @@ class MainActivity : ComponentActivity() {
      * Поэтому наружу смотрит только этот шлюз: без ключа страницы приложения вызвать мост нельзя.
      */
     inner class Gate(private val target: Bridge) {
+        private val warpMethodNames = setOf(
+            "warpStatus", "warpRefreshGeo", "warpSetConfig", "warpRotate",
+            "warpClearBurned", "warpImportWg", "warpSelectWg", "warpDeleteWg"
+        )
         private val methods = Bridge::class.java.methods
             .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
             .associateBy { it.name }
-            .toMutableMap()
-
-        init {
-            // Keep the WARP API available on WebViews where Kotlin's runtime
-            // annotation reflection omits methods that are still valid bridge
-            // entry points. The list is explicit, so this does not widen the
-            // bridge to arbitrary Bridge methods.
-            val warpMethods = listOf(
-                "warpStatus" to emptyArray<Class<*>>(),
-                "warpRefreshGeo" to emptyArray<Class<*>>(),
-                "warpSetConfig" to arrayOf<Class<*>>(String::class.java),
-                "warpRotate" to arrayOf<Class<*>>(String::class.java),
-                "warpClearBurned" to emptyArray<Class<*>>(),
-                "warpImportWg" to arrayOf<Class<*>>(String::class.java, String::class.java),
-                "warpSelectWg" to arrayOf<Class<*>>(String::class.java),
-                "warpDeleteWg" to arrayOf<Class<*>>(String::class.java)
-            )
-            for ((name, types) in warpMethods) {
-                if (methods.containsKey(name)) continue
-                try { methods[name] = Bridge::class.java.getDeclaredMethod(name, *types) } catch (_: Exception) {}
-            }
-        }
 
         @JavascriptInterface fun claim(): String {
             if (!gateArmed) return ""
             gateArmed = false
             gateKey = java.util.UUID.randomUUID().toString()
-            return JSONObject().put("key", gateKey).put("methods", org.json.JSONArray(methods.keys.toList())).toString()
+            // Do not depend on reflection to publish or invoke the WARP API.
+            // Some Android runtimes omit these annotated Kotlin methods from
+            // getMethods(), which leaves window.OC without the functions.
+            val names = (methods.keys + warpMethodNames).distinct()
+            return JSONObject().put("key", gateKey).put("methods", org.json.JSONArray(names)).toString()
         }
 
         @JavascriptInterface fun run(key: String, name: String, args: String): String {
             if (gateKey.isEmpty() || key != gateKey) return "{}"
+            if (name in warpMethodNames) {
+                return try {
+                    val list = org.json.JSONArray(args)
+                    val result: Any? = when (name) {
+                        "warpStatus" -> target.warpStatus()
+                        "warpRefreshGeo" -> { target.warpRefreshGeo(); null }
+                        "warpSetConfig" -> { target.warpSetConfig(list.optString(0)); null }
+                        "warpRotate" -> { target.warpRotate(list.optString(0)); null }
+                        "warpClearBurned" -> target.warpClearBurned()
+                        "warpImportWg" -> target.warpImportWg(list.optString(0), list.optString(1))
+                        "warpSelectWg" -> target.warpSelectWg(list.optString(0))
+                        "warpDeleteWg" -> target.warpDeleteWg(list.optString(0))
+                        else -> return "{}"
+                    }
+                    JSONObject().put("v", result).toString()
+                } catch (e: Exception) {
+                    android.util.Log.e("LiryBridge", "WARP bridge call failed: $name", e)
+                    JSONObject().put("error", e.message ?: "WARP bridge call failed").toString()
+                }
+            }
             val method = methods[name] ?: return "{}"
             return try {
                 val list = org.json.JSONArray(args)

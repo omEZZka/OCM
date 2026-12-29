@@ -10,8 +10,10 @@ function fixture(){
   const events={},messages=[],jobs=[];
   function h(tag,attrs,...kids){const el=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(k.startsWith('on'))el[k]=v;else el.setAttribute(k,v)}el.append(...kids.flat().filter(v=>v!=null));return el}
   const S={sid:'test',sessions:[],status:{test:{type:'busy'}},opts:{thinking:true,reveal:false,anim:false}};
+  const saved=new Map();
   const O=window.OCM={S,h,child:()=>null,visibleMsgs:()=>messages,bus:{on:(k,f)=>events[k]=f},
-    tr:(en,ru)=>ru,icon:()=>h('i'),fmtK:String,basename:String,mdInto:(el,s)=>el.textContent=s};
+    tr:(en,ru)=>ru,icon:()=>h('i'),fmtK:String,basename:String,mdInto:(el,s)=>el.textContent=s,
+    store:{get:(k,d)=>saved.has(k)?saved.get(k):d,set:(k,v)=>saved.set(k,v)}};
   const setup=`msgsEl=document.querySelector('main');statusEl=h('div');jumpEl=h('button');bindMessages();O.testExport=exportSessionMd;renderDock=renderRevert=renderTodos=updateSend=updateChips=()=>{};`;
   assert(source.includes('O.chat={'),'chat harness injection point changed');
   vm.runInNewContext(source.replace('O.chat={',setup+'O.chat={'),{window,document,performance,
@@ -47,4 +49,5 @@ test('thinking indicator is separate and can collapse without hiding the answer'
   assert.notEqual(details?details.hasAttribute('open'):label.getAttribute('aria-expanded'),before,'thinking control does not toggle');
   assert(f.document.body.textContent.includes('PUBLIC_ANSWER_FIXTURE'));
   assert(!f.document.body.innerHTML.includes('PRIVATE_COLLAPSE_FIXTURE'));
+  assert.equal(f.O.store.get('thinkingExpanded'),!before,'the user choice is remembered');
 });
