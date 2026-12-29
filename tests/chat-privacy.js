@@ -8,7 +8,7 @@ const source=fs.readFileSync(require.resolve('../app/src/main/assets/ui/js/chat.
 function fixture(){
   const {window}=parseHTML('<html><body><main></main></body></html>'),{document}=window;
   const events={},messages=[],jobs=[];
-  function h(tag,attrs,...kids){const el=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(k.startsWith('on'))el[k]=v;else el.setAttribute(k,v)}el.append(...kids.flat().filter(v=>v!=null));return el}
+  function h(tag,attrs,...kids){const el=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(v==null||v===false)continue;if(k.startsWith('on'))el[k]=v;else el.setAttribute(k,v===true?'':v)}el.append(...kids.flat().filter(v=>v!=null));return el}
   const S={sid:'test',sessions:[],status:{test:{type:'busy'}},opts:{thinking:true,reveal:false,anim:false}};
   const saved=new Map();
   const O=window.OCM={S,h,child:()=>null,visibleMsgs:()=>messages,bus:{on:(k,f)=>events[k]=f},
@@ -50,4 +50,14 @@ test('thinking indicator is separate and can collapse without hiding the answer'
   assert(f.document.body.textContent.includes('PUBLIC_ANSWER_FIXTURE'));
   assert(!f.document.body.innerHTML.includes('PRIVATE_COLLAPSE_FIXTURE'));
   assert.equal(f.O.store.get('thinkingExpanded'),!before,'the user choice is remembered');
+});
+test('thinking indicator starts closed and remains user-controlled while streaming',()=>{
+  const f=fixture(),p={id:'r',type:'reasoning',text:'PRIVATE_DEFAULT_FIXTURE',time:{start:1}};
+  f.add([p,{id:'t',type:'text',text:'PUBLIC_STREAM_FIXTURE'}]);
+  const label=[...f.document.querySelectorAll('.thinking-summary')][0],details=label.closest('details');
+  assert(!details.hasAttribute('open'),'thinking panel starts collapsed');
+  label.click();assert(details.hasAttribute('open'),'tap opens panel');
+  p.text+=' delta';f.events.part('test',f.O.visibleMsgs('test')[0],p);f.flush();
+  assert(details.hasAttribute('open'),'stream update preserves an intentional open state');
+  label.click();assert(!details.hasAttribute('open'),'tap closes panel while stream is active');
 });

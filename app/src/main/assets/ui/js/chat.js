@@ -432,7 +432,7 @@ function fillPart(el,p,m,fresh){
      const run=!(p.time&&p.time.end),wasRun=el._thinkingRun;
      if(!el._d){
          const remembered=O.store&&O.store.get?O.store.get('thinkingExpanded',false)===true:false;
-         const initiallyOpen=run||remembered;
+         const initiallyOpen=remembered;
          const summary=h('button',{type:'button',class:'thinking-summary','aria-expanded':String(initiallyOpen),onclick:e=>{e.preventDefault();const on=!el._d.hasAttribute('open');if(on)el._d.setAttribute('open','');else el._d.removeAttribute('open');el._summary.setAttribute('aria-expanded',String(on));if(O.store&&O.store.set)O.store.set('thinkingExpanded',on)}},h('span',{class:'thinking-dot','aria-hidden':'true'}),h('span',null,O.tr('Thinking','Думает')),h('span',{class:'thinking-chevron','aria-hidden':'true'}));
          el._summary=summary;
         el._d=h('details',{class:'thinking-status',open:initiallyOpen},
@@ -442,7 +442,6 @@ function fillPart(el,p,m,fresh){
      }
      // The only content exposed for a private part is this neutral status.
          if(!run&&wasRun&&!((O.store&&O.store.get)&&O.store.get('thinkingExpanded',false)===true)){el._d.removeAttribute('open');el._summary.setAttribute('aria-expanded','false')}
-         if(run&&!wasRun){el._d.setAttribute('open','');el._summary.setAttribute('aria-expanded','true')}
      el._thinkingRun=run;el._end=p.time?.end;break}
   case'tool':{const st=p.state||{};
     if(fresh)el._openKey=JSON.stringify([S.sid,m.info.id,p.id]);
