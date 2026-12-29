@@ -3168,15 +3168,15 @@ a:hover {
    Позицию держит sticky (он же следует за клавиатурой и ресайзом панели),
    класс is-pinned обновляет JS на скролле, ресайзе и открытии клавиатуры.
    ========================================================================== */
-#msgs .tool-stack {
+#msgs .tool-stack.is-live {
   position: sticky;
   bottom: 8px;
   z-index: 20;
 }
-#msgs .tool-stack.is-pinned {
+#msgs .tool-stack.is-live.is-pinned {
   border-color: var(--line2);
 }
-#msgs .tool-stack.expanded .tool-stack-list {
+#msgs .tool-stack.is-live.expanded .tool-stack-list {
   max-height: min(42vh, 380px);
   overflow-y: auto;
   overscroll-behavior: contain;

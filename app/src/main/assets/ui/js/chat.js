@@ -388,9 +388,13 @@ function syncStackPins(){
   pinRaf=0;
   try{
     if(!msgsEl||typeof msgsEl.getBoundingClientRect!=='function')return;
+    const stacks=[...msgsEl.querySelectorAll('.tool-stack')];
+    // К низу привязан только столбик последнего хода: иначе стеки разных ходов
+    // накладываются друг на друга в одной точке.
+    stacks.forEach((s,i)=>s.classList.toggle('is-live',i===stacks.length-1));
     const mr=msgsEl.getBoundingClientRect();
     if(!mr||!mr.height)return;
-    msgsEl.querySelectorAll('.tool-stack').forEach(s=>{
+    stacks.forEach(s=>{
       if(typeof s.getBoundingClientRect!=='function')return;
       const sr=s.getBoundingClientRect();
       s.classList.toggle('is-pinned',!!sr&&sr.height>0&&sr.bottom>=mr.bottom-14&&sr.top<mr.bottom);

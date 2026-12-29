@@ -97,11 +97,12 @@ test('gate surfaces native errors instead of an empty answer',()=>{
 
 test('agent actions column is anchored to the bottom of the chat viewport',()=>{
   const css=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/ui/css/app.css'),'utf8');
-  const block=css.slice(css.lastIndexOf('#msgs .tool-stack {'));
+  const block=css.slice(css.lastIndexOf('#msgs .tool-stack.is-live {'));
   assert.match(block,/position:\s*sticky/);
   assert.match(block,/bottom:\s*\d+px/);
   assert.match(block,/max-height:[^;]*vh/);
   const chat=js('chat');
   assert.match(chat,/queueStackPins\(\)/);
   assert.match(chat,/visualViewport/);
+  assert.match(chat,/is-live/);
 });
