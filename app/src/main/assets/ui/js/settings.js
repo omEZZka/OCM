@@ -1642,7 +1642,13 @@ function openWarpSettings(target){
           if(m.id==='proxy'&&!proxyText.trim()){
             O.toast(O.tr('Add proxies below first','Сначала добавьте прокси в список ниже'),2500);
           }
-          if(O.native.warpSetConfig({mode:m.id})===false)return;
+          st={...st,mode:m.id,activeMode:m.id,status:m.id==='direct'?'idle':'connecting',rotating:false,error:'',lastMessage:m.id==='direct'?O.tr('Direct connection active','Прямое подключение'):O.tr('Starting '+m.label+'...','Запускаем '+m.label+'...')};
+          paint();
+          if(O.native.warpSetConfig({mode:m.id})===false){
+            st={...st,status:'error',error:O.tr('Native WARP bridge is unavailable','Нативный мост WARP недоступен'),lastMessage:''};
+            paint();
+            return;
+          }
           O.toast(O.tr('Switching to ','Переключение на ')+m.label+'...',2000);
         }
       },

@@ -2292,7 +2292,10 @@ class MainActivity : ComponentActivity() {
 
         // --- network (local server) ---
         @JavascriptInterface fun warpStatus(): String {
-            if (warpEnabledAtLaunch) ensureWarp()
+            // The user can enable WARP from the settings screen after the app started
+            // in direct mode. Initialise the manager for every status request so the
+            // first mode change also installs the change listener and gate.
+            ensureWarp()
             return WarpManager.statusJson()
         }
 
