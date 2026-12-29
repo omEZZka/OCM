@@ -70,16 +70,11 @@ object Net {
                     o.put("status", r.code)
                         .put("ok", r.isSuccessful)
                         .put("ct", r.header("Content-Type") ?: "")
-                    val bytes = try { r.body?.bytes() ?: ByteArray(0) } catch (_: Exception) { ByteArray(0) }
-                    if (bytes.size < 200_000) o.put("body", String(bytes, Charsets.UTF_8))
-                    else {
-                        val dir = File(c.cacheDir, "resp").apply { mkdirs() }
-                        val cutoff = System.currentTimeMillis() - 10 * 60_000L
-                        dir.listFiles()?.forEach { f ->
-                            if (f.isFile && f.lastModified() < cutoff) try { f.delete() } catch (_: Exception) {}
-                        }
-                        File(dir, id).writeBytes(bytes)
-                        o.put("file", true)
+                    try {
+                        val body = readBody(c, id, r)
+                        if (body.inline != null) o.put("body", body.inline) else o.put("file", true)
+                    } catch (_: Exception) {
+                        o.put("body", "")
                     }
                 }
             } catch (e: Exception) {
@@ -98,9 +93,42 @@ object Net {
                 val req = Request.Builder().url("http://${base()}$path").header("Authorization", auth()).method(method, rb).build()
                 http.newCall(req).execute().use { r: Response ->
                     o.put("status", r.code).put("ct", r.header("Content-Type") ?: "")
-                    val bytes = r.body?.bytes() ?: ByteArray(0)
-                    if (bytes.size < 200_000) o.put("body", String(bytes, Charsets.UTF_8))
-                    else {
+                    val body = readBody(c, id, r)
+                    if (body.inline != null) o.put("body", body.inline) else o.put("file", true)
+                }
+            } catch (e: Exception) { o.put("err", e.message ?: e.toString()) }
+            emit("http", o)
+        }
+    }
+
+
+    private class ReadBody(val inline: String?)
+
+    /**
+     * Read a response body without loading the whole payload into memory.
+     * Small answers stay in memory; anything above INLINE_LIMIT is streamed straight
+     * to cache/resp/<id> in 8 KB chunks and fetched by the UI via /_resp/<id>.
+     * ResponseBody.bytes() used to allocate the full body at once, which crashed
+     * the app with OutOfMemoryError on large responses (logs, files, session export).
+     */
+    private fun readBody(c: Context, id: String, r: Response): ReadBody {
+        val body = r.body ?: return ReadBody("")
+        val source = body.source()
+        val mem = okio.Buffer()
+        var file: File? = null
+        var out: java.io.OutputStream? = null
+        val buf = ByteArray(8192)
+        var total = 0L
+        try {
+            while (true) {
+                val n = source.read(buf, 0, buf.size)
+                if (n < 0) break
+                total += n
+                if (total > MAX_SPOOL_BYTES) throw IOException("response too large")
+                if (file == null) {
+                    if (mem.size + n <= INLINE_LIMIT) {
+                        mem.write(buf, 0, n)
+                    } else {
                         val dir = File(c.cacheDir, "resp").apply { mkdirs() }
                         // Large payloads are spooled to disk and picked up by the UI via /_resp/<id>.
                         // If the UI navigates away first, the file is never dropped: prune stale
@@ -109,14 +137,29 @@ object Net {
                         dir.listFiles()?.forEach { f ->
                             if (f.isFile && f.lastModified() < cutoff) try { f.delete() } catch (_: Exception) {}
                         }
-                        File(dir, id).writeBytes(bytes)
-                        o.put("file", true)
+                        val f = File(dir, id.replace("/", ""))
+                        file = f
+                        out = f.outputStream().buffered()
+                        mem.copyTo(out)
+                        mem.clear()
+                        out.write(buf, 0, n)
                     }
+                } else {
+                    out!!.write(buf, 0, n)
                 }
-            } catch (e: Exception) { o.put("err", e.message ?: e.toString()) }
-            emit("http", o)
+            }
+            out?.close()
+            out = null
+            return if (file == null) ReadBody(mem.readUtf8()) else ReadBody(null)
+        } catch (e: Exception) {
+            try { out?.close() } catch (_: Exception) {}
+            try { file?.delete() } catch (_: Exception) {}
+            throw e
         }
     }
+
+    private const val INLINE_LIMIT = 200_000L
+    private const val MAX_SPOOL_BYTES = 512L * 1024 * 1024
 
     fun drop(c: Context, id: String) { try { File(File(c.cacheDir, "resp"), id.replace("/", "")).delete() } catch (_: Exception) {} }
 
