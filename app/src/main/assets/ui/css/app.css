@@ -3162,3 +3162,24 @@ a:hover {
 .brw-meta.ok { color: var(--ok); }
 .brw-meta.err { color: var(--err); }
 .brw-locked { pointer-events: none; opacity: .55; }
+
+/* ==========================================================================
+   Столбик действий агента: динамически привязан к низу видимой области чата.
+   Позицию держит sticky (он же следует за клавиатурой и ресайзом панели),
+   класс is-pinned обновляет JS на скролле, ресайзе и открытии клавиатуры.
+   ========================================================================== */
+#msgs .tool-stack {
+  position: sticky;
+  bottom: 8px;
+  z-index: 20;
+}
+#msgs .tool-stack.is-pinned {
+  border-color: var(--line2);
+}
+#msgs .tool-stack.expanded .tool-stack-list {
+  max-height: min(42vh, 380px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#jump { z-index: 30; }

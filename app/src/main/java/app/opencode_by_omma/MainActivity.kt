@@ -1347,49 +1347,53 @@ class MainActivity : ComponentActivity() {
      * Поэтому наружу смотрит только этот шлюз: без ключа страницы приложения вызвать мост нельзя.
      */
     inner class Gate(private val target: Bridge) {
-        private val warpMethodNames = setOf(
+        private val warpMethodNames = listOf(
             "warpStatus", "warpRefreshGeo", "warpSetConfig", "warpRotate",
             "warpClearBurned", "warpImportWg", "warpSelectWg", "warpDeleteWg"
         )
-        private val methods = Bridge::class.java.methods
+        private val targetClass = target.javaClass
+        private val methods = targetClass.methods
             .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
             .associateBy { it.name }
-            .toMutableMap()
 
-        init {
-            val warpMethods = listOf(
-                "warpStatus" to emptyArray<Class<*>>(),
-                "warpRefreshGeo" to emptyArray<Class<*>>(),
-                "warpSetConfig" to arrayOf<Class<*>>(String::class.java),
-                "warpRotate" to arrayOf<Class<*>>(String::class.java),
-                "warpClearBurned" to emptyArray<Class<*>>(),
-                "warpImportWg" to arrayOf<Class<*>>(String::class.java, String::class.java),
-                "warpSelectWg" to arrayOf<Class<*>>(String::class.java),
-                "warpDeleteWg" to arrayOf<Class<*>>(String::class.java)
-            )
-            warpMethods.forEach { (name, types) ->
-                if (name !in methods) {
-                    try { methods[name] = Bridge::class.java.getDeclaredMethod(name, *types) } catch (_: Exception) {}
-                }
-            }
+        /**
+         * WARP вызывается напрямую, без рефлексии и без опоры на аннотации:
+         * мост не должен зависеть от того, отдаст ли рантайм методы в getMethods().
+         */
+        private fun warpCall(name: String, args: org.json.JSONArray): Any? = when (name) {
+            "warpStatus" -> target.warpStatus()
+            "warpRefreshGeo" -> { target.warpRefreshGeo(); null }
+            "warpSetConfig" -> { target.warpSetConfig(args.optString(0)); null }
+            "warpRotate" -> { target.warpRotate(args.optString(0)); null }
+            "warpClearBurned" -> target.warpClearBurned()
+            "warpImportWg" -> target.warpImportWg(args.optString(0), args.optString(1))
+            "warpSelectWg" -> target.warpSelectWg(args.optString(0))
+            "warpDeleteWg" -> target.warpDeleteWg(args.optString(0))
+            else -> null
         }
 
         @JavascriptInterface fun claim(): String {
             if (!gateArmed) return ""
             gateArmed = false
             gateKey = java.util.UUID.randomUUID().toString()
-            // Do not depend on reflection to publish or invoke the WARP API.
-            // Some Android runtimes omit these annotated Kotlin methods from
-            // getMethods(), which leaves window.OC without the functions.
-            val names = methods.keys.toList()
+            val names = (methods.keys + warpMethodNames).distinct()
             return JSONObject().put("key", gateKey).put("methods", org.json.JSONArray(names)).toString()
         }
 
         @JavascriptInterface fun run(key: String, name: String, args: String): String {
             if (gateKey.isEmpty() || key != gateKey) return "{}"
+            val list = try { org.json.JSONArray(args) } catch (_: Throwable) { org.json.JSONArray() }
+            if (name in warpMethodNames) {
+                // Ошибку WARP отдаём наружу текстом: «мост недоступен» без причины больше не появится.
+                return try {
+                    JSONObject().put("v", warpCall(name, list)).toString()
+                } catch (t: Throwable) {
+                    android.util.Log.e("LiryBridge", "warp bridge call failed: $name", t)
+                    JSONObject().put("error", t.javaClass.simpleName + ": " + (t.message ?: "warp call failed")).toString()
+                }
+            }
             val method = methods[name] ?: return "{}"
             return try {
-                val list = org.json.JSONArray(args)
                 val values = method.parameterTypes.mapIndexed { i, type ->
                     when (type) {
                         Boolean::class.javaPrimitiveType -> list.optBoolean(i)
@@ -1399,8 +1403,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val result = method.invoke(target, *values.toTypedArray())
                 JSONObject().put("v", if (result is Unit) null else result).toString()
-            } catch (e: Exception) {
-                android.util.Log.e("LiryBridge", "bridge call failed: $name", e)
+            } catch (t: Throwable) {
+                android.util.Log.e("LiryBridge", "bridge call failed: $name", t)
                 "{}"
             }
         }

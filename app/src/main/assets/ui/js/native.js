@@ -105,13 +105,17 @@ function mediaRequestC(method,args,timeout){
 // routes calls to methods that exist only in the full bridge; stays silent if the base omits them
 const B=(name,fb,...args)=>{try{if(window.OC&&typeof OC[name]==='function')return OC[name](...args)}catch(_){}return fb};
 const J=(s,fb)=>{try{return JSON.parse(s)}catch(_){return fb}};
+let warpError='';
 const warpAction=(name,...args)=>{
   try{
-    if(!window.OC||typeof OC[name]!=='function')throw new Error(O.tr('Native method unavailable: ','Нативный метод недоступен: ')+name);
+    if(!window.OC)throw new Error(O.tr('The native bridge is not initialised','Нативный мост не инициализирован'));
+    if(typeof OC[name]!=='function')throw new Error(O.tr('Native method unavailable: ','Нативный метод недоступен: ')+name);
     OC[name](...args);
+    warpError='';
     return true;
   }catch(e){
-    O.toast(O.tr('WARP error: ','Ошибка WARP: ')+(e.message||String(e)),3500);
+    warpError=String(e&&e.message||e);
+    O.toast(O.tr('WARP error: ','Ошибка WARP: ')+warpError,3500);
     return false;
   }
 };
@@ -184,6 +188,7 @@ O.native={
   secureRemove:k=>Boolean(B('secureRemove',false,k)),
   secureImportLegacy:o=>Boolean(B('secureImportLegacy',false,JSON.stringify(o||{}))),
   warpStatus:()=>J(B('warpStatus',null),{mode:'direct',activeMode:'direct',status:'idle',enabled:false})||{mode:'direct',activeMode:'direct',status:'idle',enabled:false},
+  warpError:()=>warpError,
   warpRefreshGeo:()=>warpAction('warpRefreshGeo'),
   warpSetConfig:cfg=>warpAction('warpSetConfig',JSON.stringify(cfg||{})),
   warpRotate:sid=>warpAction('warpRotate',sid||''),

@@ -255,11 +255,11 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   case'message.part.removed':{const m=O.msgs(p.sessionID).idx.get(p.messageID);if(m){m.parts=m.parts.filter(x=>x.id!==p.partID);bus.emit('part-removed',p.sessionID,m,p.partID)}break}
   case'permission.updated':case'permission.asked':{
     const q=normPerm(p);
-    if(O.store.get('allowAllPermissions',false)&&isCommandPermission(q)){
+    if(O.store.get('allowAllPermissions',false)){
       if(!S.autoAllowPending)S.autoAllowPending=new Set();
       if(!S.autoAllowPending.has(q.id)){
         S.autoAllowPending.add(q.id);
-        O.replyPermission(q,'always').catch(()=>{
+        O.autoApprove(q).catch(()=>{
           if(!S.perms.some(x=>x.id===q.id))S.perms.push(q);
           bus.emit('perm');
         }).finally(()=>S.autoAllowPending.delete(q.id));
@@ -275,7 +275,6 @@ O.onServerEvent=raw=>{let o;try{o=JSON.parse(raw)}catch{return}
   case'mcp.tools.changed':case'lsp.updated':bus.emit('statuspanel');break;
   case'pty.exited':case'pty.deleted':bus.emit('pty',p);break}};
 const normPerm=p=>({id:p.id,sessionID:p.sessionID,title:p.title||p.permission||p.type||'Разрешение',patterns:[].concat(p.patterns||p.pattern||[]),metadata:p.metadata||{},tool:p.tool,raw:p});
-const isCommandPermission=p=>/^(?:bash|shell|command)$/i.test(String(p&&((p.raw&&p.raw.permission)||p.permission||p.tool||p.title)||''));
 
 // Brief SSE drops (app frozen in background for a second) must not flash the reconnect banner:
 // delay it, cancel when the stream comes back.
@@ -557,13 +556,21 @@ O.replyPermission=async(p,r)=>{
   const tries=[()=>api('POST','/permission/'+p.id+'/reply',{reply:r}),()=>api('POST','/session/'+p.sessionID+'/permissions/'+p.id,{response:r}),()=>api('POST','/api/session/'+p.sessionID+'/permission/'+p.id+'/reply',{reply:r})];
   for(const t of tries){try{await t();S.perms=S.perms.filter(x=>x.id!==p.id);bus.emit('perm');return}catch(e){if(e.status!==404&&e.status!==405&&e.status!==400)throw e}}
    throw new Error('Ответ на разрешение не поддерживается этой версией сервера')};
+ // «Разрешить всё»: сначала постоянное разрешение, если сервер его не принимает — разовое.
+ O.autoApprove=async p=>{
+   try{await O.replyPermission(p,'always');return 'always'}
+   catch(e){
+     try{await O.replyPermission(p,'once');return 'once'}
+     catch(_){throw e}
+   }
+ };
  O.allowPendingPermissions=()=>{
    if(!O.store.get('allowAllPermissions',false))return;
    if(!S.autoAllowPending)S.autoAllowPending=new Set();
-   S.perms.slice().filter(isCommandPermission).forEach(p=>{
+   S.perms.slice().forEach(p=>{
      if(S.autoAllowPending.has(p.id))return;
      S.autoAllowPending.add(p.id);
-     O.replyPermission(p,'always').catch(e=>{O.toast(e.message);bus.emit('perm')}).finally(()=>S.autoAllowPending.delete(p.id));
+     O.autoApprove(p).catch(e=>{O.toast(e.message);bus.emit('perm')}).finally(()=>S.autoAllowPending.delete(p.id));
    });
  };
 O.saveSessionMsgs=saveMsgs;

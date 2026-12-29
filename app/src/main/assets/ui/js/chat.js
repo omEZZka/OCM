@@ -80,6 +80,11 @@ O.chatInit=root=>{
   comp=h('div',{id:'composer'},popEl,h('div',{class:'cbox'},nokeyEl,attsEl,ta,cbarRow),fileIn);
   const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,jumpEl);
   root.append(wrap,revEl,todoEl,statusEl,dockEl,childSessionsEl,comp);
+  // низ столбика действий пересчитывается при ресайзе панели, клавиатуре и смене высоты композера
+  const pin=()=>queueStackPins();
+  window.addEventListener('resize',pin);
+  if(window.visualViewport&&window.visualViewport.addEventListener)window.visualViewport.addEventListener('resize',pin);
+  if(window.ResizeObserver){try{const ro=new ResizeObserver(pin);ro.observe(msgsEl);ro.observe(comp)}catch(_){}}
    const closedChildren=new Set(O.store.get('closedChildTabs',[]));
    const closingChildren=new Set();
    const completedChildTimers=new Map();
@@ -210,7 +215,7 @@ const gapBottom=()=>msgsEl.scrollHeight-msgsEl.scrollTop-msgsEl.clientHeight;
 function onMsgsScroll(){
   const top=msgsEl.scrollTop,gap=gapBottom();
   if(gap<4)stick=true;else if(top<lastTop-1)stick=false;else if(top>lastTop+1&&gap<80)stick=true;
-  lastTop=top;jumpEl.classList.toggle('hide',stick||gap<80||!msgsEl.querySelector('.msg'));if(O.syncMsgFade)O.syncMsgFade()}
+  lastTop=top;jumpEl.classList.toggle('hide',stick||gap<80||!msgsEl.querySelector('.msg'));if(O.syncMsgFade)O.syncMsgFade();queueStackPins()}
 function watchFinger(el){
   el.addEventListener('touchstart',e=>{touching=true;touchY=e.touches[0].clientY},{passive:true});
   el.addEventListener('touchmove',e=>{const y=e.touches[0].clientY;if(y>touchY+2)stick=false;touchY=y},{passive:true});
@@ -375,6 +380,25 @@ function syncParts(el,m){
   }
   O.reactPaint&&O.reactPaint(el,m)}
 const expandedTurns=new Set();
+// Столбик действий агента держится у низа видимой области чата (sticky в CSS).
+// Класс is-pinned пересчитывается на скролле, ресайзе панели и клавиатуре.
+let pinRaf=0;
+const raf=fn=>{const f=window.requestAnimationFrame||(cb=>setTimeout(cb,16));return f(fn)};
+function syncStackPins(){
+  pinRaf=0;
+  try{
+    if(!msgsEl||typeof msgsEl.getBoundingClientRect!=='function')return;
+    const mr=msgsEl.getBoundingClientRect();
+    if(!mr||!mr.height)return;
+    msgsEl.querySelectorAll('.tool-stack').forEach(s=>{
+      if(typeof s.getBoundingClientRect!=='function')return;
+      const sr=s.getBoundingClientRect();
+      s.classList.toggle('is-pinned',!!sr&&sr.height>0&&sr.bottom>=mr.bottom-14&&sr.top<mr.bottom);
+    });
+  }catch(_){}
+}
+function queueStackPins(){if(!pinRaf)pinRaf=raf(syncStackPins)}
+O.syncStackPins=queueStackPins;
 function syncStack(turn){
   const owners=turn.msgs.map(x=>msgEls.get(x.info.id)).filter(Boolean);
   const actions=owners.flatMap(e=>e._actions||[]);
@@ -417,6 +441,7 @@ function syncStack(turn){
   const icon=stack.querySelector('.tool-stack-state');
   icon.className='tool-stack-state '+(errors?'err':running?'active':'ok');
   icon.replaceChildren(running?h('span',{class:'spin'}):O.icon(errors?'alert':'check'));
+  queueStackPins();
 }
 function fillPart(el,p,m,fresh){
   el._p=p;
