@@ -111,7 +111,7 @@ async function models(){
   result=[];refresh();await tick();assert.match(top().textContent,/пустой/);
   result=null;top().querySelector('.scan-actions button').click();await tick();assert.match(top().textContent,/Не удалось/);
   def=null;top().querySelector('.scan-actions button').click();await tick();assert.match(top().textContent,/управляет сервер/);
-  assert.equal(dispose,4);assert.equal(meta,4);
+  assert.equal(dispose,0,'model refresh must not dispose the running server');assert.equal(meta,4);
   // Exercise the real store writer: append-only must preserve all previous provider data;
   // the legacy full replacement must still write the complete config.
   const storeCode=require('node:fs').readFileSync(require('node:path').join(__dirname,'../app/src/main/assets/ui/js/store.js'),'utf8');

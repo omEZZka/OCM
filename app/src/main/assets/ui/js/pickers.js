@@ -325,7 +325,6 @@ O.openModels=()=>{
         known=new Set(O.allModels().filter(x=>x.pid===p.id).map(x=>x.mid));
         for(const models of [def?.models,S.cfg?.provider?.[p.id]?.models])Object.keys(models||{}).forEach(id=>known.add(id));
         const blocked=new Set(def?.blacklist||[]);
-        try{await api('POST','/instance/dispose',null)}catch(e){if(!S.up)throw e}
         let catalog=null;
         try{catalog=await O.loadMeta({previewProvider:p.id})}catch(e){if(!def?.options?.baseURL)throw e}
         if(!alive())return;
