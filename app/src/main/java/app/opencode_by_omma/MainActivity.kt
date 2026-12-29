@@ -1350,6 +1350,28 @@ class MainActivity : ComponentActivity() {
         private val methods = Bridge::class.java.methods
             .filter { it.isAnnotationPresent(JavascriptInterface::class.java) }
             .associateBy { it.name }
+            .toMutableMap()
+
+        init {
+            // Keep the WARP API available on WebViews where Kotlin's runtime
+            // annotation reflection omits methods that are still valid bridge
+            // entry points. The list is explicit, so this does not widen the
+            // bridge to arbitrary Bridge methods.
+            val warpMethods = listOf(
+                "warpStatus" to emptyArray<Class<*>>(),
+                "warpRefreshGeo" to emptyArray<Class<*>>(),
+                "warpSetConfig" to arrayOf<Class<*>>(String::class.java),
+                "warpRotate" to arrayOf<Class<*>>(String::class.java),
+                "warpClearBurned" to emptyArray<Class<*>>(),
+                "warpImportWg" to arrayOf<Class<*>>(String::class.java, String::class.java),
+                "warpSelectWg" to arrayOf<Class<*>>(String::class.java),
+                "warpDeleteWg" to arrayOf<Class<*>>(String::class.java)
+            )
+            for ((name, types) in warpMethods) {
+                if (methods.containsKey(name)) continue
+                try { methods[name] = Bridge::class.java.getDeclaredMethod(name, *types) } catch (_: Exception) {}
+            }
+        }
 
         @JavascriptInterface fun claim(): String {
             if (!gateArmed) return ""
