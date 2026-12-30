@@ -196,13 +196,36 @@ O.chatInit=root=>{
   O.on('picked_path',d=>{if(!d)return;if(!d.ok){O.toast(d.error||O.tr('Could not attach file','Не удалось прикрепить файл'),3500);return}O.attachPath(d.path,d.name);O.toast(O.tr('Attached: ','Прикреплено: ')+(d.name||O.basename(d.path)),1800)});
   bus.on('serror',p=>{if(p&&(!p.sessionID||p.sessionID===S.sid)){const e=p.error;const t=e&&(e.data&&e.data.message||e.name);if(t&&e.name!=='MessageAbortedError'){
     if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|balance|funds|\b429\b/i.test(String(t))){
+      const st=S.status[p.sessionID];
+      if((st&&st.type==='retry')||warpRetryJobs.has(p.sessionID))return;
       O.notifyLimit(O.tr('Limit Reached','Лимит исчерпан'),O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'));
       O.showQuotaAccountModal(t);
     }
     else O.toast(t,4000)}}});
   O.on('voice',d=>{if(voiceOv||O.voiceChatActive)return;if(d&&d.text){ta.value=(ta.value?ta.value+' ':'')+d.text;onInput();ta.focus()}});
+  if(O.on)O.on('warp_rotated',async d=>{
+    const job=warpRetryJobs.get(d&&d.sessionID);
+    if(!job)return;
+    if(!d.ok){O.toast(d.message||O.tr('WARP rotation failed','Не удалось сменить IP через WARP'),5000);return}
+    await waitForWarpIdle(job);
+  });
   updateChips();renderAll();
 };
+async function retryAfterWarp(job){
+  if(S.sid!==job.sid||warpRetryJobs.get(job.sid)!==job)return;
+  warpRetryJobs.delete(job.sid);
+  try{
+    await api('POST','/session/'+job.sid+'/prompt_async',job.body,{timeout:30000});
+    O.toast(O.tr('IP changed; retrying the request','IP изменён, повторяем запрос'),2500);
+  }catch(e){O.toast(e.message||String(e),5000)}
+}
+async function waitForWarpIdle(job,attempt=0){
+  if(S.sid!==job.sid||warpRetryJobs.get(job.sid)!==job)return;
+  const status=S.status[job.sid]?.type;
+  if(status!=='busy'&&status!=='retry'){await retryAfterWarp(job);return}
+  if(attempt>=150){warpRetryJobs.delete(job.sid);O.toast(O.tr('The session stayed busy; retry was not sent','Сессия не освободилась, запрос не повторён'),5000);return}
+  setTimeout(()=>waitForWarpIdle(job,attempt+1),1200);
+}
 O.notifyLimit=(title,text)=>{
   if(O.voiceChatActive)return;   // no quota sound/notification over the voice screen (the error stays in chat)
   try{if(window.OC&&OC.testSound)OC.testSound('quota')}catch(_){}
@@ -658,12 +681,14 @@ function metaUpdate(el,m){
     el.firstChild.querySelector(':scope>.errbox')?.remove();
     if(i.error&&i.error.name!=='MessageAbortedError'){
       let em=(i.error.data&&i.error.data.message)||i.error.name||'Ошибка';
-      if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|\b429\b/i.test(String(em))){
+      const quota=/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|balance|funds|\b429\b/i.test(String(em));
+      const suppress=quota&&warpRetryJobs.has(i.sessionID||S.sid);
+      if(quota&&!suppress){
         em+='\n\n'+quotaHint();
         O.notifyLimit(O.tr('Limit Reached','Лимит исчерпан'),O.tr('Free quota limit reached.','Бесплатные лимиты закончились.'));
         O.showQuotaAccountModal(em);
       }
-      el.firstChild.append(h('div',{class:'errbox'},em));el.classList.remove('msg-empty')}
+      if(!suppress){el.firstChild.append(h('div',{class:'errbox'},em));el.classList.remove('msg-empty')}}
     else if(i.error)meta.append(h('span',{class:'warn'},'прервано'))}
   meta.append(h('span',{class:'grow'}),h('button',{class:'ibtn s',onclick:()=>msgActions(m)},O.icon('dots')));
   updateStatusLine(el,m)}
@@ -1446,8 +1471,10 @@ function onFiles(){const files=[...fileIn.files];fileIn.value='';for(const f of 
   const mi=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
   if(!(f.type||'').startsWith('text/')&&mi&&mi.attachment===false){O.toast('Эта модель не принимает вложения');continue}
   if(f.size>8e6){O.toast(f.name+' слишком большой (макс. 8 МБ)');continue}
-  const r=new FileReader();r.onload=()=>{const a={type:'file',mime:f.type||'application/octet-stream',filename:f.name,url:r.result};
-    Object.defineProperty(a,'size',{value:f.size});Object.defineProperty(a,'seq',{value:attSeq++});atts.push(a);renderAtts()};r.readAsDataURL(f)}}
+  const r=new FileReader();r.onload=()=>{if(typeof r.result!=='string'){O.toast('Не удалось прочитать файл: '+f.name,3500);return}const a={type:'file',mime:f.type||'application/octet-stream',filename:f.name,url:r.result};
+    Object.defineProperty(a,'size',{value:f.size});Object.defineProperty(a,'seq',{value:attSeq++});atts.push(a);renderAtts()};
+  r.onerror=()=>O.toast('Не удалось прочитать файл: '+f.name,3500);
+  try{r.readAsDataURL(f)}catch(e){O.toast('Не удалось прочитать файл: '+f.name,3500)}}}
 function renderAtts(){
   const total=atts.length+pathAtts.length;
   attsEl.textContent='';attsEl.classList.toggle('hide',!total);
@@ -1476,6 +1503,28 @@ function renderAtts(){
 // «Лири печатает»: маленькое сообщение с тремя прыгающими точками, пропадает, когда начинается текст
 const typingBubble=()=>h('span',{class:'typing',role:'status','aria-label':O.tr('Liry is typing','Лири печатает')},h('i'),h('i'),h('i'));
 let pending=null,pendingEl=null;
+const warpRetryJobs=new Map();
+const quotaError=e=>/FreeUsageLimitError|GoUsageLimitError|BudgetLimitError|insufficient_quota|insufficient credit|quota\s+(?:exceeded|exhausted)|billing.{0,20}(?:limit|hard)/i.test(String(e&&((e.data&&e.data.message)||e.message||e.name)||''));
+if(O.on)O.on('serror',p=>{
+  if(!p||!p.sessionID||p.sessionID!==S.sid||!quotaError(p.error)||!O.native||!O.native.warpStatus)return;
+  const st=O.native.warpStatus();
+  if(!st||st.mode==='direct'||st.enabled===false||st.autoRotate===false||warpRetryJobs.has(p.sessionID))return;
+  const last=O.visibleMsgs(p.sessionID).slice(-1)[0];
+  if(!last||last.info.role!=='user'||!last.info.id)return;
+  const msg=O.msgs(p.sessionID).idx.get(last.info.id);
+  const parts=(msg&&msg.parts||[]).filter(x=>x.type==='text'&&x.text).map(x=>({type:'text',text:x.text}));
+  if(!parts.length)return;
+  const job={sid:p.sessionID,body:{messageID:O.mid(),agent:sendAgent(),model:S.model,variant:S.variant||undefined,parts}};
+  warpRetryJobs.set(p.sessionID,job);
+  for(const m of O.visibleMsgs(p.sessionID))if(m.info.role==='assistant'){
+    const el=msgEls.get(m.info.id);
+    if(el){el.firstChild.querySelector(':scope>.errbox')?.remove();markEmpty(el)}
+  }
+  setTimeout(()=>{if(warpRetryJobs.get(p.sessionID)===job){warpRetryJobs.delete(p.sessionID);O.toast(O.tr('WARP rotation timed out','Время ротации WARP истекло'),5000)}},180000);
+  const started=O.native.warpRotate(p.sessionID);
+  if(started===false)warpRetryJobs.delete(p.sessionID);
+  else O.toast(O.tr('Rotating IP before retrying the request','Меняем IP перед повтором запроса'),3000);
+});
 function hidePending(){if(pendingEl){pendingEl.remove();pendingEl=null}}
 function showPending(){hidePending();pendingEl=h('div',{class:'status-line pending-line'},typingBubble());msgsEl.append(pendingEl);scrollEnd(true)}
 async function onSend(opts){

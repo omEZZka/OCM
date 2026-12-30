@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private var voiceRec: android.media.MediaRecorder? = null
     private var voiceRecPath: String? = null
     @Volatile private var webReady = true
+    @Volatile private var pendingPickedPath: JSONObject? = null
     @Volatile private var resStatsCache = ""
     @Volatile private var resStatsAt = 0L
     @Volatile private var resStatsBusy = false
@@ -528,6 +529,10 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(v: WebView, url: String) {
                     webReady = true
                     flushIntents()
+                    pendingPickedPath?.let { data ->
+                        pendingPickedPath = null
+                        emit("picked_path", data)
+                    }
                 }
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (!r.isForMainFrame) return false
@@ -784,7 +789,10 @@ class MainActivity : ComponentActivity() {
         "window.OCEvent&&window.OCEvent(" + JSONObject.quote(name) + "," + data + ")"
 
     fun emit(name: String, data: JSONObject) {
-        if (!webReady) return
+        if (!webReady) {
+            if (name == "picked_path") pendingPickedPath = JSONObject(data.toString())
+            return
+        }
         if (name == "http" || name == "sse" || name == "exthttp" || name == "ws") {
             try {
                 networkEvents.execute {
