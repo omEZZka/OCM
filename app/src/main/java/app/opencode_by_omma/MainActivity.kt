@@ -1391,18 +1391,16 @@ class MainActivity : ComponentActivity() {
 
         /**
          * WARP вызывается напрямую, без рефлексии и без опоры на аннотации.
-         * Методы WARP объявлены в MainActivity, а не в Bridge: рефлексия по
-         * Bridge::class.java их не находила, поэтому мост считался недоступным.
          */
         private fun warpCall(name: String, args: org.json.JSONArray): Any? = when (name) {
-            "warpStatus" -> this@MainActivity.warpStatus()
-            "warpRefreshGeo" -> { this@MainActivity.warpRefreshGeo(); null }
-            "warpSetConfig" -> { this@MainActivity.warpSetConfig(args.optString(0)); null }
-            "warpRotate" -> { this@MainActivity.warpRotate(args.optString(0)); null }
-            "warpClearBurned" -> this@MainActivity.warpClearBurned()
-            "warpImportWg" -> this@MainActivity.warpImportWg(args.optString(0), args.optString(1))
-            "warpSelectWg" -> this@MainActivity.warpSelectWg(args.optString(0))
-            "warpDeleteWg" -> this@MainActivity.warpDeleteWg(args.optString(0))
+            "warpStatus" -> target.warpStatus()
+            "warpRefreshGeo" -> { target.warpRefreshGeo(); null }
+            "warpSetConfig" -> { target.warpSetConfig(args.optString(0)); null }
+            "warpRotate" -> { target.warpRotate(args.optString(0)); null }
+            "warpClearBurned" -> target.warpClearBurned()
+            "warpImportWg" -> target.warpImportWg(args.optString(0), args.optString(1))
+            "warpSelectWg" -> target.warpSelectWg(args.optString(0))
+            "warpDeleteWg" -> target.warpDeleteWg(args.optString(0))
             else -> null
         }
 
