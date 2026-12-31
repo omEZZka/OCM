@@ -242,16 +242,20 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
         val body = try { JSONObject(raw) } catch (e: Exception) { writeJson(out, 400, error("invalid json: ${e.message}")); return }
         val model = body.optString("model")
         val auth = headers["authorization"] ?: ""
-        val up = resolveUpstream(c, uid, auth, model)
-        if (up == null) {
-            val msg = "no OpenAI-compatible provider found for model '$model'. Add one in Settings -> Models -> Custom API Provider."
-            if (body.optBoolean("stream", true)) writeFailedStream(out, model, msg)
-            else writeJson(out, 502, error(msg))
-            return
-        }
         val streaming = body.optBoolean("stream", true)
         val chatBody = responsesToChat(body)
         stripCacheControl(chatBody)
+        if (!cleanMessages(chatBody)) {
+            writeJson(out, 400, error("all messages are empty after removing blank text"))
+            return
+        }
+        val up = resolveUpstream(c, uid, auth, model)
+        if (up == null) {
+            val msg = "no OpenAI-compatible provider found for model '$model'. Add one in Settings -> Models -> Custom API Provider."
+            if (streaming) writeFailedStream(out, model, msg)
+            else writeJson(out, 502, error(msg))
+            return
+        }
         val req = Request.Builder()
             .url(chatUrl(up.baseURL))
             .post(chatBody.toString().toRequestBody(jsonType))
@@ -357,10 +361,14 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
 
     private fun passthrough(c: Context, uid: String, headers: Map<String, String>, raw: String, out: BufferedOutputStream, path: String, target: String) {
         val parsed: JSONObject? = try { JSONObject(raw) } catch (_: Exception) { null }
-        val outgoing = if (parsed != null) {
+        if (parsed != null) {
             stripCacheControl(parsed)
-            parsed.toString()
-        } else raw
+            if (!cleanMessages(parsed)) {
+                writeJson(out, 400, error("all messages are empty after removing blank text"))
+                return
+            }
+        }
+        val outgoing = if (parsed != null) parsed.toString() else raw
         val auth = headers["authorization"] ?: ""
         val up = resolveUpstream(c, uid, auth, parsed?.optString("model") ?: "")
         if (up == null) { writeJson(out, 502, error("no provider")); return }
@@ -475,6 +483,62 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
                 if (x is JSONObject || x is JSONArray) stripCacheControl(x)
             }
         }
+    }
+
+    /**
+     * Removes empty or whitespace-only text blocks from messages before sending them upstream.
+     * Tool messages are left untouched. Returns false if the messages array ends up empty.
+     */
+    private fun cleanMessages(body: JSONObject): Boolean {
+        val messages = body.optJSONArray("messages") ?: return true
+        val cleaned = JSONArray()
+        for (i in 0 until messages.length()) {
+            val item = messages.opt(i)
+            val msg = item as? JSONObject
+            if (msg == null) {
+                cleaned.put(item)
+                continue
+            }
+            val role = msg.optString("role", "")
+            if (role == "tool") {
+                cleaned.put(msg)
+                continue
+            }
+            val content = msg.opt("content")
+            var isEmpty = false
+            if (content == null || content == JSONObject.NULL) {
+                isEmpty = true
+            } else if (content is String) {
+                if (content.isBlank()) isEmpty = true
+            } else if (content is JSONArray) {
+                val blocks = JSONArray()
+                for (j in 0 until content.length()) {
+                    val block = content.opt(j)
+                    if (block is JSONObject && block.optString("type") == "text" &&
+                        block.optString("text").isBlank()) {
+                        continue
+                    }
+                    blocks.put(block)
+                }
+                if (blocks.length() == 0) {
+                    isEmpty = true
+                } else if (blocks.length() != content.length()) {
+                    msg.put("content", blocks)
+                }
+            }
+            if (!isEmpty) {
+                cleaned.put(msg)
+                continue
+            }
+            val hasToolCalls = (msg.optJSONArray("tool_calls")?.length() ?: 0) > 0 ||
+                (msg.has("function_call") && !msg.isNull("function_call"))
+            if (role == "assistant" && hasToolCalls) {
+                msg.put("content", JSONObject.NULL)
+                cleaned.put(msg)
+            }
+        }
+        body.put("messages", cleaned)
+        return cleaned.length() > 0
     }
 
     private fun responsesToChat(body: JSONObject): JSONObject {
