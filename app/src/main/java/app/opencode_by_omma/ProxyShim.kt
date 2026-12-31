@@ -251,6 +251,7 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
         }
         val streaming = body.optBoolean("stream", true)
         val chatBody = responsesToChat(body)
+        stripCacheControl(chatBody)
         val req = Request.Builder()
             .url(chatUrl(up.baseURL))
             .post(chatBody.toString().toRequestBody(jsonType))
@@ -355,12 +356,16 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
      }
 
     private fun passthrough(c: Context, uid: String, headers: Map<String, String>, raw: String, out: BufferedOutputStream, path: String, target: String) {
-        val body = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+        val parsed: JSONObject? = try { JSONObject(raw) } catch (_: Exception) { null }
+        val outgoing = if (parsed != null) {
+            stripCacheControl(parsed)
+            parsed.toString()
+        } else raw
         val auth = headers["authorization"] ?: ""
-        val up = resolveUpstream(c, uid, auth, body.optString("model"))
+        val up = resolveUpstream(c, uid, auth, parsed?.optString("model") ?: "")
         if (up == null) { writeJson(out, 502, error("no provider")); return }
         val url = if (path.endsWith("/chat/completions")) chatUrl(up.baseURL) else up.baseURL.trimEnd('/') + path
-        val req = Request.Builder().url(url).post(raw.toRequestBody(jsonType))
+        val req = Request.Builder().url(url).post(outgoing.toRequestBody(jsonType))
         var hasAuth = false
         for ((k, v) in headers) {
             if (k == "host" || k == "content-length" || k == "connection" || k == "accept-encoding" ||
@@ -452,6 +457,25 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
     }
 
     // ---- request translation ----
+
+    /** Removes every cache_control marker from an outgoing JSON request body. */
+    private fun stripCacheControl(v: Any?) {
+        when (v) {
+            is JSONObject -> {
+                val keys = ArrayList<String>()
+                val it = v.keys()
+                while (it.hasNext()) keys.add(it.next())
+                for (k in keys) {
+                    if (k == "cache_control") v.remove(k)
+                    else stripCacheControl(v.opt(k))
+                }
+            }
+            is JSONArray -> for (i in 0 until v.length()) {
+                val x = v.opt(i)
+                if (x is JSONObject || x is JSONArray) stripCacheControl(x)
+            }
+        }
+    }
 
     private fun responsesToChat(body: JSONObject): JSONObject {
         val chat = JSONObject()

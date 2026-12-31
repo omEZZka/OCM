@@ -1112,7 +1112,11 @@ For example:
             """.trimIndent()
 
             for (dir in listOf(cfg, home, dotOpencode)) {
-                File(dir, "AGENTS.md").writeText("<!-- ocm:managed:start -->\n$promptText\n<!-- ocm:managed:end -->")
+                val agents = File(dir, "AGENTS.md")
+                // Never replace an existing rules file: it may contain user jailbreaks or custom rules.
+                if (!agents.exists() || agents.readText().isBlank()) {
+                    agents.writeText("<!-- ocm:managed:start -->\n$promptText\n<!-- ocm:managed:end -->")
+                }
             }
 
             val readme = File(home, "README.md")

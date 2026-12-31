@@ -1889,7 +1889,6 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) { emit("update", JSONObject().put("error", e.message ?: "failed")) }
             }
         }
-    }
 
         @JavascriptInterface fun uiHandshake() { uiReady = true; ui.post { flushIntents(); flushShares() } }
         @JavascriptInterface fun hardRestart() {
@@ -2787,6 +2786,7 @@ class MainActivity : ComponentActivity() {
                 else @Suppress("DEPRECATION") v?.vibrate(ms)
             } catch (_: Exception) {}
         }
+    }
 
         // --- clipboard / share / links ---
 

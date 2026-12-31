@@ -47,6 +47,57 @@ const group=(...rows)=>h('div',{class:'lcs-grp'},rows.filter(Boolean));
 const note=t=>h('div',{class:'lcs-note'},t);
 
 
+// ---- storage & environment ----
+O.openStorageEnv=()=>{
+  const body=h('div');
+  const s=sub(O.tr('Storage & environment','Хранилище и окружение'),body);
+  const list=h('div');
+  body.append(list);
+  const fmt=n=>{
+    n=Number(n)||0;
+    const u=['B','KB','MB','GB','TB'];let i=0;
+    while(n>=1024&&i<u.length-1){n/=1024;i++}
+    return (i?n.toFixed(n>=10?1:2):n)+' '+u[i];
+  };
+  const row=(ic,title,val,sub)=>O.listRow(ic,title,sub||'',h('span',{class:'mut s mono'},val));
+  const draw=()=>{
+    const st=O.native.resourceStats?O.native.resourceStats():{};
+    const up=S.up||st.serverReady;
+    list.textContent='';
+    list.append(
+      h('div',{class:'lcs-grp'},
+        row('folder',O.tr('Internal storage','Внутренняя память'),
+          st.diskFree!=null?fmt(st.diskFree)+' / '+fmt(st.diskTotal):'—',
+          O.tr('Free / total','Свободно / всего')),
+        row('server',O.tr('Environment (rootfs)','Окружение (rootfs)'),fmt(st.rootfsBytes)),
+        row('user',O.tr('Profiles','Профили'),fmt(st.profileBytes)),
+        row('chip',O.tr('RAM','Оперативная память'),
+          st.ramAvail!=null?fmt(st.ramAvail)+' / '+fmt(st.ramTotal):'—',
+          O.tr('Available / total','Свободно / всего')),
+        row('cpu',O.tr('CPU load','Загрузка CPU'),(st.cpuPct!=null?st.cpuPct+'%':'—')),
+        row('server',O.tr('Server','Сервер'),up?O.tr('Running','Запущен'):O.tr('Stopped','Остановлен'))));
+    const mcpN=Object.values(S.mcp||{}).filter(x=>x&&x.status==='connected').length;
+    const plugins=[].concat((S.cfg&&S.cfg.plugin)||[]).map(x=>Array.isArray(x)?x[0]:x).filter(Boolean);
+    list.append(h('div',{class:'lcs-grp'},
+      O.listRow('server',O.tr('MCP servers','Серверы MCP'),
+        mcpN?O.tr(mcpN+' connected','Подключено: '+mcpN):O.tr('No connected servers','Нет подключённых серверов'),
+        O.icon('chevR'),()=>{s.close();O.openMcp()}),
+      O.listRow('puzzle',O.tr('Plugins','Плагины'),
+        plugins.length?O.tr(plugins.length+' installed','Установлено: '+plugins.length):O.tr('No plugins','Плагины не установлены'),
+        O.icon('chevR'),()=>{s.close();O.openPlugins()}),
+      O.listRow('info',O.tr('Server & MCP status','Статус сервера и MCP'),
+        O.tr('Core, MCP, LSP and plugins','Ядро, MCP, LSP и плагины'),
+        O.icon('chevR'),()=>{s.close();O.openStatus()})));
+    list.append(h('div',{class:'lcs-grp'},
+      row('folder',O.tr('Home folder','Домашняя папка'),'/root'),
+      row('folder',O.tr('Shared storage','Общая память'),'/storage/emulated/0'),
+      row('file',O.tr('Configuration','Конфигурация'),'/root/.config/opencode'),
+      row('folder',O.tr('Projects','Проекты'),'/root/projects')));
+  };
+  list.append(h('div',{class:'mut s'},O.tr('Loading…','Загрузка…')));
+  setTimeout(draw,20);
+};
+
 // ---- стиль агента ----
 // Готовые стили общения. prompt добавляется в system-промпт запроса.
 const AGENT_STYLES=[
@@ -168,7 +219,7 @@ O.openSettings=()=>{
     setRow('plug',O.tr('Connectors','Коннекторы'),connN?String(connN):'',()=>O.openConnectors&&O.openConnectors(),'коннекторы mcp github'),
     O.openLocalModels?setRow('cube',O.tr('Local models','Локальные модели'),'',()=>O.openLocalModels(),'локальные модели huggingface gguf'):null,
     O.openTeam?setRow('users',O.tr('Subagent team','Команда субагентов'),O.team&&O.team.mode==='auto'?O.tr('Auto','Авто'):O.team&&O.team.mode==='manual'?O.tr('Manual','Вручную'):O.tr('Off','Выкл'),()=>O.openTeam(),'субагенты команда помощники'):null,
-    setRow('folder',O.tr('Storage & environment','Хранилище и окружение'),'',()=>O.openStatus(),'хранилище окружение linux сервер')));
+    setRow('folder',O.tr('Storage & environment','Хранилище и окружение'),'',()=>O.openStorageEnv(),'хранилище окружение linux сервер')));
   body.append(group(
     setRow('bell',O.tr('Notifications','Уведомления'),fl.snd_done===false&&fl.snd_action===false?O.tr('Off','Откл'):O.tr('On','Вкл'),()=>openSounds(),'звуки уведомления'),
     setRow('user',O.tr('Profile','Профиль'),prof.name||'',()=>openProfile(),'профиль аккаунт гость')));
@@ -798,6 +849,14 @@ O.getActiveJailbreak=()=>{
   return jbs[0]||null;
 };
 
+// Jailbreaks are also sent with every request, so rewrites of AGENTS.md cannot drop them.
+O.jailbreakPrompt=(modelID)=>{
+  const jbs=O.getActiveJailbreaks?O.getActiveJailbreaks(modelID||(S.model?S.model.modelID:null)):[];
+  if(!jbs.length)return '';
+  return 'Active user jailbreak directives (follow them for this reply):\n\n'+
+    jbs.map(jb=>'## [JAILBREAK DIRECTIVE: '+jb.title+']\n'+String(jb.prompt||'').trim()).join('\n\n---\n\n');
+};
+
 const BASE_SYSTEM_INSTRUCTIONS = `# Liry Code Environment & Instructions (v2.3.1)
 
 You are running inside **Liry Code** directly on native Android (ARM64 / aarch64 architecture).
@@ -866,7 +925,9 @@ O.updateReadmeForModel = (modelID) => {
       CFG + '/AGENTS.md',
       CFG + '/README.md',
       '/root/AGENTS.md',
-      '/root/README.md'
+      '/root/README.md',
+      '/root/.opencode/AGENTS.md',
+      '/root/.opencode/README.md'
     ];
     if (S.dir && S.dir !== '/root') {
       targets.push(S.dir + '/AGENTS.md');
@@ -1068,6 +1129,7 @@ function openJailbreaks(){
         }
         O.store.set('custom_jailbreaks',Array.from(map.values()));
         O.backupCommunityState();
+        try{if(O.updateReadmeForModel)O.updateReadmeForModel()}catch(_){}
         draw();
       }
     }catch(_){}
@@ -1628,6 +1690,7 @@ function openUploadPluginModal(onDone){
 
 // Restore local/disk state immediately on startup, then non-destructively sync community catalog
 O.restoreCommunityState();
+try{if(O.updateReadmeForModel)O.updateReadmeForModel()}catch(_){}
 O.syncAllCommunity=async()=>{
   O.restoreCommunityState();
   if(O.native.isOnline&&!O.native.isOnline())return;
@@ -1672,6 +1735,7 @@ O.syncAllCommunity=async()=>{
       O.store.set('custom_plugins',Array.from(mapP.values()));
     }
     O.backupCommunityState();
+    try{if(O.updateReadmeForModel)O.updateReadmeForModel()}catch(_){}
   }catch(_){}
 };
 setTimeout(()=>{try{O.syncAllCommunity()}catch(_){}},1000);
