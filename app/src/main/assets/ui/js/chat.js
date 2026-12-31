@@ -5,6 +5,7 @@ const onDevice=()=>S.model&&S.model.providerID==='liry-device';
 const nickPrompt=()=>{const n=O.nick?O.nick():'';return n?'The user\'s name is '+JSON.stringify(n)+'. Address them by this name naturally, especially in greetings and when you finish a task; do not repeat it in every sentence.':''};
 const sendAgent=()=>O.voiceChatActive&&S.agent==='build'&&!onDevice()&&S.agents.some(a=>a.name==='liry-voice')?'liry-voice':onDevice()&&S.agent==='build'&&S.agents.some(a=>a.name==='liry-local')?'liry-local':S.agent;
 const selfCheck=()=>!O.voiceChatActive&&O.store.get('selfCheck',true)&&S.agent==='build'?'Self-check is on: after finishing a task that changed files, test the result yourself, fix the bugs you find, then make one round of improvements within the scope of the request before answering.':'';
+const systemText=()=>[nickPrompt(),selfCheck(),O.agentStylePrompt?O.agentStylePrompt():'',O.memoryPrompt?O.memoryPrompt():'',O.teamInstruction?O.teamInstruction():'',onDevice()?'':(O.chatSystem?O.chatSystem()+' ':'')+'You are Liry, the coding assistant in Liry Code for Android. Use the user’s language. When asked for app controls, offer a button such as <button data-action="settings">Настройки</button>. Allowed navigation: settings, appearance, models, local_models, voices, files, term. Only claim navigation after user interaction. For independent tasks you may delegate to available subagents via the Task tool.',!onDevice()&&O.store.get('localImage',false)?'For explicit image requests, run ~/.liry/models/sd/build/bin/sd-cli -m ~/.liry/models/sd.gguf -p PROMPT --steps 12 -o /root/picture.png with a properly quoted prompt. Show the resulting file as a Markdown image only after verifying it exists.':'',O.voiceChatActive?O.voiceSystem:''].filter(Boolean).join(' ');
 const msgEls=new Map(),partEls=new Map(),open=new Set(),timers=new Map();
 let atts=[],pathAtts=[],mentions=[],stick=true,revKey='',trail=[],lastModelKey='',wdNudges=0,attSeq=0,queuedFollowup=null,followupTimer=0;
 O.rel=p=>{p=String(p||'');return S.dir&&p.startsWith(S.dir+'/')?p.slice(S.dir.length+1):p};
@@ -74,12 +75,18 @@ O.chatInit=root=>{
   modelChip=h('button',{class:'hud-pill model-pill',onclick:()=>O.openModels()},h('span',null,O.tr('Select model','Выбрать модель')),h('span',{class:'model-capabilities','aria-label':'Model capabilities'}),O.icon('chevD'));
   const micBtn=h('button',{class:'hud-icon-btn mic-btn',title:O.tr('Dictate','Диктовка'),onclick:onMic},O.icon('mic'));
   sendBtn=h('button',{id:'send',onclick:onSend},O.icon('send'));
-  const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip);
+  const customChips=h('div',{class:'ui-custom-chips'});
+  const cbarLeft=h('div',{class:'cbar-left'},plusBtn,agentChip,modelChip,customChips);
   const cbarRight=h('div',{class:'cbar-right'},micBtn,sendBtn);
   const cbarRow=h('div',{class:'cbar-row'},cbarLeft,cbarRight);
   comp=h('div',{id:'composer'},popEl,h('div',{class:'cbox'},nokeyEl,attsEl,ta,cbarRow),fileIn);
   const wrap=h('div',{class:'chat-msgs-wrap',style:{position:'relative',flex:1,minHeight:0,display:'flex',flexDirection:'column'}},msgsEl,jumpEl);
   root.append(wrap,revEl,todoEl,statusEl,dockEl,childSessionsEl,comp);
+  if(O.on)O.on('ui_config',()=>{
+    renderCustomChips();
+    const hub=msgsEl&&msgsEl.querySelector('.empty.hub');if(hub){hub.remove();showEmpty()}
+  });
+  renderCustomChips();
   // низ столбика действий пересчитывается при ресайзе панели, клавиатуре и смене высоты композера
   const pin=()=>queueStackPins();
   window.addEventListener('resize',pin);
@@ -298,15 +305,17 @@ function showEmpty(){
   const hello=hr<5?O.tr('Good night','Доброй ночи'):hr<12?O.tr('Good morning','Доброе утро'):hr<18?O.tr('Good afternoon','Добрый день'):O.tr('Good evening','Добрый вечер');
   const pr=O.profile&&O.profile(),name=pr&&pr.name&&!/^(dev|liry)$/i.test(pr.name)?', '+pr.name:'';
   const put=t=>{ta.value=t;onInput();ta.focus();ta.setSelectionRange(t.length,t.length)};
-  const cards=IDEAS.slice(0,4).map((idea,i)=>{
-    const card=h('button',{class:'hub-card',style:{animationDelay:(80+i*60)+'ms'},onclick:()=>put(card._idea[3]+'')});
-    paintIdea(card,idea);return card});
+  const defaults=IDEAS.slice(0,4).map((idea,i)=>({id:'idea_'+i,action:'prompt',icon:idea[0],label:idea[1],sub:idea[2],text:idea[3]}));
+  const ideas=O.uiConfigItems?O.uiConfigItems('home',defaults):defaults;
+  const cards=ideas.map((idea,i)=>h('button',{class:'hub-card',style:{animationDelay:(80+i*60)+'ms'},onclick:()=>{
+    if(idea.action==='prompt')put(idea.text||idea.target||'');else O.uiAction&&O.uiAction(idea);
+  }},h('span',{class:'hub-ic'},O.icon(idea.icon||'zap')),h('b',null,idea.label||idea.title||idea.id),idea.sub?h('span',null,idea.sub):null));
   const hub=h('div',{class:'empty hub'},
     h('div',{class:'hub-hello'},h('div',{class:'hub-title'},hello+name),h('div',{class:'hub-sub'},O.tr('What shall we build?','Что сделаем?'))),
     h('div',{class:'hub-grid'},cards));
   msgsEl.append(hub);
   renderHubChildren(hub);
-  rotateIdeas(cards)}
+  if(!O.uiConfig||!Array.isArray(O.uiConfig().home))rotateIdeas(cards)}
 function renderHubChildren(hub){
   if(!hub||!hub.isConnected)return;
   const old=hub.querySelector('.hub-children');if(old)old.remove();
@@ -353,6 +362,13 @@ function rotateIdeas(cards){
       card.classList.remove('idea-blink');void card.offsetWidth;card.classList.add('idea-blink');
       setTimeout(()=>paintIdea(card,next),420)},i*160)});
   },15000);
+}
+function renderCustomChips(){
+  const box=chatRoot&&chatRoot.querySelector('.ui-custom-chips');if(!box)return;
+  box.textContent='';
+  const items=O.uiConfigItems?O.uiConfigItems('chips',[]):[];
+  items.forEach(item=>box.append(h('button',{class:'hud-pill ui-agent-chip',title:item.title||item.label||item.id,onclick:()=>O.uiAction&&O.uiAction(item)},
+    item.icon?O.icon(item.icon):null,h('span',null,item.label||item.id))));
 }
 const isCompactionMsg=m=>!!(m&&m.info&&(m.info.mode==='compaction'||m.info.summary===true));
 function ensureMsg(m){
@@ -1514,7 +1530,7 @@ if(O.on)O.on('serror',p=>{
   const msg=O.msgs(p.sessionID).idx.get(last.info.id);
   const parts=(msg&&msg.parts||[]).filter(x=>x.type==='text'&&x.text).map(x=>({type:'text',text:x.text}));
   if(!parts.length)return;
-  const job={sid:p.sessionID,body:{messageID:O.mid(),agent:sendAgent(),model:S.model,variant:S.variant||undefined,parts}};
+  const job={sid:p.sessionID,body:{messageID:O.mid(),agent:sendAgent(),model:S.model,variant:S.variant||undefined,system:systemText(),parts}};
   warpRetryJobs.set(p.sessionID,job);
   for(const m of O.visibleMsgs(p.sessionID))if(m.info.role==='assistant'){
     const el=msgEls.get(m.info.id);
@@ -1562,6 +1578,7 @@ async function onSend(opts){
     O.toast(O.tr('This model is offline. Select another one.','Модель недоступна. Выберите другую.'));
     O.openModels();return false;
   }
+  if(S.model.providerID==='hyxem'&&O.hyxemHasKey&&!O.hyxemHasKey()){if(O.hyxemAsk)O.hyxemAsk(S.model.modelID);return false}
   if(!voice&&text.startsWith('!')){const cmd=text.slice(1).trim();
     if(/^opencode(\s+tui)?\s*$/i.test(cmd)){O.toast('Приложение уже является интерфейсом OpenCode. TUI — во вкладке «Терминал» → Shell, агент — во вкладке «Чат»',6000);clear();return}
     clear();try{const sid=await sess();api('POST','/session/'+sid+'/shell',{agent:S.agent,model:S.model,command:cmd},{timeout:3600000}).catch(e=>O.toast(e.message))}catch(e){O.toast(e.message)}return}
@@ -1597,7 +1614,7 @@ async function onSend(opts){
     m.parts=parts.map((p,i)=>Object.assign({id:'prt_local'+i,sessionID:sid,messageID:mid},p));pending=null;bus.emit('msg',sid,m);hidePending();scrollEnd(true);
     if(!onDevice()&&O.contextAutoCompact)await O.contextAutoCompact();
     if(!onDevice()&&O.teamSync&&O.team&&O.team.mode!=='off')await O.teamSync();
-    await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:sendAgent(),model:S.model,variant:(O.voiceChatActive?voiceVariant():S.variant)||undefined,system:[nickPrompt(),selfCheck(),O.memoryPrompt?O.memoryPrompt():'',O.teamInstruction?O.teamInstruction():'',onDevice()?'':(O.chatSystem?O.chatSystem()+' ':'')+'You are Liry, the coding assistant in Liry Code for Android. Use the user’s language. When asked for app controls, offer a button such as <button data-action="settings">Настройки</button>. Allowed navigation: settings, appearance, models, local_models, voices, files, term. Only claim navigation after user interaction. For independent tasks you may delegate to available subagents via the Task tool.',!onDevice()&&O.store.get('localImage',false)?'For explicit image requests, run ~/.liry/models/sd/build/bin/sd-cli -m ~/.liry/models/sd.gguf -p PROMPT --steps 12 -o /root/picture.png with a properly quoted prompt. Show the resulting file as a Markdown image only after verifying it exists.':'',O.voiceChatActive?O.voiceSystem:''].filter(Boolean).join(' '),parts},{timeout:30000});
+    await api('POST','/session/'+sid+'/prompt_async',{messageID:mid,agent:sendAgent(),model:S.model,variant:(O.voiceChatActive?voiceVariant():S.variant)||undefined,system:systemText(),parts},{timeout:30000});
     return true;
   }catch(e){
     pending=null;hidePending();if(!S.sid)renderAll();

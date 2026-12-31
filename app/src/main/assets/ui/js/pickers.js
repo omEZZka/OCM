@@ -219,7 +219,7 @@ O.openModels=()=>{
     items.forEach(x=>{
       const isSel=activeKey===(x.pid+'/'+x.mid);
       const isFree=O.isModelFree(x);
-      const isCust=Boolean(x.isCustom);
+      const isCust=Boolean(x.isCustom)||x.pid==='hyxem';
       const isPromo=!!promo&&x===promo;
       const badgeCls=isPromo?'badge-promo':isCust?'badge-custom':(isFree?'badge-free':'badge-paid');
       const badgeTxt=isPromo?'uncensored':isCust?'API':(isFree?'FREE':O.tr('Paid','Платная'));
@@ -240,6 +240,7 @@ O.openModels=()=>{
 
       const modelKey=x.pid+'/'+x.mid,pins=O.store.get('pinnedModels',[]),isPinned=pins.includes(modelKey);
       const row=h('button',{class:'model-row'+(isSel?' on':'')+(isCust?' model-row-custom':'')+(isPromo?' model-row-promo':''),oncontextmenu:e=>{e.preventDefault();modelActions(x)},onclick:()=>{
+        if(x.pid==='hyxem'&&!O.hyxemHasKey()){s.close();O.hyxemAsk(x.name||x.mid,x.mid);return}
         O.setModel(x.pid,x.mid);
         s.close();
       }},
@@ -388,6 +389,41 @@ O.openModels=()=>{
   bus.on('meta',()=>{if(s.root.isConnected)draw()});
 };
 
+// ---- Hyxem: захардкоженный провайдер, ключ вводит пользователь ----
+O.hyxemAsk=(name,model)=>{
+  const line='Если ты хочешь общаться со мной с помощью модели '+(name||'')+' от hyxem, то тебе нужно получить свой апи ключ в ';
+  const link='https://t.me/HyxemAi';
+  try{
+    const host=document.getElementById('msgs');
+    if(host){
+      const note=h('div',{class:'msg assistant hyxem-note'},
+        h('div',{class:'m-body'},h('div',{class:'p-text'},line,h('a',{href:link,onclick:e=>{e.preventDefault();O.openUrl(link)}},link))),
+        h('div',{class:'m-meta'}));
+      host.append(note);host.scrollTop=host.scrollHeight;
+    }
+  }catch(_){}
+  O.openHyxemKey({model:model||null});
+};
+O.openHyxemKey=({model=null,onSaved=null}={})=>{
+  const inp=h('input',{type:'password',placeholder:'Вставь API-ключ Hyxem',autocapitalize:'off',autocorrect:'off'});
+  const link='https://t.me/HyxemAi';
+  const btn=h('button',{class:'btn pri wide',style:{marginTop:'8px'},onclick:async()=>{
+    const key=inp.value.trim();if(!key)return O.toast('Вставь API-ключ');
+    btn.disabled=true;
+    try{
+      await O.hyxemSaveKey(key);
+      sh.close();
+      if(model)O.setModel('hyxem',model);
+      O.toast(model?'Hyxem подключён: '+model:'Hyxem подключён',1800);
+      onSaved&&onSaved();
+    }catch(e){O.toast(e.message||'Не удалось сохранить ключ',3500)}
+    finally{btn.disabled=false}
+  }},'Сохранить');
+  const sh=O.sheet('Hyxem',h('div',null,
+    h('div',{class:'mut',style:{margin:'0 0 10px',lineHeight:'1.45'}},'Получи API-ключ в ',h('a',{href:link,onclick:e=>{e.preventDefault();O.openUrl(link)}},link),' и вставь его ниже — ключ привяжется к провайдеру hyxem.'),
+    h('div',{class:'field'},h('label',null,'API-ключ'),inp),btn),{hud:true});
+  setTimeout(()=>{try{inp.focus()}catch(_){}},200);
+};
 O.openAllModelsCatalog=()=>O.openModels();
 
 O.openAgents=()=>{const ags=O.primaryAgents().filter(a=>a.name!=='liry-local'&&a.name!=='liry-voice');
@@ -405,11 +441,13 @@ O.openConnect=async()=>{
   const body=h('div',null,h('div',{class:'mut'},'Загрузка...'));const s=O.sheet('Подключить провайдера',body,{full:true});
   let all=[],conn=new Set(),auth={};
   try{const r=await api('GET','/provider');all=(r.all||[]).filter(p=>p.id!=='opencode-go');conn=new Set(r.connected||[]);try{auth=await api('GET','/provider/auth')}catch{}}catch(e){body.textContent=e.message;return}
+  if(!all.some(p=>p.id==='hyxem'))all.push({id:'hyxem',name:'Hyxem'});
+  const isConn=p=>conn.has(p.id)||(p.id==='hyxem'&&O.hyxemHasKey());
   const name=p=>p.id==='opencode'?'Zen':(p.name||p.id);
   const q=search('Поиск провайдеров',()=>draw()),list=h('div');
   const draw=()=>{list.textContent='';const f=q.value.toLowerCase();
-    const sorted=[...all].sort((a,b)=>{const ca=conn.has(a.id)?0:1,cb=conn.has(b.id)?0:1;if(ca!==cb)return ca-cb;const pa=POP.indexOf(a.id),pb=POP.indexOf(b.id);return(pa<0?99:pa)-(pb<0?99:pb)||name(a).localeCompare(name(b))});
-    sorted.filter(p=>!f||(name(p)+p.id).toLowerCase().includes(f)).forEach(p=>list.append(O.listRow('cloud',name(p),p.id==='opencode'?'Бесплатные модели без ключа — добавьте ключ Zen для платных':p.id,conn.has(p.id)?O.icon('check','ok'):null,()=>pick(p))))};
+    const sorted=[...all].sort((a,b)=>{const ca=isConn(a)?0:1,cb=isConn(b)?0:1;if(ca!==cb)return ca-cb;const pa=POP.indexOf(a.id),pb=POP.indexOf(b.id);return(pa<0?99:pa)-(pb<0?99:pb)||name(a).localeCompare(name(b))});
+    sorted.filter(p=>!f||(name(p)+p.id).toLowerCase().includes(f)).forEach(p=>list.append(O.listRow('cloud',name(p),p.id==='opencode'?'Бесплатные модели без ключа — добавьте ключ Zen для платных':p.id==='hyxem'?'Claude, GPT, Gemini, DeepSeek — API-ключ в https://t.me/HyxemAi':p.id,isConn(p)?O.icon('check','ok'):null,()=>p.id==='hyxem'?O.openHyxemKey({onSaved:after}):pick(p))))};
   body.textContent='';
   body.append(h('button',{class:'btn wide',style:{margin:'8px 0'},onclick:()=>O.openCustomProvider(s)},O.icon('cpu'),'Свой провайдер / Прозвон моделей'));
   body.append(q,list);draw();

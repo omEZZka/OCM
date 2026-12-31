@@ -130,3 +130,8 @@ html[data-theme=light] {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,.35) 8px, #000 28px);
   mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,.35) 8px, #000 28px);
 }
+
+/* agent UI patches: extra composer chips */
+.ui-custom-chips{display:contents}
+.cbar-row .ui-agent-chip{order:3;flex:0 0 auto}
+.ui-top-chip{display:inline-flex;align-items:center;gap:4px}

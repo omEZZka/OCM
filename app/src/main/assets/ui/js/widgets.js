@@ -250,10 +250,27 @@ O.getBuiltinWidgets=function(){
   ];
 };
 
+O.uiWidgets=function(){
+  const defaults=O.getBuiltinWidgets().map(w=>({id:w.id,title:w.title,icon:w.icon,body:w.body}));
+  const patch=O.uiConfigItems?O.uiConfigItems('widgets',defaults):defaults;
+  const out=[];
+  patch.forEach(item=>{
+    const i=defaults.findIndex(w=>w.id===item.id);
+    if(item.hidden)return;
+    if(i>=0){out.push(Object.assign({},defaults[i],item));return}
+    const body=h('div',{class:'ocm-w-card'},
+      h('div',{class:'ocm-w-top'},h('span',{class:'ocm-w-title'},item.title||item.label||item.id)),
+      item.text?h('div',{class:'ocm-w-val'},item.text):null,
+      h('button',{class:'ocm-w-btn',onclick:()=>O.uiAction&&O.uiAction(item)},item.label||item.title||item.id));
+    out.push(Object.assign({},item,{body}));
+  });
+  return out;
+};
+
 // Clean Widgets Modal
 O.openWidgetsModal=function(){
   const wrap=h('div',{class:'ocm-w-list'});
-  O.getBuiltinWidgets().forEach(w=>wrap.append(w.body.cloneNode(true)));
+  O.uiWidgets().forEach(w=>w.body&&wrap.append(w.body));
   wrap.append(h('button',{class:'btn wide',style:{marginTop:'8px'},onclick:()=>{s.close();O.openCustomWidgetCreator()}},
     O.icon('plus'),O.tr('Custom HTML widget','Свой HTML-виджет')));
   const s=O.sheet(O.tr('Widgets','Виджеты'),wrap,{full:false});

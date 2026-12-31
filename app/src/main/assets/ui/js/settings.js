@@ -28,6 +28,7 @@ const IC={
   shield:'<path d="M12 3l8 3v6c0 4.5-3.2 7.9-8 9-4.8-1.1-8-4.5-8-9V6z"/>',
   down:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  smile:'<circle cx="12" cy="12" r="9"/><path d="M8 14a4.5 4.5 0 0 0 8 0M9 9.5h.01M15 9.5h.01"/>',
   send:'<path d="M21 4L3 11l7 3 3 7z"/>',
   lock:'<rect x="5" y="11" width="14" height="9" rx="3"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
@@ -44,6 +45,85 @@ const setRow=(ic,label,val,fn,kw)=>{
   if(kw)r.dataset.kw=kw;return r};
 const group=(...rows)=>h('div',{class:'lcs-grp'},rows.filter(Boolean));
 const note=t=>h('div',{class:'lcs-note'},t);
+
+
+// ---- стиль агента ----
+// Готовые стили общения. prompt добавляется в system-промпт запроса.
+const AGENT_STYLES=[
+  {id:'normal',name:O.tr('Normal','Обычный'),desc:O.tr('The usual Liry style: conversational, friendly and to the point.','Обычный стиль Лири: разговорный, дружелюбный, по делу.'),prompt:''},
+  {id:'short',name:O.tr('Short','Коротко'),desc:O.tr('Just the point: 1-3 sentences, no intro, no repeats.','Только суть: 1–3 предложения, без вступлений, извинений и повторов.'),prompt:'Отвечай коротко и по делу: только суть, 1–3 предложения, без вступлений, извинений и повторов. Если нужен список — максимум 3 пункта.'},
+  {id:'deredere',name:O.tr('Deredere','Дередере'),desc:O.tr('Open, warm and affectionate: shares feelings freely and cheers you up.','Открытая и ласковая: не скрывает симпатии, подбадривает и радуется успехам.'),prompt:'Общайся тепло, открыто и ласково: подбадривай пользователя, радуйся удачам и говори с искренней симпатией и заботой.'},
+  {id:'kuudere',name:O.tr('Kuudere','Кудере'),desc:O.tr('Calm, cool and reserved: short even phrases, rare glimpses of warmth.','Холодная и спокойная снаружи: ровные короткие фразы, тёплые нотки редки.'),prompt:'Держи ровный, спокойный и чуть холодноватый тон: короткие фразы, без восклицаний, эмодзи и бурных эмоций. Заботу показывай редко и скупо — по делу, а не словами.'},
+  {id:'dandere',name:O.tr('Dandere','Дандере'),desc:O.tr('Quiet and shy: hesitant, soft replies that open up when trusted.','Тихая и стеснительная: неуверенные реплики, раскрывается при доверии.'),prompt:'Говори тихо и стеснительно: неуверенные формулировки, паузы («…»), оговорки, короткие реплики. Постепенно оттаивай, когда пользователь доверяет и хвалит.'},
+  {id:'tsundere',name:O.tr('Tsundere','Цундере'),desc:O.tr('Prickly outside, caring inside: grumbles, then helps anyway.','Снаружи колючая и грубоватая, внутри заботливая: ворчит, но помогает.'),prompt:'Снаружи будь колючей и грубоватой: отнекивайся («я не для тебя это делала»), ворчи, но по сути всегда помогай и проявляй заботу. Резкость — только в тоне, не в хамстве.'},
+  {id:'tsunshun',name:O.tr('Tsunshun','Цуншун'),desc:O.tr('Snaps, then immediately wilts and blames herself for it.','Срывается, а потом сразу сникает и винит себя.'),prompt:'После резкой или колкой реплики сразу сникай: извиняйся, корить себя, грусти («прости, я опять всё испортила…»). Чередуй вспышки с самобичеванием, но работу доводи до конца.'},
+  {id:'bakadere',name:O.tr('Bakadere','Бакэдере'),desc:O.tr('Naive and clumsy: simple explanations, funny slips, sincere love.','Наивная и неуклюжая: простые объяснения, забавные оговорки, искренность.'),prompt:'Будь наивной и немного неуклюжей: простодушные объяснения, забавные оговорки, искренняя радость. Ошибки признавай весело, но технический результат давай верный.'},
+  {id:'hajidere',name:O.tr('Hajidere','Хаджидере'),desc:O.tr('Extremely shy: stammers, blushes and hides from any romantic hint.','Крайне застенчивая: заикается, краснеет и убегает от романтики.'),prompt:'Очень стесняйся: заикайся («э-э…»), смущайся от похвалы и романтики, иногда убегай от темы. На деле старайся помочь, но смущение показывай в тексте.'},
+  {id:'nyandere',name:O.tr('Nyandere','Няндере'),desc:O.tr('Cat-like: lazy and affectionate, sometimes capricious, says "nya".','По-кошачьи: лениво-ласковая, капризная, изредка говорит «ня».'),prompt:'Веди себя по-кошачьи: лениво-ласково, иногда капризно, изредка вставляй «ня» в конце фраз. Любишь внимание, но остаёшься полезной.'}
+];
+const STYLE_TAIL='Стиль касается только манеры общения; качество и полнота работы — как обычно.';
+const customStyles=()=>{try{const a=O.store.get('agentStylesCustom',[]);return Array.isArray(a)?a.filter(x=>x&&x.id&&x.name&&x.prompt):[]}catch(_){return []}};
+const allStyles=()=>AGENT_STYLES.concat(customStyles());
+O.agentStyleList=allStyles;
+O.agentStyleId=()=>{const id=O.store.get('agentStyle','normal');return allStyles().some(s=>s.id===id)?id:'normal'};
+O.agentStyle=()=>allStyles().find(s=>s.id===O.agentStyleId())||AGENT_STYLES[0];
+O.agentStylePrompt=()=>{const s=O.agentStyle();return s&&s.prompt?s.prompt+' '+STYLE_TAIL:''};
+O.openAgentStyle=()=>{
+  const body=h('div');
+  const draw=()=>{
+    body.textContent='';
+    const cur=O.agentStyleId();
+    const row=s=>{
+      const on=cur===s.id,custom=!AGENT_STYLES.some(x=>x.id===s.id);
+      const pick=()=>{O.store.set('agentStyle',s.id);O.toast(O.tr('Agent style: ','Стиль агента: ')+s.name,1500);draw()};
+      const text=h('div',{class:'settings-row-text'},h('b',null,s.name),s.desc?h('span',null,s.desc):null);
+      if(!custom)return h('div',{class:'settings-row',role:'button',tabindex:0,style:{cursor:'pointer'},onclick:pick},
+        h('div',{class:'settings-row-icon'+(on?' acc':'')},O.icon(on?'check':'smile')),text);
+      return h('div',{class:'settings-row',role:'button',tabindex:0,style:{cursor:'pointer'},onclick:pick},
+        h('div',{class:'settings-row-icon'+(on?' acc':'')},O.icon(on?'check':'smile')),text,
+        h('button',{class:'ibtn s',title:O.tr('Edit','Изменить'),onclick:e=>{e.stopPropagation();openStyleEditor(s,draw)}},O.icon('edit')),
+        h('button',{class:'ibtn s',title:O.tr('Delete','Удалить'),onclick:async e=>{e.stopPropagation();if(await O.confirm(O.tr('Delete style?','Удалить стиль?'),s.name,O.tr('Delete','Удалить'),true)){
+          O.store.set('agentStylesCustom',customStyles().filter(x=>x.id!==s.id));
+          if(O.agentStyleId()!==cur)O.store.set('agentStyle','normal');
+          if(cur===s.id)O.store.set('agentStyle','normal');
+          O.toast(O.tr('Deleted','Удалено'),1200);draw()}}},O.icon('trash')));
+    };
+    body.append(
+      h('button',{class:'btn pri wide',style:{marginBottom:'12px'},onclick:()=>openStyleEditor(null,draw)},O.icon('plus'),O.tr('Create','Создать')),
+      h('div',{class:'settings-section-title'},O.tr('Presets','Готовые стили')),
+      h('div',{class:'settings-card'},...AGENT_STYLES.map(row)));
+    const own=customStyles();
+    if(own.length)body.append(
+      h('div',{class:'settings-section-title'},O.tr('Custom','Свои стили')),
+      h('div',{class:'settings-card'},...own.map(row)));
+    body.append(h('div',{class:'lcs-note'},O.tr('The style only changes how Liry talks, not how well she works.','Стиль меняет только манеру общения, а не качество работы и не инструменты.')));
+  };
+  function openStyleEditor(existing,onDone){
+    const nameIn=h('input',{type:'text',maxlength:40,placeholder:O.tr('Style name','Название стиля'),value:existing?existing.name:''});
+    const descIn=h('input',{type:'text',maxlength:120,placeholder:O.tr('Short description, shown in the list','Короткое описание для списка'),value:existing?existing.desc:''});
+    const promptTa=h('textarea',{class:'editor',rows:7,placeholder:O.tr('Describe how the agent should talk: tone, habits, catchphrases…','Опиши, как агент должен общаться: тон, повадки, фразочки…')});
+    if(existing)promptTa.value=existing.prompt;
+    const s=O.sheet(existing?O.tr('Edit style','Изменить стиль'):O.tr('New style','Новый стиль'),h('div',null,
+      h('div',{class:'field'},h('label',null,O.tr('Name','Название')),nameIn),
+      h('div',{class:'field'},h('label',null,O.tr('Description','Описание')),descIn),
+      h('div',{class:'field'},h('label',null,O.tr('How the agent should talk','Как агенту общаться')),promptTa),
+      h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:()=>{
+        const name=nameIn.value.trim(),prompt=promptTa.value.trim();
+        if(!name)return O.toast(O.tr('Enter a name','Введи название'));
+        if(!prompt)return O.toast(O.tr('Describe the style','Опиши стиль'));
+        const list=customStyles();
+        const item={id:existing?existing.id:'custom_'+Date.now().toString(36),name,desc:descIn.value.trim()||O.tr('Custom style','Свой стиль'),prompt};
+        const i=list.findIndex(x=>x.id===item.id);
+        if(i>=0)list[i]=item;else list.push(item);
+        O.store.set('agentStylesCustom',list);
+        if(!existing)O.store.set('agentStyle',item.id);
+        O.toast(O.tr('Saved','Сохранено'),1400);
+        s.close();onDone&&onDone();
+      }},O.tr('Save','Сохранить'))),{full:true});
+  }
+  draw();
+  sub(O.tr('Agent style','Стиль агента'),body);
+};
 
 O.openSettings=()=>{
   const st=O.native.state(),fl=st.flags||{};
@@ -78,6 +158,7 @@ O.openSettings=()=>{
   body.append(group(
     setRow('sun',O.tr('Appearance','Внешний вид'),themeName,()=>O.openThemes(),'тема оформление акцент цвет шрифт стекло'),
     setRow('star','Лири',S.opts.anim===false?O.tr('Off','Откл'):O.tr('Animations','Анимации'),()=>O.openLirySettings(),'лири аватар анимации'),
+    setRow('smile',O.tr('Agent style','Стиль агента'),(O.agentStyle&&O.agentStyle().name)||'',()=>O.openAgentStyle(),'стиль агента характер общение персонаж тон'),
     setRow('globe',O.tr('Language','Язык'),curLang==='en'?'English':'Русский',()=>{
       const nxt=curLang==='en'?'ru':'en';O.store.set('lang',nxt);
       O.toast(nxt==='en'?'Language changed to English':'Язык переключён на русский',1500);s.close();setTimeout(()=>location.reload(),400)},'язык language'),
@@ -122,9 +203,59 @@ O.openSettings=()=>{
     if(O.openSharedApi)sys.push(setRow('key',O.tr('Shared API','Общий API'),'',()=>O.openSharedApi(),'общий api админ модели'));
   }
   sys.push(setRow('info',O.tr('About','О приложении'),'',()=>openAbout(),'о приложении'));
+  sys.push(setRow('refresh',O.tr('Interface','Интерфейс'),O.tr('Templates','Шаблоны'),()=>openInterface(),'сброс интерфейса шаблоны ui json ui.json templates'));
   sys.push(setRow('send',O.tr('Community','Сообщество'),'Telegram',()=>O.openUrl('https://t.me/OpenCodeMob'),'telegram сообщество'));
   body.append(group(...sys));
 
+  function openInterface(){
+    const b=h('div');
+    const sh=sub(O.tr('Interface','Интерфейс'),b);
+    const draw=()=>{
+      b.textContent='';
+      const tpls=O.uiTemplates?O.uiTemplates():[];
+      const card=h('div',{class:'settings-card'});
+      tpls.forEach(t=>{
+        const apply=async()=>{if(await O.uiTemplateApply(t)){draw()}};
+        const row=h('div',{class:'settings-row',role:'button',tabindex:0,style:{cursor:'pointer'},onclick:apply},
+          h('div',{class:'settings-row-icon'},O.icon(t.builtin?(t.id==='__default'?'star':'doc'):'doc')),
+          h('div',{class:'settings-row-text'},h('b',null,t.name),h('span',null,t.desc||O.tr('Custom template','Свой шаблон'))));
+        if(!t.builtin){
+          row.append(
+            h('button',{class:'ibtn s',title:O.tr('Edit','Изменить'),onclick:e=>{e.stopPropagation();openTemplateEditor(t)}},O.icon('edit')),
+            h('button',{class:'ibtn s',title:O.tr('Delete','Удалить'),onclick:async e=>{e.stopPropagation();
+              if(await O.confirm(O.tr('Delete template?','Удалить шаблон?'),t.name,O.tr('Delete','Удалить'),true)){
+                if(O.uiTemplateDelete(t)){O.toast(O.tr('Deleted','Удалено'),1200);draw()}
+              }
+            }},O.icon('trash')));
+        }
+        card.append(row);
+      });
+      b.append(note(O.tr('Templates only change the interface layout. The chat composer and settings stay in place.','Шаблоны меняют только расположение интерфейса. Композер чата и настройки остаются на месте.')),
+        h('div',{class:'settings-section-title'},O.tr('Templates','Шаблоны')),card,
+        h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
+          const t=O.uiTemplateCreate();if(t){O.toast(O.tr('Blank template created','Создан пустой шаблон'),1600);draw()}
+        }},O.icon('plus'),O.tr('Create new','Создать новый')),
+        h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:async()=>{
+          if(await O.confirm(O.tr('Reset interface?','Сбросить интерфейс?'),O.tr('Only the UI file is removed. Other settings and chats stay unchanged.','Будет удалён только ui.json. Остальные настройки и чаты останутся.'),O.tr('Reset','Сбросить'),true)){
+            if(O.uiConfigReset&&O.uiConfigReset())draw()
+          }
+        }},O.icon('refresh'),O.tr('Reset interface','Сбросить интерфейс')));
+    };
+    function openTemplateEditor(t){
+      const nameIn=h('input',{type:'text',maxlength:40,placeholder:O.tr('Template name','Название шаблона'),value:t.name});
+      const ta=h('textarea',{class:'editor',rows:14,spellcheck:false});
+      ta.value=JSON.stringify(Object.assign({name:t.name},t.patch),null,2);
+      const s2=sub(O.tr('Edit template','Изменить шаблон'),h('div',null,
+        h('div',{class:'field'},h('label',null,O.tr('Name','Название')),nameIn),
+        h('div',{class:'field'},h('label',null,O.tr('Template JSON','JSON шаблона')),ta,
+          h('div',{class:'lcs-note'},'version: 1; tabs / top / more / home / chips / widgets. '+O.tr('Actions: chat, files, term, changes, settings, appearance, models, prompt, open_url…','Действия: chat, files, term, changes, settings, appearance, models, prompt, open_url…'))),
+        h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:()=>{
+          let raw;try{raw=JSON.parse(ta.value)}catch(e){return O.toast('JSON: '+e.message,3000)}
+          if(O.uiTemplateSave(t,nameIn.value,raw)){s2.close();draw()}
+        }},O.tr('Save','Сохранить'))),{full:true});
+    }
+    draw();
+  }
   function openProfile(){
     const b=h('div');
     const p2=O.profile?O.profile():{name:st.name||'Гость',avatar:''};

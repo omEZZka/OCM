@@ -6,12 +6,18 @@ const wide=()=>innerWidth>=820;
 O.tr=(en,ru)=>(O.store.get('lang','ru')==='en'?en:ru);
 
 // Основная навигация по рабочим панелям.
-const NAV=[
-  ['chat','chat',()=>O.tr('Chat','Чат')],
-  ['files','folder',()=>O.tr('Files','Файлы')],
-  ['term','terminal',()=>O.tr('Terminal','Терминал')],
-  ['changes','branch',()=>O.tr('Changes','Изменения')]
+const DEFAULT_NAV=[
+  {id:'chat',action:'chat',icon:'chat',label:()=>O.tr('Chat','Чат')},
+  {id:'files',action:'files',icon:'folder',label:()=>O.tr('Files','Файлы')},
+  {id:'term',action:'term',icon:'terminal',label:()=>O.tr('Terminal','Терминал')},
+  {id:'changes',action:'changes',icon:'branch',label:()=>O.tr('Changes','Изменения')}
 ];
+const navItems=()=>{
+  const base=DEFAULT_NAV.map(x=>Object.assign({},x,{label:x.label()}));
+  const items=O.uiConfigItems?O.uiConfigItems('tabs',base):base;
+  if(!items.some(x=>x.id==='chat'))items.unshift(Object.assign({},base[0],{order:-1}));
+  return items;
+};
 
 function build(){
   if(built)return;built=true;
@@ -25,7 +31,8 @@ function build(){
   T.status=h('span',{class:'top-status-btn',style:{display:'none'},'aria-hidden':'true'});
   T.voice=h('button',{class:'pill-ibtn session-voice-chip','aria-label':O.tr('Voice mode','Голосовой режим'),title:O.tr('Voice mode','Голосовой режим'),onclick:()=>O.openVoiceChat&&O.openVoiceChat()},O.icon('wave'));
   T.more=h('button',{class:'pill-ibtn','aria-label':O.tr('More','Ещё'),title:O.tr('More','Ещё'),onclick:openMore},O.icon('dots'));
-  const topRight=h('div',{class:'top-right-wrap'},h('div',{class:'top-right-pill'},T.more),h('div',{class:'top-session-chips'},T.tokens,T.voice));
+  T.topChips=h('div',{class:'top-session-chips'});
+  const topRight=h('div',{class:'top-right-wrap'},h('div',{class:'top-right-pill'},T.more),T.topChips);
   const top=h('div',{id:'top',class:'liry-top'},topLeft,h('div',{class:'liry-slot','aria-hidden':'true'}),topRight);
 
   T.banner=h('div',{id:'banner',class:'hide'});
@@ -47,11 +54,7 @@ function build(){
   B.tabs={};
   const glassTabs=h('div',{class:'glass-tabs'});
   O.mountTabs(glassTabs);
-  NAV.forEach(([id,ic,label])=>{
-    const b=h('button',{class:'glass-tab','aria-label':label(),title:label(),onclick:()=>openTab(id)},
-      O.tabIcon(id),h('span',{class:'tab-dot'}),h('span',{class:'tab-badge'}));
-    B.tabs[id]=b;glassTabs.append(b);
-  });
+  renderNav(glassTabs);
   const bottomBar=h('div',{id:'bottom-bar'},glassTabs);
 
   // Живой фон: серая матовая масса в правом нижнем углу, видна только пока агент работает (html[data-busy=1])
@@ -64,6 +67,8 @@ function build(){
   O.changesInit(SP.changes);
   O.openFileManager=O.openFileManager||(dir=>{O.setTab('files');if(dir&&dir!==S.dir)O.setDir(dir);if(O.toast)O.toast(O.tr('Downloads: ','Загрузки: ')+(dir||'/sdcard/Download'),2600)});
   installNavigationGestures(app);
+  renderTopChips();
+  if(O.on)O.on('ui_config',()=>{renderNav(glassTabs);renderTopChips();renderMore();layout()});
 
   addEventListener('resize',O.debounce(layout,100));
   ['open','session','sessions','status','msg','vcs','dir','meta','diff'].forEach(e=>bus.on(e,O.debounce(updateTop,40)));
@@ -75,7 +80,7 @@ function build(){
 
 function installNavigationGestures(app){
   if(app._navGestures)return; app._navGestures=true;
-  const tabs=['chat','files','term','changes'];
+  const tabs=()=>navItems().filter(x=>['chat','files','term','changes'].includes(x.action||x.id)).map(x=>x.action||x.id);
   let sx=0,sy=0,st=0,tracking=false;
   const ignored=e=>e.target.closest('input,textarea,button,a,[contenteditable="true"],.sheet,.sh-root,.graph-board,.xterm,.tool-stack');
   let startTarget=null;
@@ -90,8 +95,9 @@ function installNavigationGestures(app){
     const dx=t.clientX-sx,dy=t.clientY-sy,dt=Date.now()-st;
     if(dt>850||Math.abs(dx)<48||Math.abs(dx)<Math.abs(dy)*1.35)return;
     if(dx>0){O.openSessions();return}
-    const current=O.getTab(),i=tabs.indexOf(current);if(i<0)return;
-    const next=dx<0?tabs[Math.min(tabs.length-1,i+1)]:tabs[Math.max(0,i-1)];
+    const current=O.getTab();
+    const list=tabs(),i=list.indexOf(current);if(i<0)return;
+    const next=dx<0?list[Math.min(list.length-1,i+1)]:list[Math.max(0,i-1)];
     if(next&&next!==current){O.playSfx&&O.playSfx('tab');O.setTab(next)}
   },{passive:true});
 }
@@ -103,8 +109,37 @@ function openTab(id){
   O.setTab(id);
 }
 
-function openMore(){
-  O.playSfx('tab');
+function renderNav(bar){
+  if(!bar)return;
+  bar.querySelectorAll('.glass-tab').forEach(x=>x.remove());B.tabs={};
+  navItems().filter(item=>item.id==='chat'||item.hidden!==true).forEach(item=>{
+    const action=item.action||item.id,label=item.label||item.id,ic=item.icon||item.id;
+    const b=h('button',{class:'glass-tab','aria-label':label,title:label,onclick:()=>{
+      if(['chat','files','term','changes'].includes(action))openTab(action);
+      else if(O.uiAction)O.uiAction(item);
+    }},O.tabIcon(ic),h('span',{class:'tab-dot'}),h('span',{class:'tab-badge'}));
+    b.dataset.navId=item.id;B.tabs[item.id]=b;bar.append(b);
+  });
+}
+
+function renderTopChips(){
+  if(!T.topChips)return;
+  const base=[{id:'tokens'},{id:'voice'}];
+  const items=O.uiConfigItems?O.uiConfigItems('top',base):base;
+  T.tokens=null;T.voice=null;
+  T.topChips.textContent='';
+  items.forEach(item=>{
+    if(item.id==='tokens'&&!item.action&&!item.hidden){T.tokens=h('button',{class:'session-token-chip',title:O.tr('Session tokens','Токены сессии'),onclick:()=>O.openTokensModal()});T.topChips.append(T.tokens);return}
+    if(item.id==='voice'&&!item.action&&!item.hidden){T.voice=h('button',{class:'pill-ibtn session-voice-chip','aria-label':O.tr('Voice mode','Голосовой режим'),title:O.tr('Voice mode','Голосовой режим'),onclick:()=>O.openVoiceChat&&O.openVoiceChat()},O.icon('wave'));T.topChips.append(T.voice);return}
+    if(!item.action)return;
+    T.topChips.append(h('button',{class:'session-token-chip ui-top-chip',title:item.title||item.label||item.id,onclick:()=>O.uiAction&&O.uiAction(item)},
+      item.icon?O.icon(item.icon):null,h('span',null,item.label||item.title||item.id)));
+  });
+  updateTop();
+}
+
+let moreItems=[];
+function renderMore(){
   const items=[];
   items.push({icon:'server',label:O.tr('Server & MCP status','Статус сервера и MCP'),sub:O.tr('Core, providers, MCP servers','Ядро, провайдеры, MCP-серверы'),fn:()=>O.openStatus()});
   items.push({icon:'folder',label:O.tr('Projects','Проекты'),sub:O.tr('New project, agent studio','Новый проект, студия агентов'),fn:()=>O.openProjects()});
@@ -121,16 +156,28 @@ function openMore(){
   items.push({icon:'branch',label:O.tr('Changes','Изменения'),sub:O.tr('Session diff and git status','Диффы сессии и статус git'),fn:()=>O.setTab('changes')});
   if(O.openApiProbe)items.push({icon:'wave',label:O.tr('API probe','Прозвон по API'),sub:O.tr('Speed and first token of models','Скорость и первый токен у моделей'),fn:()=>O.openApiProbe()});
   items.push({icon:'sliders',label:O.tr('Settings','Настройки'),fn:()=>O.openSettings()});
-  O.actions(O.tr('More','Ещё'),items);
+  const defaults=items.map((x,i)=>({id:'more_'+i,icon:x.icon,label:x.label,sub:x.sub,action:'__builtin_'+i}));
+  const configured=O.uiConfigItems?O.uiConfigItems('more',defaults):defaults;
+  moreItems=configured.map(x=>{
+    if(String(x.action||'').startsWith('__builtin_')){
+      const fn=items[Number(String(x.action).slice(10))]?.fn;
+      return Object.assign({},x,{_defaultFn:fn,action:null});
+    }
+    return x;
+  });
+}
+function openMore(){
+  O.playSfx('tab');renderMore();
+  O.actions(O.tr('More','Ещё'),moreItems.map(x=>Object.assign({},x,{fn:()=>x.action?O.uiAction&&O.uiAction(x):x._defaultFn&&x._defaultFn()})));
 }
 
 function syncTabs(){
   if(!B.tabs)return;
-  NAV.forEach(([id])=>{
-    const on=(id===tab);
-    const was=B.tabs[id].classList.contains('active');
-    B.tabs[id].classList.toggle('active',on);
-    if(was&&!on){const b=B.tabs[id];b.classList.add('leaving');setTimeout(()=>b.classList.remove('leaving'),420)}
+  navItems().forEach(item=>{
+    const b=B.tabs[item.id];if(!b)return;
+    const on=(item.action||item.id)===tab;
+    const was=b.classList.contains('active');b.classList.toggle('active',on);
+    if(was&&!on){b.classList.add('leaving');setTimeout(()=>b.classList.remove('leaving'),420)}
   });
 }
 
@@ -145,7 +192,6 @@ function layout(){
   SP.changes.classList.toggle('show',sideTab==='changes');
   SB.term.classList.toggle('on',sideTab==='term');
   SB.changes.classList.toggle('on',sideTab==='changes');
-  if(B.tabs)B.tabs.chat.classList.toggle('active',tab==='chat');
   syncTabs();
   if(O.moveLens)O.moveLens();
   if(O.termShown)O.termShown();
@@ -161,6 +207,7 @@ O.setTab=t=>{
   if(t==='files')O.refreshFiles(false);
   if(t==='changes')O.refreshChanges();
 };
+O.refreshNavigation=()=>{if(built){const bar=document.querySelector('.glass-tabs');renderNav(bar);layout()}};
 
 O.calcSessionTokens=sid=>{
   const msgs=O.visibleMsgs(sid||S.sid);
@@ -272,7 +319,7 @@ function updateTop(){
     const badge=B.tabs.chat.querySelector('.tab-badge');
     if(badge)badge.classList.toggle('show',unreadHere);
   }
-  if(T.tokens){const u=O.contextUsage(S.sid),n=u&&u.tot||0;T.tokens.textContent=O.fmtK(n)+' tok';T.tokens.classList.toggle('empty',!n);T.voice.classList.toggle('session-voice-chip',true)}
+  if(T.tokens){const u=O.contextUsage(S.sid),n=u&&u.tot||0;T.tokens.textContent=O.fmtK(n)+' tok';T.tokens.classList.toggle('empty',!n)}if(T.voice)T.voice.classList.toggle('session-voice-chip',true)
 }
 
 // если сервер долго не поднимается или упал с ошибкой, показываем это прямо в чате: журнал и перезапуск
@@ -317,6 +364,7 @@ O.enter=async opt=>{
   if(window.OC?.ttsSelect)OC.ttsSelect(O.store.get("voice","irina"));
   // женский офлайн-голос грузим заранее, чтобы он был готов к первому голосовому ответу
   if(window.OC?.ttsPrepare&&O.store.get("voice","irina")==="irina"&&!O._ttsWarm){O._ttsWarm=1;setTimeout(()=>{try{OC.ttsPrepare()}catch(e){}},5000)}
+  if(O.uiConfigStart)O.uiConfigStart();
   build();
   O.saveOpts();
   S.up=false;

@@ -285,6 +285,52 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!S.up)
 
 // Подписка Go в приложении не продаётся и не показывается; бесплатные модели Zen — провайдер 'opencode'.
 const notGo=p=>p.id!=='opencode-go';
+
+// ---- Hyxem: захардкоженный провайдер рядом с бесплатными моделями Zen ----
+// Ключ не встроен: его вводит пользователь, пока ключа нет — модели не выбираются.
+const HYXEM_BASE_URL='https://api.hyxem.xyz/v1';
+const HYXEM_MODEL_IDS=['deepseek-v4.1-flash-1017','deepseek-v4.1-flash-1214','glm-5.4','qwen4-max','kimi-k3.1-pro','minimax-m4','gpt-6.2-sol','gemini-4-carbon','gemini-4-neon','claude-opus-5.5','gpt-6.3-astra','claude-fable-5.2','claude-opus-5.6'];
+O.HYXEM={id:'hyxem',name:'Hyxem',baseURL:HYXEM_BASE_URL,modelIDs:HYXEM_MODEL_IDS.slice()};
+O.hyxemModels=()=>Object.fromEntries(HYXEM_MODEL_IDS.map(id=>[id,{id,name:id,attachment:true,temperature:true,tool_call:true,cost:{input:0,output:0},limit:{context:128000,output:8192}}]));
+O.hyxemHasKey=()=>{
+  try{
+    const a=O.native&&O.native.readText?O.native.readText('/root/.local/share/opencode/auth.json'):null;
+    if(a&&a.ok&&a.text){const o=JSON.parse(a.text||'{}'),k=o&&o.hyxem&&o.hyxem.key;if(k&&String(k).trim()&&!/^(dummy|sk-local|ollama)$/.test(String(k).trim()))return true}
+  }catch(_){}
+  try{
+    const c=O.readCfgObj&&O.readCfgObj(),prov=c&&c.provider&&c.provider.hyxem,k=prov&&prov.options&&prov.options.apiKey;
+    if(k&&String(k).trim()&&!/^(dummy|sk-local|ollama)$/.test(String(k).trim()))return true;
+  }catch(_){}
+  return false;
+};
+O.hyxemInject=()=>{
+  if(!Array.isArray(S.providers))S.providers=[];
+  let p=S.providers.find(x=>x&&x.id==='hyxem');
+  if(!p){p={id:'hyxem',name:'Hyxem',source:'config',models:{}};S.providers.push(p)}
+  p.name='Hyxem';p.models=p.models||{};
+  for(const [id,m] of Object.entries(O.hyxemModels()))if(!p.models[id])p.models[id]=m;
+};
+O.hyxemProviderDef=(key,shimUrl)=>{
+  const k=String(key||'').trim();
+  const shim=String(shimUrl||'').trim().replace(/\/+$/,'');
+  const local=/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/v1)?$/i.test(shim);
+  const baseURL=local?(/\/v1$/i.test(shim)?shim:shim+'/v1'):HYXEM_BASE_URL;
+  const options={baseURL,apiKey:k};
+  if(baseURL!==HYXEM_BASE_URL)options.upstreamBaseURL=HYXEM_BASE_URL;
+  return {name:'Hyxem',npm:'@ai-sdk/openai-compatible',options,models:O.hyxemModels()};
+};
+O.hyxemSaveKey=async key=>{
+  const k=String(key||'').trim();
+  if(!k)throw new Error('Вставь API-ключ');
+  let shim='';
+  try{shim=window.OC&&OC.shimUrl?OC.shimUrl():''}catch(_){}
+  const def=O.hyxemProviderDef(k,shim);
+  const res=await O.saveProviderConfig('hyxem',def,k);
+  try{await O.loadMeta({preserveSelection:true})}catch(_){}
+  O.hyxemInject();
+  bus.emit('meta');
+  return res;
+};
 // ---- loaders (network first, IndexedDB fallback) ----
 O.loadMeta=async({previewProvider,preserveSelection=false}={})=>{
   if(previewProvider){
@@ -302,6 +348,7 @@ O.loadMeta=async({previewProvider,preserveSelection=false}={})=>{
   const [cp,ag,cm,cf,pr,br]=await Promise.allSettled([api('GET','/config/providers'),api('GET','/agent'),api('GET','/command'),api('GET','/config'),api('GET','/project',null,{dir:false}),api('GET','/vcs')]);
   if(cp.status==='fulfilled'){S.providers=(cp.value.providers||[]).filter(notGo);S.defaults=cp.value.default||{};O.kv.set('providers',cp.value)}
   else{const c=await O.kv.get('providers');if(c){S.providers=(c.providers||[]).filter(notGo);S.defaults=c.default||{}}}
+  O.hyxemInject();
   if(ag.status==='fulfilled'){S.agents=ag.value;O.kv.set('agents',ag.value)}else S.agents=(await O.kv.get('agents'))||[];
   if(cm.status==='fulfilled'){S.commands=cm.value;O.kv.set('commands',cm.value)}else S.commands=(await O.kv.get('commands'))||[];
   if(cf.status==='fulfilled'){S.cfg=cf.value;O.kv.set('cfg',cf.value)}else S.cfg=(await O.kv.get('cfg'))||{};
@@ -438,7 +485,7 @@ O.allModels=()=>{
 };
 O.pickDefaults=()=>{
   const prim=O.primaryAgents();if(!prim.some(a=>a.name===S.agent))S.agent=(prim[0]&&prim[0].name)||'build';
-  const ok=m=>m&&(!O.modelOnline||O.modelOnline({pid:m.providerID,mid:m.modelID}))&&O.modelInfo(m.providerID,m.modelID);
+  const ok=m=>m&&(!O.modelOnline||O.modelOnline({pid:m.providerID,mid:m.modelID}))&&O.modelInfo(m.providerID,m.modelID)&&!(m.providerID==='hyxem'&&!O.hyxemHasKey());
   let m=null;
   if(S.sid){
     const sesSaved=O.store.get('session.model.'+S.sid);
@@ -454,7 +501,8 @@ O.pickDefaults=()=>{
   if(!m){
     // картиночная модель никогда не подставляется сама: только явный выбор пользователя выше
     const isImg=x=>O.imggen&&O.imggen.isImageEntry?O.imggen.isImageEntry(x):/(^|\/)liry-photo$/.test(x.mid||'');
-    const all=O.allModels().filter(x=>(!O.modelOnline||O.modelOnline(x))&&!isImg(x));
+    let all=O.allModels().filter(x=>(!O.modelOnline||O.modelOnline(x))&&!isImg(x));
+    if(!O.hyxemHasKey())all=all.filter(x=>x.pid!=='hyxem');
     const onlyFree=O.store.get('onlyFreeModels',true);
     let d=null;
     if(onlyFree){
@@ -504,7 +552,7 @@ O.openSession=async(sid,fresh)=>{
   S.sid=sid;O.store.set('sid.'+S.dir,sid);
   if(sid)O.markSessionRead(sid);
   if(!sid){bus.emit('open',null);return}
-  const ok=m=>m&&(!O.modelOnline||O.modelOnline({pid:m.providerID,mid:m.modelID}))&&O.modelInfo(m.providerID,m.modelID);
+  const ok=m=>m&&(!O.modelOnline||O.modelOnline({pid:m.providerID,mid:m.modelID}))&&O.modelInfo(m.providerID,m.modelID)&&!(m.providerID==='hyxem'&&!O.hyxemHasKey());
   const sesSaved=O.store.get('session.model.'+sid);
   if(ok(sesSaved)){
     S.model=sesSaved;
