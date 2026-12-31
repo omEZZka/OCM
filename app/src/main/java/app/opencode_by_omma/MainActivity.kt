@@ -39,6 +39,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onPicked(it) }
     private val pathPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { onPathPicked(it) }
+    private val imagePicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { onImagePicked(it) }
     private val microphonePerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { emit("perms", JSONObject()) }
     private val overlayPerm = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { emit("perms", JSONObject()) }
@@ -1050,6 +1052,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Native photo picker: reads the chosen image directly instead of relying on WebView FileReader. */
+    private fun onImagePicked(uri: Uri?) {
+        if (uri == null) return
+        thread {
+            try {
+                val name = queryDisplayName(uri) ?: "image"
+                val mime = contentResolver.getType(uri) ?: when {
+                    name.endsWith(".png", true) -> "image/png"
+                    name.endsWith(".webp", true) -> "image/webp"
+                    name.endsWith(".gif", true) -> "image/gif"
+                    else -> "image/jpeg"
+                }
+                val bytes = contentResolver.openInputStream(uri)?.use { readLimited(it, 8 * 1024 * 1024) }
+                    ?: throw IllegalStateException("Изображение больше 8 МБ")
+                if (bytes.isEmpty()) throw IllegalStateException("Пустой файл")
+                emit("picked_image", JSONObject().put("ok", true).put("name", name).put("mime", mime)
+                    .put("size", bytes.size).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+            } catch (e: Exception) {
+                emit("picked_image", JSONObject().put("ok", false).put("error", e.message ?: "Не удалось открыть изображение"))
+            }
+        }
+    }
+
     // ---------- OpenApp & Web Preview helpers ----------
 
     private fun checkOpenAppTrigger() {
@@ -1744,6 +1769,13 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun pickPath() {
             runOnUiThread { pathPicker.launch(arrayOf("*/*")) }
+        }
+
+        @JavascriptInterface fun pickImage() {
+            runOnUiThread {
+                try { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                catch (_: Exception) { pathPicker.launch(arrayOf("image/*")) }
+            }
         }
 
         // --- clipboard / share / links ---

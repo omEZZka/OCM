@@ -8,6 +8,14 @@ const selfCheck=()=>!O.voiceChatActive&&O.store.get('selfCheck',true)&&S.agent==
 const systemText=()=>[nickPrompt(),selfCheck(),O.agentStylePrompt?O.agentStylePrompt():'',O.memoryPrompt?O.memoryPrompt():'',O.teamInstruction?O.teamInstruction():'',onDevice()?'':(O.chatSystem?O.chatSystem()+' ':'')+'You are Liry, the coding assistant in Liry Code for Android. Use the user’s language. When asked for app controls, offer a button such as <button data-action="settings">Настройки</button>. Allowed navigation: settings, appearance, models, local_models, voices, files, term. Only claim navigation after user interaction. For independent tasks you may delegate to available subagents via the Task tool.',!onDevice()&&O.store.get('localImage',false)?'For explicit image requests, run ~/.liry/models/sd/build/bin/sd-cli -m ~/.liry/models/sd.gguf -p PROMPT --steps 12 -o /root/picture.png with a properly quoted prompt. Show the resulting file as a Markdown image only after verifying it exists.':'',O.voiceChatActive?O.voiceSystem:''].filter(Boolean).join(' ');
 const msgEls=new Map(),partEls=new Map(),open=new Set(),timers=new Map();
 let atts=[],pathAtts=[],mentions=[],stick=true,revKey='',trail=[],lastModelKey='',wdNudges=0,attSeq=0,queuedFollowup=null,followupTimer=0;
+const addImageAttachment=(name,mime,data,size)=>{
+  if(!data)return false;
+  const m=mime||'image/jpeg';
+  const a={type:'file',mime:m,filename:name||'image',url:/^data:/.test(String(data))?String(data):'data:'+m+';base64,'+data};
+  Object.defineProperty(a,'size',{value:size||0});
+  Object.defineProperty(a,'seq',{value:attSeq++});
+  atts.push(a);renderAtts();return true;
+};
 O.rel=p=>{p=String(p||'');return S.dir&&p.startsWith(S.dir+'/')?p.slice(S.dir.length+1):p};
 const cur=()=>S.sessions.find(x=>x.id===S.sid)||O.child(S.sid);
 const modelStr=()=>S.model?S.model.providerID+'/'+S.model.modelID:undefined;
@@ -50,7 +58,7 @@ O.chatInit=root=>{
   let plusMenu=null;
   const closePlus=()=>{if(plusMenu){plusMenu.remove();plusMenu=null;document.removeEventListener('pointerdown',plusOutside,true)}};
   const plusOutside=e=>{if(plusMenu&&!plusMenu.contains(e.target)&&!plusBtn.contains(e.target))closePlus()};
-  const pickFiles=(accept,capture)=>{fileIn.accept=accept;if(capture)fileIn.setAttribute('capture','environment');else fileIn.removeAttribute('capture');fileIn.click()};
+  const pickFiles=(accept,capture)=>{fileIn.accept=accept;if(capture)fileIn.setAttribute('capture','environment');else fileIn.removeAttribute('capture');try{fileIn.value=''}catch(_){}fileIn.click()};
   const plusBtn=h('button',{class:'attach-btn',title:O.tr('Attach a file','Прикрепить файл'),onclick:()=>{
     if(plusMenu){closePlus();return}
     const md=O.chatModes?O.chatModes():{};
@@ -58,7 +66,7 @@ O.chatInit=root=>{
       h('span',{class:'plus-ic'},O.icon(icon)),h('span',{class:'plus-txt'},h('b',null,label),sub?h('i',null,sub):null));
     plusMenu=h('div',{class:'plus-menu',role:'menu'},
       row('camera',O.tr('Camera','Камера'),O.tr('Take a photo','Сделать снимок'),()=>pickFiles('image/*',true)),
-      row('image',O.tr('Photos','Фото'),O.tr('From the gallery','Из галереи'),()=>pickFiles('image/*')),
+      row('image',O.tr('Photos','Фото'),O.tr('From the gallery','Из галереи'),()=>{if(O.native&&O.native.pickImage)O.native.pickImage();else pickFiles('image/*')}),
       row('video',O.tr('Videos','Видео'),O.tr('From the gallery','Из галереи'),()=>pickFiles('video/*')),
       row('doc',O.tr('Files','Файлы'),O.tr('Upload to chat: documents and text','Загрузить в чат: документы и текст'),()=>pickFiles('image/*,application/pdf,text/*')),
       O.native&&O.native.pickPath?row('folder',O.tr('File from phone','Файл с телефона'),O.tr('Adds its path, no upload','Добавляет путь, без загрузки'),()=>O.native.pickPath()):null,
@@ -200,7 +208,19 @@ O.chatInit=root=>{
     setTimeout(()=>{lastAct=Date.now();clearStuck()},6000);
   },5000);
   bus.on('meta',updateChips);bus.on('conn',updateChips);
-  O.on('picked_path',d=>{if(!d)return;if(!d.ok){O.toast(d.error||O.tr('Could not attach file','Не удалось прикрепить файл'),3500);return}O.attachPath(d.path,d.name);O.toast(O.tr('Attached: ','Прикреплено: ')+(d.name||O.basename(d.path)),1800)});
+  O.on('picked_path',async d=>{if(!d)return;if(!d.ok){O.toast(d.error||O.tr('Could not attach file','Не удалось прикрепить файл'),3500);return}
+    const name=d.name||O.basename(d.path);
+    const isImg=/\.(png|jpe?g|webp|gif|bmp|avif|heic)$/i.test(name);
+    if(isImg&&O.native&&O.native.readDataUrl){
+      try{
+        const r=await O.native.readDataUrl(d.path);
+        if(r&&r.ok&&r.data){if(addImageAttachment(name,r.mime||'image/jpeg',r.data,d.size)){O.toast(O.tr('Attached: ','Прикреплено: ')+name,1800);return}}
+        if(r&&!r.ok){O.toast(O.tr('Could not attach image: ','Не удалось прикрепить изображение: ')+(r.err||''),3500);O.attachPath(d.path,name,d.size);return}
+      }catch(e){O.toast(e.message||O.tr('Could not attach image','Не удалось прикрепить изображение'),3500);O.attachPath(d.path,name,d.size);return}
+    }
+    O.attachPath(d.path,name,d.size);O.toast(O.tr('Attached: ','Прикреплено: ')+name,1800)});
+  O.on('picked_image',d=>{if(!d)return;if(!d.ok||!d.data){O.toast((d&&d.error)||O.tr('Could not attach image','Не удалось прикрепить изображение'),3500);return}
+    const name=d.name||'image';if(addImageAttachment(name,d.mime||'image/jpeg',d.data,d.size))O.toast(O.tr('Attached: ','Прикреплено: ')+name,1800)});
   bus.on('serror',p=>{if(p&&(!p.sessionID||p.sessionID===S.sid)){const e=p.error;const t=e&&(e.data&&e.data.message||e.name);if(t&&e.name!=='MessageAbortedError'){
     if(/quota|usage.?limit|rate.?limit|limit\s+reached|insufficient|exceeded|credit|balance|funds|\b429\b/i.test(String(t))){
       const st=S.status[p.sessionID];
@@ -1483,7 +1503,7 @@ O.renderUserText=(el,text)=>{
       attThumb(nm,isImg&&O.resolveMediaUrl?O.resolveMediaUrl(pp):null),
       h('span',{class:'att-txt'},h('b',null,nm),h('i',null,attMeta(nm,null,pp))))})) )};
 O.insertText=t=>{ta.value=t;onInput();ta.focus()};
-function onFiles(){const files=[...fileIn.files];fileIn.value='';for(const f of files){
+function onFiles(){const files=[...fileIn.files];for(const f of files){
   const mi=S.model&&O.modelInfo(S.model.providerID,S.model.modelID);
   if(!(f.type||'').startsWith('text/')&&mi&&mi.attachment===false){O.toast('Эта модель не принимает вложения');continue}
   if(f.size>8e6){O.toast(f.name+' слишком большой (макс. 8 МБ)');continue}

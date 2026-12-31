@@ -136,6 +136,7 @@ O.native={
   state:()=>j(OC.state())||{},
   isOnline:()=>{try{return window.OC&&OC.isOnline?Boolean(OC.isOnline()):navigator.onLine!==false}catch{return navigator.onLine!==false}},
   pickPath:()=>{try{if(window.OC&&OC.pickPath)OC.pickPath()}catch{}},
+  pickImage:()=>{try{if(window.OC&&OC.pickImage)OC.pickImage()}catch{}},
   cacheMedia:(src,filename)=>new Promise(res=>{
     if(!window.OC||typeof OC.cacheMediaImage!=='function'){res({ok:true,url:src,name:filename||'image.png'});return}
     const id='m'+(++seq)+'_'+Date.now().toString(36);
