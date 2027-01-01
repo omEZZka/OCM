@@ -184,7 +184,7 @@ html[data-anim="off"] .w{animation:none;opacity:1;filter:none;transform:none}
 .response-model{font-weight:500;unicode-bidi:isolate}
 .msg.assistant .m-body>.response-metrics{order:2;min-width:0}
 .msg.assistant .m-body>.status-line:has(>.typing){align-self:flex-start;padding-inline:0}
-.top-right-wrap{position:relative;display:flex;flex-direction:column;align-items:flex-end;min-width:0}.top-right-wrap>.top-right-pill{z-index:1}.top-session-chips{position:absolute;right:0;top:48px;display:flex;align-items:center;gap:5px;white-space:nowrap}.top-session-chips .session-token-chip,.top-session-chips .session-voice-chip{height:27px;min-height:27px;padding:0 8px;font-size:10.5px;border:0;border-radius:999px;background:var(--lc-ch);color:var(--lc-m)}.top-session-chips .session-voice-chip{width:27px;min-width:27px;padding:0;display:grid;place-items:center}.top-session-chips .session-voice-chip .ic{width:14px;height:14px}
+.top-right-wrap{position:relative;display:flex;flex-direction:column;align-items:flex-end;min-width:0}.top-right-wrap>.top-right-pill{z-index:1}.top-session-chips{position:absolute;right:0;top:48px;display:flex;align-items:center;gap:5px;white-space:nowrap}.top-session-chips .session-token-chip,.top-session-chips .session-voice-chip{height:27px;min-height:27px;padding:0 8px;font-size:10.5px;border:0;border-radius:999px;background:var(--lc-ch);color:var(--lc-m)}.top-session-chips .session-voice-chip{width:27px;min-width:27px;padding:0;display:grid;place-items:center}.top-session-chips .speed-chip{font-variant-numeric:tabular-nums;min-width:0}.top-session-chips .speed-chip.empty{opacity:.62;display:none}.top-session-chips .session-voice-chip .ic{width:14px;height:14px}
 .top-session-chips .session-voice-chip{width:40px;min-width:40px;height:40px;min-height:40px}.top-session-chips .session-voice-chip .ic{width:21px;height:21px}
 .context-compaction .m-body{width:100%;max-width:none!important;padding:16px 0!important;background:transparent!important;border-top:1px solid var(--lc-ln);border-bottom:1px solid var(--lc-ln);border-radius:0!important;text-align:center;color:var(--lc-m);font-size:12px;font-weight:600;letter-spacing:.03em}
 .chat-child-sessions{display:flex;flex:none;gap:6px;overflow-x:auto;overscroll-behavior-x:contain;white-space:nowrap;padding:2px 10px;scrollbar-width:thin}
@@ -861,3 +861,7 @@ html:root :is(#msgs,#pane-files .files-list,#agentlog,.sheet .sh-b){-webkit-mask
 .file-preview-stage{padding:12px;display:grid;place-items:center}
 .file-bottom-bar{display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;flex:none;padding:10px 12px calc(10px + max(var(--sai-b,0px),env(safe-area-inset-bottom,0px)));border-top:1px solid var(--lc-ln);-webkit-overflow-scrolling:touch}
 .file-bottom-bar .btn{flex:none;white-space:nowrap}
+
+/* active UI template row */
+.settings-row.ui-tpl-active{background:var(--lc-ch);border-radius:12px}
+.ts-chip{font-size:10.5px;padding:2px 8px;border-radius:999px;background:var(--lc-ok);color:#fff;white-space:nowrap}

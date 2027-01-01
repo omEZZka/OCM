@@ -3,14 +3,29 @@ const O=window.OCM;
 const PATH='/root/.config/opencode/ui.json';
 const TPL_DIR='/root/.config/opencode/ui-templates';
 const BLANK={version:1,
-  top:[{id:'tokens',hidden:true},{id:'voice',hidden:true}],
+  top:[{id:'tokens',hidden:true},{id:'speed',hidden:true},{id:'voice',hidden:true}],
   home:[{id:'idea_0',hidden:true},{id:'idea_1',hidden:true},{id:'idea_2',hidden:true},{id:'idea_3',hidden:true}],
   chips:[],
   widgets:[{id:'session',hidden:true},{id:'project',hidden:true},{id:'quick',hidden:true}]
 };
+// Полный пользовательский профиль: все чипы композера, живая скорость, идеи и виджеты.
+const FULL={version:1,
+  top:[{id:'tokens'},{id:'speed'},{id:'voice'}],
+  home:[],
+  chips:[
+    {id:'c_new',label:'Новый чат',icon:'plus',action:'new_chat'},
+    {id:'c_files',label:'Файлы',icon:'files',action:'files'},
+    {id:'c_term',label:'Терминал',icon:'term',action:'term'},
+    {id:'c_changes',label:'Изменения',icon:'changes',action:'changes'},
+    {id:'c_settings',label:'Настройки',icon:'sliders',action:'settings'},
+    {id:'c_appearance',label:'Оформление',icon:'palette',action:'appearance'},
+    {id:'c_models',label:'Модели',icon:'cpu',action:'models'}
+  ],
+  widgets:[]
+};
 const AREAS=new Set(['tabs','top','more','home','chips','widgets']);
 const ACTIONS=new Set(['chat','files','term','changes','settings','appearance','models','new_chat','open_files','open_term','prompt','open_url','open_app','preview','restart_server','voices','local_models']);
-let current={},signature='',timer=0,started=false;
+let current={},signature='',timer=0,started=false,activeId='__default';
 
 const cleanItem=x=>{
   if(!x||typeof x!=='object'||Array.isArray(x))return null;
@@ -37,9 +52,11 @@ function validate(raw){
     }
     out[area]=items;
   }
+  if(typeof raw.profile==='string'&&/^[a-z0-9_-]{1,48}$/i.test(raw.profile))out.profile=raw.profile;
   return out;
 }
 O.uiConfig=()=>current;
+O.uiProfile=()=>current.profile||activeId;
 O.uiConfigValidate=validate;
 O.BLANK_UI_TEMPLATE=()=>JSON.parse(JSON.stringify(BLANK));
 O.uiConfigItems=(area,defaults)=>{
@@ -83,6 +100,7 @@ O.uiConfigReload=async({quiet=false}={})=>{
   try{next=validate(JSON.parse(sig))}
   catch(e){if(!quiet&&O.toast)O.toast('Интерфейсный конфиг: '+(e.message||e),3000);return false}
   current=next;signature=sig;
+  activeId=next.profile||'__default';
   O.emit('ui_config',current);
   if(O.refreshNavigation)O.refreshNavigation();
   return true;
@@ -96,6 +114,7 @@ O.uiConfigReset=()=>{
 const tplList=()=>{
   const list=[
     {id:'__default',name:'Стандартный',desc:'Предустановленный интерфейс',patch:{version:1},builtin:true},
+    {id:'__custom',name:'Пользовательский',desc:'Все чипы, скорость ответа и виджеты',patch:JSON.parse(JSON.stringify(FULL)),builtin:true},
     {id:'__blank',name:'Пустой лист',desc:'Только композер чата и базовая навигация',patch:JSON.parse(JSON.stringify(BLANK)),builtin:true}
   ];
   const ls=O.native.ls(TPL_DIR);
@@ -110,21 +129,29 @@ const tplList=()=>{
   }
   return list;
 };
-O.uiTemplates=tplList;
+O.uiTemplates=()=>tplList().map(t=>Object.assign({},t,{active:t.id===(current.profile||activeId)}));
 O.uiTemplateApply=async(tpl)=>{
   if(!tpl)return false;
-  if(tpl.id==='__default')return O.uiConfigReset();
+  if(tpl.id==='__default'){
+    const ok=O.uiConfigReset();
+    activeId='__default';
+    if(ok){O.emit('ui_config',current);if(O.refreshNavigation)O.refreshNavigation()}
+    return ok;
+  }
   let patch;try{patch=validate(tpl.patch||{version:1})}catch(e){O.toast(e.message);return false}
+  patch.profile=tpl.id;
   const r=O.native.writeText(PATH,JSON.stringify(patch,null,2));
   if(!r||!r.ok){O.toast(r&&r.err||'Не удалось применить шаблон');return false}
+  activeId=tpl.id;
   await O.uiConfigReload({quiet:true});
   O.toast('Шаблон: '+tpl.name);return true;
 };
-O.uiTemplateCreate=()=>{
+O.uiTemplateCreate=(base)=>{
   const custom=tplList().filter(x=>!x.builtin),n=custom.length+1;
   let num=n;while(custom.some(x=>x.name==='Новый шаблон '+num))num++;
   const file='tpl-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6)+'.json';
-  const data=Object.assign({name:'Новый шаблон '+num},JSON.parse(JSON.stringify(BLANK)));
+  const data=Object.assign({name:'Новый шаблон '+num},JSON.parse(JSON.stringify(base&&base.patch?base.patch:BLANK)));
+  data.profile='';
   const dir=O.native.fs('mkdir',TPL_DIR,'');
   if(dir&&dir.ok===false){O.toast(dir.err||'Не удалось создать папку шаблонов');return null}
   const r=O.native.writeText(TPL_DIR+'/'+file,JSON.stringify(data,null,2));

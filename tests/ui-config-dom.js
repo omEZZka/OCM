@@ -45,9 +45,10 @@ vm.runInNewContext(fs.readFileSync(require.resolve('../app/src/main/assets/ui/js
 
   // templates: 1 default, 2 blank sheet
   const builtins=O.uiTemplates();
-  assert.equal(builtins.map(x=>x.id).join(','),'__default,__blank');
-  assert.equal(builtins[1].name,'Пустой лист');
-  await O.uiTemplateApply(builtins[1]);
+  assert.equal(builtins.map(x=>x.id).join(','),'__default,__custom,__blank');
+  assert.equal(builtins[1].name,'Пользовательский');
+  assert.equal(builtins[2].name,'Пустой лист');
+  await O.uiTemplateApply(builtins[2]);
   const blank=JSON.parse(files[PATH]);
   assert.equal(blank.version,1);
   assert(blank.top.some(x=>x.id==='tokens'&&x.hidden));
@@ -61,7 +62,7 @@ vm.runInNewContext(fs.readFileSync(require.resolve('../app/src/main/assets/ui/js
   assert(created&&created.file&&created.name.startsWith('Новый шаблон'));
   const raw=JSON.parse(files[TPL+'/'+created.file]);
   assert.equal(raw.name,created.name);assert.equal(raw.version,1);assert(raw.home.every(x=>x.hidden));
-  assert.equal(O.uiTemplates().length,3);
+  assert.equal(O.uiTemplates().length,4);
 
   // edit/save custom template
   assert.equal(O.uiTemplateSave(created,'Мой', {version:1,chips:[{id:'x',label:'X',action:'prompt',text:'hi'}]}),true);
@@ -77,6 +78,6 @@ vm.runInNewContext(fs.readFileSync(require.resolve('../app/src/main/assets/ui/js
   // delete custom template
   assert.equal(O.uiTemplateDelete(created),true);
   assert.equal(TPL+'/'+created.file in files,false);
-  assert.equal(O.uiTemplates().length,2);
+  assert.equal(O.uiTemplates().length,3);
   console.log('ui-config-dom: OK');
 })().catch(e=>{console.error(e);process.exitCode=1});

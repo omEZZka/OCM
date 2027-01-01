@@ -267,12 +267,14 @@ O.openSettings=()=>{
       const card=h('div',{class:'settings-card'});
       tpls.forEach(t=>{
         const apply=async()=>{if(await O.uiTemplateApply(t)){draw()}};
-        const row=h('div',{class:'settings-row',role:'button',tabindex:0,style:{cursor:'pointer'},onclick:apply},
-          h('div',{class:'settings-row-icon'},O.icon(t.builtin?(t.id==='__default'?'star':'doc'):'doc')),
-          h('div',{class:'settings-row-text'},h('b',null,t.name),h('span',null,t.desc||O.tr('Custom template','Свой шаблон'))));
+        const row=h('div',{class:'settings-row'+(t.active?' ui-tpl-active':''),role:'button',tabindex:0,style:{cursor:'pointer'},onclick:apply},
+          h('div',{class:'settings-row-icon'},O.icon(t.builtin?(t.id==='__default'?'star':t.id==='__blank'?'doc':'sliders'):'doc')),
+          h('div',{class:'settings-row-text'},h('b',null,t.name),h('span',null,t.desc||O.tr('Custom template','Свой шаблон'))),
+          t.active?h('span',{class:'ts-chip'},O.tr('Active','Активен')):null);
         if(!t.builtin){
           row.append(
             h('button',{class:'ibtn s',title:O.tr('Edit','Изменить'),onclick:e=>{e.stopPropagation();openTemplateEditor(t)}},O.icon('edit')),
+            h('button',{class:'ibtn s',title:O.tr('Duplicate','Дублировать'),onclick:e=>{e.stopPropagation();const c=O.uiTemplateCreate(t);if(c){O.toast(O.tr('Copy created','Создана копия'),1400);draw()}}},O.icon('copy')),
             h('button',{class:'ibtn s',title:O.tr('Delete','Удалить'),onclick:async e=>{e.stopPropagation();
               if(await O.confirm(O.tr('Delete template?','Удалить шаблон?'),t.name,O.tr('Delete','Удалить'),true)){
                 if(O.uiTemplateDelete(t)){O.toast(O.tr('Deleted','Удалено'),1200);draw()}
@@ -286,9 +288,13 @@ O.openSettings=()=>{
         h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
           const t=O.uiTemplateCreate();if(t){O.toast(O.tr('Blank template created','Создан пустой шаблон'),1600);draw()}
         }},O.icon('plus'),O.tr('Create new','Создать новый')),
+        h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
+          const t=O.uiTemplateCreate({patch:JSON.parse(JSON.stringify(O.uiConfig?O.uiConfig():{version:1}))});
+          if(t){O.toast(O.tr('Copy of the current interface created','Создана копия текущего интерфейса'),1600);draw()}
+        }},O.icon('copy'),O.tr('Create from current','Создать из текущего')),
         h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:async()=>{
           if(await O.confirm(O.tr('Reset interface?','Сбросить интерфейс?'),O.tr('Only the UI file is removed. Other settings and chats stay unchanged.','Будет удалён только ui.json. Остальные настройки и чаты останутся.'),O.tr('Reset','Сбросить'),true)){
-            if(O.uiConfigReset&&O.uiConfigReset())draw()
+            if(O.uiConfigReset&&O.uiConfigReset()){O.uiTemplateApply({id:'__default',name:'Стандартный'}).then(draw)}
           }
         }},O.icon('refresh'),O.tr('Reset interface','Сбросить интерфейс')));
     };

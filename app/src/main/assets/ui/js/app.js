@@ -8,9 +8,9 @@ O.tr=(en,ru)=>(O.store.get('lang','ru')==='en'?en:ru);
 // Основная навигация по рабочим панелям.
 const DEFAULT_NAV=[
   {id:'chat',action:'chat',icon:'chat',label:()=>O.tr('Chat','Чат')},
-  {id:'files',action:'files',icon:'folder',label:()=>O.tr('Files','Файлы')},
-  {id:'term',action:'term',icon:'terminal',label:()=>O.tr('Terminal','Терминал')},
-  {id:'changes',action:'changes',icon:'branch',label:()=>O.tr('Changes','Изменения')}
+  {id:'files',action:'files',icon:'files',label:()=>O.tr('Files','Файлы')},
+  {id:'term',action:'term',icon:'term',label:()=>O.tr('Terminal','Терминал')},
+  {id:'changes',action:'changes',icon:'changes',label:()=>O.tr('Changes','Изменения')}
 ];
 const navItems=()=>{
   const base=DEFAULT_NAV.map(x=>Object.assign({},x,{label:x.label()}));
@@ -124,20 +124,67 @@ function renderNav(bar){
 
 function renderTopChips(){
   if(!T.topChips)return;
-  const base=[{id:'tokens'},{id:'voice'}];
+  const base=[{id:'tokens'},{id:'speed'},{id:'voice'}];
   const items=O.uiConfigItems?O.uiConfigItems('top',base):base;
-  T.tokens=null;T.voice=null;
+  T.tokens=null;T.speed=null;T.voice=null;
   T.topChips.textContent='';
   items.forEach(item=>{
     if(item.id==='tokens'&&!item.action&&!item.hidden){T.tokens=h('button',{class:'session-token-chip',title:O.tr('Session tokens','Токены сессии'),onclick:()=>O.openTokensModal()});T.topChips.append(T.tokens);return}
+    if(item.id==='speed'&&!item.action&&!item.hidden){T.speed=h('button',{class:'session-token-chip speed-chip',title:O.tr('Live speed & response time','Скорость и время ответа'),onclick:()=>{if(O.openUsage)O.openUsage()}});T.topChips.append(T.speed);return}
     if(item.id==='voice'&&!item.action&&!item.hidden){T.voice=h('button',{class:'pill-ibtn session-voice-chip','aria-label':O.tr('Voice mode','Голосовой режим'),title:O.tr('Voice mode','Голосовой режим'),onclick:()=>O.openVoiceChat&&O.openVoiceChat()},O.icon('wave'));T.topChips.append(T.voice);return}
     if(!item.action)return;
     T.topChips.append(h('button',{class:'session-token-chip ui-top-chip',title:item.title||item.label||item.id,onclick:()=>O.uiAction&&O.uiAction(item)},
       item.icon?O.icon(item.icon):null,h('span',null,item.label||item.title||item.id)));
   });
   updateTop();
+  updateSpeedChip();
 }
-
+let speedTimer=0;
+function currentTurn(){
+  if(!S.sid)return null;
+  const msgs=O.visibleMsgs?O.visibleMsgs(S.sid):[];
+  for(let i=msgs.length-1;i>=0;i--)if(msgs[i]&&msgs[i].info&&msgs[i].info.role==='assistant')return msgs[i];
+  return null;
+}
+const turnTextLen=m=>{let n=0;for(const p of (m&&m.parts)||[])if(p.type==='text')n+=String(p.text||'').length;return n};
+function speedState(){
+  const st=S.status&&S.status[S.sid];
+  const busy=!!(st&&st.type!=='idle')||!!(O.isSessionBusy&&O.isSessionBusy(S.sid));
+  const m=currentTurn(),i=m&&m.info||{};
+  const start=Number(i.time&&i.time.created)||0,end=Number(i.time&&i.time.completed)||0;
+  if(busy){
+    if(!start)return {phase:'start'};
+    const len=turnTextLen(m),now=Date.now();
+    const prev=m._spd||(m._spd={t0:now,len:0,rate:0,last:now});
+    if(now-prev.last>=200){const dt=(now-prev.last)/1000,dl=len-prev.len;if(dt>0&&dl>=0){const r=dl/dt;prev.rate=prev.rate?prev.rate*0.55+r*0.45:r}prev.len=len;prev.last=now}
+    return {phase:'live',chars:len,rate:prev.rate,elapsed:(now-start)/1000};
+  }
+  if(start&&end>start&&i.tokens){return {phase:'done',elapsed:(end-start)/1000,tokens:Number(i.tokens.output)||0}}
+  return null;
+}
+function paintSpeedChip(){
+  if(!T.speed)return;
+  const x=speedState();
+  if(!x){T.speed.textContent='';T.speed.classList.add('empty');T.speed.removeAttribute('title');return}
+  T.speed.classList.remove('empty');
+  if(x.phase==='start'){T.speed.textContent=O.tr('starting','старт…')}
+  else if(x.phase==='live'){
+    const tps=x.chars/4/Math.max(x.elapsed,0.05);
+    T.speed.textContent=(x.rate>0?Math.round(x.rate/4)+' т/с':'…')+' · '+x.elapsed.toFixed(1)+' с';
+    T.speed.title=O.tr('Live speed','Скорость')+': ~'+Math.round(tps)+' '+O.tr('tokens/s','ток/с');
+  }else{
+    T.speed.textContent=x.tokens?Math.round(x.tokens/Math.max(x.elapsed,0.05))+' т/с · '+x.elapsed.toFixed(1)+' с':'';
+  }
+}
+function updateSpeedChip(){
+  paintSpeedChip();
+  clearTimeout(speedTimer);
+  const x=speedState();
+  if(x&&(x.phase==='live'||x.phase==='start'))speedTimer=setTimeout(updateSpeedChip,250);
+}
+O.on('status',()=>updateSpeedChip());
+if(O.bus&&O.bus.on){O.bus.on('part',()=>updateSpeedChip());O.bus.on('idle',()=>updateSpeedChip());O.bus.on('open',()=>updateSpeedChip())}
+O.uiSpeedState=speedState;
 let moreItems=[];
 function renderMore(){
   const items=[];
