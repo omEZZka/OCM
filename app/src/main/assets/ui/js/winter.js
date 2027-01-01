@@ -26,7 +26,7 @@ const wanted=()=>season()&&S.opts.winter!==false;
 // [селектор, предельная высота слоя]
 const TARGETS=[['.top-menu-btn',10],['.top-right-pill',10],['.liry-ring',10],['.liry-pill',6],['#composer .cbox',15],['.hub-card',11]];
 const piles=new Map();                              // сугробы живут, даже пока кнопка скрыта
-let cv=null,cx=null,W=0,H=0,visH=0,flakes=[],loose=[],boxes=[],wind=0,raf=0,last=0,age=0,tiltAt=0,drift=0,tilt={since:null,dir:0};
+let cv=null,cx=null,W=0,H=0,visH=0,flakes=[],loose=[],boxes=[],wind=0,raf=0,last=0,age=0,tiltAt=0,drift=0,tilt={since:null,dir:0},lastMeasure=0;
 const radCache=new WeakMap();
 const rnd=(a,b)=>a+Math.random()*(b-a);
 const flake=top=>({x:rnd(0,W),y:top?rnd(-H,0):rnd(0,H),r:rnd(1,2.7),v:rnd(16,38),p:rnd(0,6.28),s:rnd(.4,1.1)});
@@ -98,8 +98,11 @@ function blow(vx,vy){
 }
 function frame(t){
   raf=requestAnimationFrame(frame);
-  const moved=measure();                                // каждый кадр: снег едет синхронно с элементами
-  if(t-last<32&&!moved&&!wind&&!loose.length)return;   // в покое 30 кадров в секунду хватает
+  // Замеры раскладки тяжёлые (querySelectorAll/getBoundingClientRect/elementFromPoint),
+  // поэтому обновляем их не чаще 4 раз в секунду, а не каждый кадр.
+  const needMeasure=!lastMeasure||t-lastMeasure>=250||wind||loose.length;
+  const moved=needMeasure?(lastMeasure=t,true,measure()):false;
+  if(t-last<32&&!wind&&!loose.length)return;           // в покое 30 кадров в секунду хватает
   const dt=Math.min(.08,(t-last)/1000||.033);last=t;
   grow(dt);
   if(!wind){age+=dt*1000;if(age>WIND_AFTER){wind=5;blow(170,-30)}}

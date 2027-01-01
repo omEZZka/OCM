@@ -916,7 +916,9 @@ html[data-theme="light"] .cbox:focus-within { border-color: rgba(0, 0, 0, 0.26);
   border: 1px solid var(--line);
   transition: transform 0.14s var(--spring-out), background 0.14s;
 }
-.attach-btn .ic { width: 17px; height: 17px; }
+.attach-btn .ic { width: 20px; height: 20px; }
+.mic-btn .ic { width: 20px; height: 20px; }
+#send .ic { width: 20px; height: 20px; }
 .hud-pill {
   height: 30px; max-height: 30px;
   padding: 0 10px;

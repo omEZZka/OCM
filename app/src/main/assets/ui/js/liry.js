@@ -816,7 +816,7 @@ function init() {
       if (top) mount(top);
       return;
     }
-    refresh();
+    if (!document.hidden) refresh();
   }, 650);
   if (O.bus && O.bus.on) {
     ['status', 'idle', 'msg', 'part', 'open', 'sessions', 'conn'].forEach(function (e) { O.bus.on(e, queueRefresh); });
