@@ -283,7 +283,7 @@ O.openSettings=()=>{
         }
         card.append(row);
       });
-      b.append(note(O.tr('Templates only change the interface layout. The chat composer and settings stay in place.','Шаблоны меняют только расположение интерфейса. Композер чата и настройки остаются на месте.')),
+      b.append(note(O.tr('Templates change the whole interface: tabs, header, composer, messages, widgets, any element. elements: [{id|sel, hidden, css}], vars: {"--lc-pr": "#6250ad"}, css: "...". The chat composer input and settings stay in place.','Шаблоны меняют весь интерфейс: вкладки, шапку, композер, сообщения, виджеты, любой элемент. elements: [{id или sel, hidden, css}], vars: {"--lc-pr": "#6250ad"}, css: "...". Поле ввода чата и настройки остаются на месте.')),
         h('div',{class:'settings-section-title'},O.tr('Templates','Шаблоны')),card,
         h('button',{class:'btn wide',style:{marginTop:'10px'},onclick:()=>{
           const t=O.uiTemplateCreate();if(t){O.toast(O.tr('Blank template created','Создан пустой шаблон'),1600);draw()}
@@ -305,7 +305,7 @@ O.openSettings=()=>{
       const s2=sub(O.tr('Edit template','Изменить шаблон'),h('div',null,
         h('div',{class:'field'},h('label',null,O.tr('Name','Название')),nameIn),
         h('div',{class:'field'},h('label',null,O.tr('Template JSON','JSON шаблона')),ta,
-          h('div',{class:'lcs-note'},'version: 1; tabs / top / more / home / chips / widgets. '+O.tr('Actions: chat, files, term, changes, settings, appearance, models, prompt, open_url…','Действия: chat, files, term, changes, settings, appearance, models, prompt, open_url…'))),
+          h('div',{class:'lcs-note'},'version: 1; tabs / top / more / home / chips / widgets; elements (id: '+((O.uiElements?O.uiElements():[]).map(x=>x.id).join(', '))+' или свой sel); vars; css. '+O.tr('Actions: chat, files, term, changes, settings, appearance, models, prompt, open_url…','Действия: chat, files, term, changes, settings, appearance, models, prompt, open_url…'))),
         h('button',{class:'btn pri wide',style:{marginTop:'12px'},onclick:()=>{
           let raw;try{raw=JSON.parse(ta.value)}catch(e){return O.toast('JSON: '+e.message,3000)}
           if(O.uiTemplateSave(t,nameIn.value,raw)){s2.close();draw()}
