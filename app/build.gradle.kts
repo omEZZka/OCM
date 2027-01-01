@@ -28,9 +28,6 @@ android {
             storePassword = ksPass
             keyAlias = "opencodemob"
             keyPassword = ksPass
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
         }
     }
     buildTypes {
