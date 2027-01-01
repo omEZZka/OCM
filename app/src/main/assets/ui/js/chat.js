@@ -103,6 +103,7 @@ O.chatInit=root=>{
    const closedChildren=new Set(O.store.get('closedChildTabs',[]));
    const closingChildren=new Set();
    const completedChildTimers=new Map();
+   bus.on('open',()=>{completedChildTimers.forEach(clearTimeout);completedChildTimers.clear()});
    const scheduleCompletedChildHide=id=>{
      if(!id||completedChildTimers.has(id)||closedChildren.has(id))return;
      completedChildTimers.set(id,setTimeout(()=>{

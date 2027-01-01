@@ -363,7 +363,10 @@ function openDetails() {
     var off = O.bus.on(name, later);
     detailsOff.push(typeof off === 'function' ? off : function () { if (O.bus.off) O.bus.off(name, later); });
   });
-  detailsTimer = setInterval(function () { if (detailsEl === wrap) render(); }, 700);
+  detailsTimer = setInterval(function () {
+    if (detailsEl === wrap) render();
+    else clearInterval(detailsTimer);
+  }, 700);
   if (O.playSfx) { try { O.playSfx('open'); } catch (e) {} }
 }
 if (typeof O !== 'undefined') O.liryOpenDetails = openDetails;

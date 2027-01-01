@@ -700,7 +700,7 @@ class MainActivity : ComponentActivity() {
         if (!::web.isInitialized) return
         val d = lastInsets
         runOnUiThread {
-            web.evaluateJavascript("window.OCM&&OCM.setInsets&&OCM.setInsets($d)", null)
+            try { web.evaluateJavascript("window.OCM&&OCM.setInsets&&OCM.setInsets($d)", null) } catch (_: Exception) {}
         }
     }
 
@@ -752,7 +752,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         webReady = false
-        networkEvents.shutdownNow()
+        try { networkEvents.shutdownNow() } catch (_: Exception) {}
         stopModel()
         // Never leave the notification gate stuck on if the activity dies with the chat open.
         Notifier.setVoiceChatActive(this, false)

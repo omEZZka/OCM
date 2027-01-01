@@ -12,4 +12,5 @@ app/src/main/assets/ui/icons/files/
 
 __pycache__/
 *.pyc
+gradle-build.log
 app/src/main/assets/voice/

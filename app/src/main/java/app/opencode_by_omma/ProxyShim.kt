@@ -224,10 +224,17 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
                   "cd \$HOME && /usr/local/bin/opencode warp rotate 2>&1"
               ).directory(home)
               pb.environment().put("HOME", home.absolutePath)
+              pb.redirectErrorStream(true)
               val p = pb.start()
               val outStr = p.inputStream.bufferedReader().use { it.readText() }
-              val errStr = p.errorStream.bufferedReader().use { it.readText() }
-              val code = p.waitFor()
+              val finished = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+              if (!finished) {
+                  try { p.destroyForcibly() } catch (_: Exception) {}
+                  writeJson(out, 504, error("warp rotate timed out"))
+                  return
+              }
+              val code = p.exitValue()
+              val errStr = ""
               if (code == 0) {
                   writeJson(out, 200, JSONObject().put("ok", true).put("output", outStr.take(500)))
               } else {
