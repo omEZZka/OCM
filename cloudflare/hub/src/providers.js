@@ -1,11 +1,10 @@
 // Каталог поддерживаемых провайдеров. Все они понимают OpenAI-совместимый /chat/completions.
 // Список моделей по умолчанию лишь подсказка: актуальный берётся кнопкой «Найти модели».
 export const PROVIDERS = {
-  groq:       { name: 'Groq',               base: 'https://api.groq.com/openai/v1',                          models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'] },
   gemini:     { name: 'Google Gemini',      base: 'https://generativelanguage.googleapis.com/v1beta/openai', models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'], resetUtcHour: 8 },
   nvidia:     { name: 'NVIDIA NIM',         base: 'https://integrate.api.nvidia.com/v1',                     models: ['meta/llama-3.3-70b-instruct', 'qwen/qwen2.5-coder-32b-instruct'] },
   openrouter: { name: 'OpenRouter',         base: 'https://openrouter.ai/api/v1',                            models: [], freeOnly: true },
-  cloudflare: { name: 'Cloudflare Workers AI', base: '',                                                     models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/qwen/qwen2.5-coder-32b-instruct'], keyHint: 'ACCOUNT_ID:API_TOKEN' },
+  cloudflare: { name: 'Cloudflare Workers AI', base: '',                                                     models: ['@cf/openai/gpt-oss-120b', '@cf/qwen/qwen3.8-27b', '@cf/zai-org/glm-4.7-flash', '@cf/google/gemma-4-26b-a4b-it', '@cf/meta/llama-4-scout-17b-16e-instruct'], keyHint: 'ACCOUNT_ID:API_TOKEN' },
   mistral:    { name: 'Mistral AI',         base: 'https://api.mistral.ai/v1',                               models: ['mistral-small-latest', 'codestral-latest', 'open-mistral-nemo'] },
   cohere:     { name: 'Cohere',             base: 'https://api.cohere.ai/compatibility/v1',                  models: ['command-a-03-2025', 'command-r7b-12-2024'] },
   sambanova:  { name: 'SambaNova Cloud',    base: 'https://api.sambanova.ai/v1',                             models: ['Meta-Llama-3.3-70B-Instruct', 'Qwen3-32B'] },

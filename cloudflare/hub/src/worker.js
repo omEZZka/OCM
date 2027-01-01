@@ -29,12 +29,85 @@ export const pool = (env, body) => call(env, 'POOL', body);
 
 /* ---------- обращение к провайдеру ---------- */
 const OPTIONAL = ['stream_options', 'parallel_tool_calls', 'max_completion_tokens', 'reasoning_effort', 'store', 'user', 'metadata'];
-function buildBody(src, model, minimal) {
-  const out = { model, messages: src.messages };
-  for (const k of ['stream', 'temperature', 'top_p', 'tools', 'tool_choice', 'stop', 'frequency_penalty', 'presence_penalty', 'response_format', 'seed']) if (src[k] !== undefined) out[k] = src[k];
+/** Cloudflare Workers AI не принимает content массивом частей (Bad input: 'array' not in
+ *  'string'), а приложение шлёт именно так. Для него склеиваем текстовые части в строку,
+ *  картинки/файлы заменяем пометкой; остальные поля сообщения (tool_calls и т.п.) целы. */
+function flattenContent(content) {
+  if (typeof content === 'string') return content;
+  if (content == null) return '';
+  if (!Array.isArray(content)) return String(content);
+  return content.map(part => {
+    if (typeof part === 'string') return part;
+    if (!part || typeof part !== 'object') return '';
+    if (typeof part.text === 'string') return part.text;
+    if (part.type === 'image_url' || part.type === 'image' || part.type === 'input_image') return '[изображение]';
+    if (part.type === 'file' || part.type === 'input_file') return '[файл]';
+    if (typeof part.content === 'string') return part.content;
+    return '';
+  }).filter(Boolean).join('\n');
+}
+const flattenMessages = messages => messages.map(m => m && typeof m === 'object' ? { ...m, content: flattenContent(m.content) } : m);
+function buildBody(src, model, minimal, provider) {
+  const out = { model, messages: provider === 'cloudflare' ? flattenMessages(src.messages) : src.messages };
+  const keys = minimal
+    ? ['stream', 'temperature', 'top_p', 'stop']
+    : ['stream', 'temperature', 'top_p', 'tools', 'tool_choice', 'stop', 'frequency_penalty', 'presence_penalty', 'response_format', 'seed'];
+  for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
   out.max_tokens = Math.min(Number(src.max_tokens ?? src.max_completion_tokens) || 4096, 8192);
   if (!minimal && src.stream_options) out.stream_options = src.stream_options;
   return out;
+}
+/** Cloudflare в стриме отдаёт delta.content числом (0) или null, клиент валидирует string
+ *  и падает. Приводим content к строке и выкидываем нестандартный usage.neurons. */
+function normalizeChatJson(j) {
+  if (!j || typeof j !== 'object') return j;
+  for (const c of Array.isArray(j.choices) ? j.choices : []) {
+    for (const holder of [c?.delta, c?.message]) {
+      if (holder && 'content' in holder && typeof holder.content !== 'string')
+        holder.content = holder.content == null ? '' : String(holder.content);
+    }
+    if (c && 'text' in c && typeof c.text !== 'string') c.text = c.text == null ? '' : String(c.text);
+  }
+  if (j.usage && typeof j.usage === 'object') delete j.usage.neurons;
+  return j;
+}
+/** SSE-поток с нормализацией каждого чанка; события могут резаться по границе чанков. */
+function normalizeStream(body) {
+  const dec = new TextDecoder(), enc = new TextEncoder();
+  let buf = '';
+  const emit = (controller, block) => {
+    const lines = block.split(/\r?\n/);
+    const data = lines.filter(l => l.startsWith('data:')).map(l => l.slice(5).trimStart());
+    if (!data.length) { controller.enqueue(enc.encode(block + '\n\n')); return; }
+    const raw = data.join('\n');
+    if (raw === '[DONE]') { controller.enqueue(enc.encode('data: [DONE]\n\n')); return; }
+    let out = raw;
+    try { out = JSON.stringify(normalizeChatJson(JSON.parse(raw))); } catch {}
+    const rest = lines.filter(l => !l.startsWith('data:'));
+    controller.enqueue(enc.encode([...rest, 'data: ' + out].join('\n') + '\n\n'));
+  };
+  return body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      buf += dec.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
+        const block = buf.slice(0, i), sep = /\r?\n\r?\n/.exec(buf.slice(i))[0];
+        buf = buf.slice(i + sep.length);
+        if (block.trim()) emit(controller, block);
+      }
+    },
+    flush(controller) { buf += dec.decode(); if (buf.trim()) emit(controller, buf.trim()); }
+  }));
+}
+async function chatResponse(up, stream) {
+  const h = up.response.headers;
+  const headers = { ...CORS, 'Cache-Control': 'no-store' };
+  if (stream) return new Response(normalizeStream(up.response.body),
+    { headers: { ...headers, 'Content-Type': h.get('content-type') || 'text/event-stream' } });
+  const text = await up.response.text().catch(() => '');
+  let j = null; try { j = JSON.parse(text); } catch {}
+  if (!j) return new Response(text, { headers: { ...headers, 'Content-Type': h.get('content-type') || 'application/json' } });
+  return new Response(JSON.stringify(normalizeChatJson(j)), { headers: { ...headers, 'Content-Type': 'application/json; charset=utf-8' } });
 }
 /** headersOnly: таймаут только до начала ответа, чтобы длинный поток не обрывался на середине. */
 async function fetchUpstream(key, path, init = {}, ms = 120000, headersOnly = false) {
@@ -54,6 +127,14 @@ async function toResult(up) {
   const body = r.ok ? '' : await r.clone().text().catch(() => '');
   if (!r.ok) up.done();
   return { status: r.status, retryAfter: r.headers.get('retry-after'), body };
+}
+
+/** Пустой успешный ответ — тоже ошибка: чат без choices, генерация без data. Стрим не трогаем. */
+async function emptyOk(up, kind) {
+  const j = await up.response.clone().json().catch(() => null);
+  if (!j) return true;
+  return kind === 'image' ? !(Array.isArray(j.data) && j.data.some(d => d && (d.b64_json || d.url)))
+    : !(Array.isArray(j.choices) && j.choices.length);
 }
 
 /* ---------- честная причина отказа ---------- */
@@ -112,19 +193,19 @@ async function chat(req, env, user) {
     if (l.error === 'rate') return json({ error: { code: 'user_rate', message: 'Слишком много запросов, подождите' } }, 429, { 'Retry-After': String(l.retry || 30) });
     if (!l.key) { why = l.why; break; }
     tried.push(l.key.id);
-    let up = await fetchUpstream(l.key, '/chat/completions', { body: JSON.stringify(buildBody(body, m.model, false)) }, 120000, true);
+    let up = await fetchUpstream(l.key, '/chat/completions', { body: JSON.stringify(buildBody(body, m.model, false, l.key.provider)) }, 120000, true);
     let res = await toResult(up);
     if (res.status === 400 || res.status === 422) {      // лишний параметр: пробуем в минимальном виде
-      const again = await fetchUpstream(l.key, '/chat/completions', { body: JSON.stringify(buildBody(body, m.model, true)) }, 120000, true);
+      const again = await fetchUpstream(l.key, '/chat/completions', { body: JSON.stringify(buildBody(body, m.model, true, l.key.provider)) }, 120000, true);
       const r2 = await toResult(again);
       if (r2.status !== 400 && r2.status !== 422) { up = again; res = r2; }
     }
-    const cls = classify(res, l.key.provider, Date.now(), l.key.base);
-    await pool(env, { op: 'report', keyId: l.key.id, cls, upstream: m.model, model: cls.kind === 'ok' ? m.id : undefined });
-    if (cls.kind === 'ok') {
-      const h = up.response.headers;
-      return new Response(up.response.body, { headers: { ...CORS, 'Content-Type': h.get('content-type') || 'application/json', 'Cache-Control': 'no-store' } });
-    }
+    let cls = classify(res, l.key.provider, Date.now(), l.key.base);
+    if (cls.kind === 'ok' && !body.stream && await emptyOk(up, 'text')) cls = { kind: 'transient', reason: 'empty' };
+    await pool(env, { op: 'report', keyId: l.key.id, cls, upstream: m.model, model: m.id, note: cls.kind === 'ok' ? '' : cls.reason === 'empty' ? 'пустой ответ'
+        : upstreamNote(res) + ((/try again in\s+[\d:]+/i.exec(String(res.body || '')) || [''])[0] && !/try again/i.test(upstreamNote(res))
+          ? ' ' + /try again in\s+[\d:]+/i.exec(String(res.body || ''))[0] : '') });
+    if (cls.kind === 'ok') return chatResponse(up, !!body.stream);
     if (cls.kind === 'client') return json({ error: 'upstream_rejected', status: res.status, message: String(res.body).slice(0, 400) }, res.status || 400);
     last = res;
   }
@@ -168,15 +249,38 @@ async function images(req, env, user) {
       size: typeof body.size === 'string' && /^\d{2,4}x\d{2,4}$/.test(body.size) ? body.size : (m.model.endsWith('nsfw-low') ? '384x512' : '512x768') };
     for (const k of ['negative_prompt', 'steps', 'cfg', 'seed', 'response_format']) if (body[k] !== undefined) out[k] = body[k];
     if (edit.length) out.images = edit;
-    const up = await fetchUpstream(l.key, '/images/generations', { body: JSON.stringify(out) }, 240000, true);   // таймаут до начала ответа, тело с b64 не обрываем
-    const res = await toResult(up);
-    const cls = classify(res, l.key.provider, Date.now(), l.key.base);
-    await pool(env, { op: 'report', keyId: l.key.id, cls, upstream: m.model, model: cls.kind === 'ok' ? m.id : undefined });
+    let up = await fetchUpstream(l.key, '/images/generations', { body: JSON.stringify(out) }, 240000, true);   // таймаут до начала ответа, тело с b64 не обрываем
+    let res = await toResult(up);
+    // HF Space мог спать: первый запрос его будит, но сам падает с сетевой ошибкой/503.
+    // Ждём пробуждения и повторяем один раз тем же ключом; отчитываемся только финальным
+    // результатом, чтобы сон не прятал модель. Ошибка квоты — не сон, повтор не поможет.
+    const hfSpace = (() => { try { return new URL(l.key.base || '').hostname.endsWith('.hf.space'); } catch { return false; } })();
+    if (hfSpace && (res.network || res.status === 503) && !/quota/i.test(String(res.body || ''))) {
+      await new Promise(r => setTimeout(r, Number(env.WAKE_WAIT_MS) || 20000));
+      up = await fetchUpstream(l.key, '/images/generations', { body: JSON.stringify(out) }, 240000, true);
+      res = await toResult(up);
+    }
+    // Veida (и подобные): бесплатный план держит одну генерацию, предыдущая ещё рендерится —
+    // 429 «current run is rendering / Active task_id». Это не квота и не падение модели:
+    // ждём и повторяем тем же ключом, в пул отчитываемся только финальным результатом.
+    const busyRendering = r => r.status === 429 && /rendering|active task_id/i.test(String(r.body || ''))
+      && !/quota/i.test(String(r.body || ''));
+    for (let retry = 0; busyRendering(res) && retry < 3; retry++) {
+      await new Promise(r => setTimeout(r, Number(env.RENDER_WAIT_MS) || 25000));
+      up = await fetchUpstream(l.key, '/images/generations', { body: JSON.stringify(out) }, 240000, true);
+      res = await toResult(up);
+    }
+    let cls = classify(res, l.key.provider, Date.now(), l.key.base);
+    if (cls.kind === 'ok' && await emptyOk(up, 'image')) cls = { kind: 'transient', reason: 'empty' };
+    await pool(env, { op: 'report', keyId: l.key.id, cls, upstream: m.model, model: m.id, note: cls.kind === 'ok' ? '' : cls.reason === 'empty' ? 'пустой ответ' : upstreamNote(res) });
     if (cls.kind === 'ok') {
       const h = up.response.headers;
       return new Response(up.response.body, { headers: { ...CORS, 'Content-Type': h.get('content-type') || 'application/json', 'Cache-Control': 'no-store' } });
     }
     if (cls.kind === 'client') return json({ error: 'upstream_rejected', status: res.status, message: String(res.body).slice(0, 400) }, res.status || 400);
+    if (busyRendering(res))   // повторы исчерпаны, рендер всё ещё занят: честная причина, модель уже скрыта отчётом выше
+      return json({ error: { code: 'rendering', message: 'Предыдущая генерация ещё рендерится у провайдера, подождите и повторите' },
+        message: 'Предыдущая генерация ещё рендерится у провайдера, подождите и повторите' }, 429, { 'Retry-After': '30' });
     last = res;
   }
   if (!why) why = (await pool(env, { op: 'lease', group: m.group, model: m.model, user, skipLimit: true })).why;
@@ -190,9 +294,12 @@ async function probeModel(env, id) {
   const r = await pool(env, { op: 'resolve', model: id, probe: true });
   const m = r.model; if (!m) return null;
   const tried = [];
+  let lastRes = null, lastKey = null;
   for (let i = 0; i < 3; i++) {
     const l = await pool(env, { op: 'lease', group: m.group, model: m.model, exclude: tried, user: 'probe', skipLimit: true });
-    if (!l.key) return null;
+    // Ключа нет: все на паузе лимита/квоты (в т.ч. после живого 429) — проверка не пройдена,
+    // модель прячется до успешной следующей, а не остаётся в списке как раньше.
+    if (!l.key) return { ok: false, ms: 0, note: lastRes ? upstreamNote(lastRes).split(lastKey.secret).join('•••') : 'лимит провайдера: нет доступного ключа' };
     tried.push(l.key.id);
     const t0 = Date.now();
     const img = modelKind(m.model, m.kind) === 'image';
@@ -223,8 +330,9 @@ async function probeModel(env, id) {
         : cls.kind === 'ok' ? 'пустой ответ' : upstreamNote(res).split(l.key.secret).join('•••');
       return { ok: false, ms, note };
     }
+    lastRes = res; lastKey = l.key;   // лимит/квота/доступ: пробуем другой ключ, все упали — проверка не пройдена
   }
-  return null;
+  return lastRes ? { ok: false, ms: 0, note: upstreamNote(lastRes).split(lastKey.secret).join('•••') } : null;
 }
 export async function runProbes(env, limit = 40) {          // до 50 внешних запросов на вызов — лимит бесплатного плана
   await pool(env, { op: 'refresh' });
@@ -242,7 +350,25 @@ export async function runProbes(env, limit = 40) {          // до 50 внеш�
       if (result) { await pool(env, { op: 'probeDone', id, ...result }); done++; }
     }));
   }
-  return { due: models.length, checked: done };
+  // Картиночные модели: лёгкий GET /models раз в интервал проверки, чтобы хостинг (HF Space)
+  // не засыпал. Генерацию не дёргаем — квоту не тратим. Не ответил пинг — модель сразу вне
+  // списка до следующего успешного пинга или успешной генерации.
+  const { models: wakes } = await pool(env, { op: 'dueWakes', limit: 10 });
+  let woken = 0;
+  await Promise.all((wakes || []).map(async id => {
+    const r = await pool(env, { op: 'resolve', model: id, probe: true });
+    const m = r.model; if (!m) return;
+    const l = await pool(env, { op: 'lease', group: m.group, model: m.model, user: 'probe', skipLimit: true });
+    let ok = false, note = 'пинг /models: нет доступного ключа';
+    if (l.key) {
+      const up = await fetchUpstream(l.key, '/models', { method: 'GET' }, PROBE_MS);
+      const res = await toResult(up); up.done?.();
+      ok = res.status >= 200 && res.status < 300;
+      note = ok ? '' : 'пинг /models: ' + (res.network ? 'не ответила за ' + PROBE_MS / 1000 + ' секунд' : upstreamNote(res).split(l.key.secret).join('•••'));
+    }
+    await pool(env, { op: 'wakeDone', id, ok, note }); woken++;
+  }));
+  return { due: models.length, checked: done, wakes: woken };
 }
 
 /* ---------- лента ---------- */

@@ -66,7 +66,25 @@ const isLiryPhoto=x=>/(^|\/)liry-photo$/.test(String((x&&(x.mid||x.id||x.modelID
 const isImageEntry=x=>!!x&&(isImageDef(x.m||x)||isLiryPhoto(x));
 const PROMO_MS=3*864e5;
 const promoActive=(startedAt,now)=>!!startedAt&&now-startedAt<PROMO_MS;
-const pure={isImageDef,lightVariant,isZenText,isZenTextFree,zenPoolFrom,parseSize,expectedMs,prepPct,genPct,oneLine,wrapPlain,parseImages,isLiryPhoto,isImageEntry,promoActive,PROMO_MS,hasCyrillic,acceptPrompt};
+// ---------- резервный обычный переводчик (без ИИ) ----------
+// MyMemory/Google могут вернуть предупреждение о лимите вместо перевода — такое не принимаем.
+const parseMyMemory=d=>{const t=d&&d.responseData&&d.responseData.translatedText;
+  return typeof t==='string'&&!/MYMEMORY WARNING|INVALID|QUERY LENGTH LIMIT/i.test(t)?t:''};
+const parseGoogle=d=>Array.isArray(d)&&Array.isArray(d[0])?d[0].map(x=>Array.isArray(x)?x[0]||'':'').join(''):'';
+// локальный словарь частых слов промптов: последний офлайн-резерв, основы слов
+const DICT={'фур':'furry','кошк':'cat','кот':'cat','собак':'dog','девушк':'girl','девочк':'girl','женщин':'woman','парень':'guy','мужчин':'man','мальчик':'boy','аниме':'anime','мульт':'cartoon','фото':'photo','картинк':'picture','рисунок':'drawing','арт':'art','без':'without','одежд':'clothes','гол':'nude','обнаж':'nude','плать':'dress','юбк':'skirt','купальник':'swimsuit','бикини':'bikini','бель':'lingerie','чулк':'stockings','школьн':'school','форм':'uniform','лес':'forest','озер':'lake','гор':'mountain','море':'sea','пляж':'beach','город':'city','улиц':'street','дом':'house','комнат':'room','квартир':'apartment','школ':'school','парк':'park','сад':'garden','небо':'sky','солнц':'sun','лун':'moon','звезд':'stars','ноч':'night','утр':'morning','вечер':'evening','день':'day','зимн':'winter','снег':'snow','лет':'summer','осен':'autumn','весен':'spring','дожд':'rain','туман':'fog','закат':'sunset','рассвет':'sunrise','красив':'beautiful','мил':'cute','сексуальн':'sexy','длинн':'long','коротк':'short','волос':'hair','глаз':'eyes','черн':'black','бел':'white','красн':'red','син':'blue','зелен':'green','розов':'pink','фиолетов':'purple','желт':'yellow','рыж':'red hair','блондин':'blonde','брюнет':'dark hair','уш':'ears','хвост':'tail','крыл':'wings','улыбк':'smile','стоит':'standing','сидит':'sitting','лежит':'lying','идет':'walking','бежит':'running','спит':'sleeping','танцу':'dancing','портрет':'portrait','крупн':'close-up','план':'shot','стиль':'style','реалистичн':'realistic','детальн':'detailed','качеств':'quality','свет':'lighting','темн':'dark','ярк':'bright','цвет':'color','черно-бел':'black and white','монохром':'monochrome','старый':'old','маяк':'lighthouse','замок':'castle','дракон':'dragon','эльф':'elf','ведьм':'witch','робот':'robot','космос':'space','звездолет':'spaceship','машин':'car','мотоцикл':'motorcycle','поезд':'train','самолет':'airplane','корабл':'ship','цветок':'flower','роз':'rose','дерево':'tree','трава':'grass','река':'river','водопад':'waterfall','остров':'island','пустын':'desert','снежн':'snowy','лед':'ice','огонь':'fire','вода':'water','облак':'clouds','радуг':'rainbow','в':'in','на':'on','у':'near','с':'with','и':'and','вместе':'together','один':'alone','одна':'alone','два':'two','три':'three','много':'many','большой':'big','маленьк':'small','новый':'new','персонаж':'character','героин':'heroine','герой':'hero','принцесс':'princess','королев':'queen','рыцар':'knight','воин':'warrior','маг':'mage','киберпанк':'cyberpunk','фэнтези':'fantasy','средневеков':'medieval','японск':'japanese','корейск':'korean','русск':'russian','школьниц':'schoolgirl','студентк':'student','медсестр':'nurse','горничн':'maid','полицейск':'police','спорт':'sport','пляжн':'beach','летн':'summer','зимний':'winter','тепл':'warm','холодн':'cold','уютн':'cozy','романтичн':'romantic','грустн':'sad','весел':'happy','серьезн':'serious','задумчив':'thoughtful','взгляд':'gaze','камер':'camera','смотрит':'looking at viewer','спиной':'from behind','сбоку':'side view','сверху':'from above','снизу':'from below'};
+const dictTranslate=phrase=>{
+  const words=String(phrase||'').toLowerCase().replace(/ё/g,'е').split(/[^a-zа-я0-9-]+/i).filter(Boolean);
+  const out=[];let known=0;
+  for(const w of words){
+    if(!/[а-я]/.test(w)){out.push(w);continue}
+    let hit='';
+    for(const [stem,en] of Object.entries(DICT))if(w.startsWith(stem)){hit=en;break}
+    if(hit){out.push(hit);known++}
+  }
+  return known?out.join(' '):''};
+const plainPrompt=t=>{const out=acceptPrompt(t);return out&&!/MYMEMORY WARNING/i.test(out)?out:''};
+const pure={isImageDef,lightVariant,isZenText,isZenTextFree,zenPoolFrom,parseSize,expectedMs,prepPct,genPct,oneLine,wrapPlain,parseImages,isLiryPhoto,isImageEntry,promoActive,PROMO_MS,hasCyrillic,acceptPrompt,parseMyMemory,parseGoogle,dictTranslate,plainPrompt};
 if(typeof module!=='undefined'&&module.exports){module.exports=pure;return}
 
 const O=root.OCM,h=O.h,S=O.S,api=O.api,bus=O.bus;
@@ -103,7 +121,7 @@ const zenPool=()=>{const p=S.providers.find(x=>x.id==='opencode');
 const textOf=msg=>((msg&&msg.parts)||[]).filter(p=>p.type==='text'&&!p.synthetic).map(p=>p.text||'').join('\n');
 async function rewrite(phrase){
   const pool=zenPool();
-  const attempts=Math.min(6,pool.length);
+  const attempts=Math.min(4,pool.length);
   for(let i=0;i<attempts;i++){
     const pick=pool[i],variant=lightVariant(pick.m);
     let sid=null,failed=false;
@@ -113,7 +131,7 @@ async function rewrite(phrase){
       if(O.hidden)O.hidden.add(sid);
       const body={agent:'build',model:{providerID:'opencode',modelID:pick.id},system:SYSTEM,tools:TOOLS_OFF,parts:[{type:'text',text:phrase}]};
       if(variant)body.variant=variant;
-      const resp=await api('POST','/session/'+sid+'/message',body,{timeout:30000});
+      const resp=await api('POST','/session/'+sid+'/message',body,{timeout:60000});
       if(resp&&resp.info&&resp.info.error)throw new Error('model error');
       let text=textOf(resp);
       if(!text){const arr=await api('GET','/session/'+sid+'/message',null,{timeout:8000});
@@ -125,8 +143,22 @@ async function rewrite(phrase){
     finally{if(sid)drop(sid,failed)}
   }
   if(!hasCyrillic(phrase))return wrapPlain(phrase);
+  const plain=await plainTranslate(phrase);
+  if(plain)return plain;
   throw new Error(O.tr('Could not translate the prompt into English. Tap Retry.','Не удалось перевести промпт на английский. Нажмите «Повторить».'));
 }
+// резерв без ИИ: обычный переводчик, затем локальный словарь; русский в генератор не уходит
+async function plainTranslate(phrase){
+  const q=encodeURIComponent(phrase);
+  const tries=[
+    ['https://api.mymemory.translated.net/get?q='+q+'&langpair=ru|en',r=>parseMyMemory(r.data)],
+    ['https://translate.googleapis.com/translate_a/single?client=gtx&sl=ru&tl=en&dt=t&q='+q,r=>parseGoogle(r.data)]];
+  for(const [url,parse] of tries){
+    try{const r=await O.extFetch(url,{method:'GET',timeout:12000});
+      if(r&&r.ok){const out=plainPrompt(parse(r));if(out)return out}}catch(_){}
+  }
+  const local=dictTranslate(phrase);
+  return local?plainPrompt(local):''}
 async function drop(sid,failed){
   if(failed)try{await api('POST','/session/'+sid+'/abort',{},{timeout:5000})}catch(_){}
   try{await api('DELETE','/session/'+sid,null,{timeout:10000})}catch(_){}

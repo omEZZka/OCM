@@ -11,10 +11,18 @@ export function hash(s) {            // FNV-1a, достаточно для ид
 }
 export const groupOf = (provider, base) => provider === 'custom' ? 'custom:' + hash(base || '').slice(0, 4) : provider;
 export const mask = s => s.length <= 8 ? '••••' : s.slice(0, 3) + '…' + s.slice(-4);
+/** Провайдеры, навсегда убранные владельцем: ключи и модели не добавляются и вычищаются из пула,
+ *  даже если секрет с ключами вернётся. В каталоге providers.js их тоже нет. */
+export const DENIED_PROVIDERS = new Set(['groq']);
+/** Хосты custom API, навсегда отключённые владельцем: Groq своим адресом и весь iishko
+ *  (модели лежали под api.reformboss.com, ключ — на iishko.com и старом api.iishko.com). */
+export const DENIED_HOSTS = new Set(['api.groq.com', 'api.reformboss.com', 'iishko.com', 'api.iishko.com']);
+const deniedBase = base => { try { return DENIED_HOSTS.has(new URL(cleanBase(base)).hostname); } catch { return false; } };
 
 /* ---------- ключи ---------- */
 export function addKeys(state, provider, secrets, { base: rawBase = '', label = '' } = {}, now = Date.now()) {
   const base = provider === 'custom' ? cleanBase(rawBase) : '';
+  if (DENIED_PROVIDERS.has(provider) || deniedBase(base)) return { added: 0, dup: 0 };   // провайдер навсегда убран владельцем
   let added = 0, dup = 0;
   for (const raw of secrets) {
     const secret = String(raw).trim();
@@ -184,29 +192,74 @@ export function applyResult(state, keyId, cls, now, model = '') {
 }
 
 /* ---------- ключи из секретов GitHub / Cloudflare ---------- */
-export const ENV_KEYS = { GROQ_KEYS: 'groq', GEMINI_KEYS: 'gemini', NVIDIA_KEYS: 'nvidia', OPENROUTER_KEYS: 'openrouter',
+export const ENV_KEYS = { GEMINI_KEYS: 'gemini', NVIDIA_KEYS: 'nvidia', OPENROUTER_KEYS: 'openrouter',
   CLOUDFLARE_AI_KEYS: 'cloudflare', MISTRAL_KEYS: 'mistral', COHERE_KEYS: 'cohere', SAMBANOVA_KEYS: 'sambanova', CEREBRAS_KEYS: 'cerebras' };
 /** Ключи по одному в строке (или через запятую). Свой API: строка «https://…/v1 КЛЮЧ модель1,модель2». */
 export function parseEnvKeys(env) {
   const out = [];
   for (const [name, provider] of Object.entries(ENV_KEYS))
     for (const secret of String(env?.[name] || '').split(/[\s,;]+/).filter(Boolean)) out.push({ provider, base: '', secret, models: [] });
-  for (const line of [env?.CUSTOM_APIS, env?.CUSTOM_APIS_2, env?.CUSTOM_APIS_3].map(v => String(v || '')).join('\n').split(/\n+/)) {
+  // Несколько секретов одного формата: CUSTOM_APIS, _2 … _5 (Veida лежит в _4 — раньше он не читался и ключ пропадал из пула).
+  const customSecrets = ['CUSTOM_APIS', 'CUSTOM_APIS_2', 'CUSTOM_APIS_3', 'CUSTOM_APIS_4', 'CUSTOM_APIS_5'];
+  for (const line of customSecrets.map(name => String(env?.[name] || '')).join('\n').split(/\n+/)) {
     const [url, secret, models] = line.trim().split(/\s+/);
     const base = url ? cleanBase(url) : '';
-    if (base && secret) out.push({ provider: 'custom', base, secret, models: (models || '').split(',').filter(Boolean) });
+    if (base && secret && !deniedBase(base)) out.push({ provider: 'custom', base, secret, models: (models || '').split(',').filter(Boolean) });
   }
   return out;
 }
+/** Навсегда убраны владельцем: эти три имени у любого custom-провайдера (в пуле они лежат под адресом reformboss). */
+const DENIED_MODELS = new Set(['iishko-code', 'iishko-fast', 'iishko-pro']);
+export const deniedModel = (provider, base, model) =>
+  DENIED_PROVIDERS.has(provider) || deniedBase(base) || (provider === 'custom' && DENIED_MODELS.has(model));
+/** Вычищает уже сохранённые записи денайлиста: модели и ключи убранных провайдеров; true, если что-то удалилось. */
+export function purgeDenied(state) {
+  let changed = false;
+  const groups = new Set(DENIED_PROVIDERS);
+  for (const m of Object.values(state.models || {}))
+    if (deniedModel(m.provider, m.base, m.model)) {
+      if (DENIED_PROVIDERS.has(m.provider) || deniedBase(m.base)) groups.add(m.group);
+      delete state.models[m.id]; changed = true;
+    }
+  for (const k of Object.values(state.keys || {}))
+    if (DENIED_PROVIDERS.has(k.provider) || deniedBase(k.base)) { groups.add(k.group); delete state.keys[k.id]; changed = true; }
+  for (const g of groups) if (state.envModels?.[g]) { delete state.envModels[g]; changed = true; }
+  return changed;
+}
 function putModel(state, provider, base, model, kind) {
+  if (deniedModel(provider, base, model)) return;
   const id = modelId(provider, base, model);
   if (state.models[id]) { state.models[id].kind = modelKind(model, kind || state.models[id].kind); return; }
-  state.models[id] = { id, provider, base, group: groupOf(provider, base), model, name: model, kind: modelKind(model, kind), enabled: true, fails: 0, checked: 0, lastOk: 0, ms: 0, note: '' };
+  state.models[id] = { id, provider, base, group: groupOf(provider, base), model, name: model, kind: modelKind(model, kind), enabled: true, fails: 0, checked: 0, lastOk: 0, ms: 0, note: '', hiddenUntil: 0, wakeDown: false, quotaUntil: 0 };
+}
+/** Каталог известного провайдера из кода — источник правды для его группы в пуле:
+ *  актуальные модели добавляются, ушедшие из каталога вычищаются. Custom и провайдеры
+ *  без каталога (список приходит от провайдера) не трогаются. true, если что-то изменилось. */
+function syncCatalog(state, list) {
+  let changed = false;
+  for (const provider of new Set(list.map(e => e.provider))) {
+    const names = PROVIDERS[provider]?.models || [];
+    if (provider === 'custom' || !names.length) continue;
+    const group = groupOf(provider, ''), keep = new Set(names);
+    for (const m of Object.values(state.models))
+      if (m.group === group && !keep.has(m.model)) { delete state.models[m.id]; changed = true; }
+    for (const n of names) {
+      if (!state.models[modelId(provider, '', n)]) changed = true;
+      putModel(state, provider, '', n);
+    }
+    state.envModels ||= {};
+    if (!state.envModels[group]) { state.envModels[group] = true; changed = true; }
+  }
+  return changed;
 }
 /** Приводит пул в соответствие с секретами: добавляет новые ключи, убирает удалённые из секретов. */
 export function syncEnv(state, env, now = Date.now()) {
+  const purged = purgeDenied(state);
   const list = parseEnvKeys(env), sig = hash(JSON.stringify(list));
-  if (state.envSig === sig || (!list.length && !state.envSig)) return false;
+  // Каталог сверяем до проверки сигнатуры: секреты могли не меняться, а каталог в коде — да,
+  // иначе деплой с новым списком моделей не применится (envModels флаг этому тоже не мешает).
+  const catalog = syncCatalog(state, list);
+  if (state.envSig === sig || (!list.length && !state.envSig)) return purged || catalog;
   state.envSig = sig; state.envModels ||= {};
   const keep = new Set();
   for (const e of list) {
@@ -251,10 +304,11 @@ export function setModels(state, list, now = Date.now()) {
   const next = {};
   for (const m of list) {
     const base = m.provider === 'custom' ? cleanBase(m.base) : '';
+    if (deniedModel(m.provider, base, m.model)) continue;
     const id = modelId(m.provider, base, m.model);
     const old = state.models[id];
     next[id] = { id, provider: m.provider, base, group: groupOf(m.provider, base), model: m.model, kind: modelKind(m.model, m.kind || old?.kind),
-      name: m.name || old?.name || m.model, enabled: m.enabled !== false, fails: old?.fails || 0, checked: old?.checked || 0, lastOk: old?.lastOk || 0, ms: old?.ms || 0, note: old?.note || '' };
+      name: m.name || old?.name || m.model, enabled: m.enabled !== false, fails: old?.fails || 0, checked: old?.checked || 0, lastOk: old?.lastOk || 0, ms: old?.ms || 0, note: old?.note || '', hiddenUntil: old?.hiddenUntil || 0, wakeDown: !!old?.wakeDown, quotaUntil: old?.quotaUntil || 0 };
   }
   state.models = next;
 }
@@ -264,14 +318,47 @@ export function groupUsable(state, group) {
 }
 /** Тестовые запросы получают только свои API: у известных провайдеров они зря съедали бы бесплатную квоту. */
 export const probed = provider => !!PROVIDERS[provider]?.custom;
-/** Картиночные модели не проверяем вообще: владелец уверен в своём генераторе, а проверка только прятала бы модель при сне хостинга. */
-export const answering = m => modelKind(m.model, m.kind) === 'image' || !probed(m.provider) || m.fails < 2;
-/** Модель видна пользователям: включена, у группы есть живые ключи, а свой API ещё и отвечает на проверки. */
+/** Одна любая ошибка сразу прячет модель. Текстовый свой API возвращается только после успешной
+ *  проверки (probe идёт по расписанию и скрытую модель проверяет). Картиночные модели probe не
+ *  трогает, у известных провайдеров probe нет — им скрытие ставят на HIDE_MS, иначе вернуться
+ *  было бы некому: успешный запрос сбрасывает раньше, по истечении срока модель снова в списке
+ *  и следующая ошибка прячет её опять. */
+export const HIDE_MS = 5 * MIN;
+/** Квота генератора (ZeroGPU) без времени повтора в ошибке: прячем на 6 часов, до сброса лимита. */
+export const QUOTA_HIDE_MS = 6 * HOUR;
+/** «Try again in 6:26:30» из ошибки квоты HF -> миллисекунды; нет времени — null. */
+export function quotaRetryMs(note) {
+  const m = /try again in\s+(?:(\d+):)?(\d{1,2}):(\d{2})/i.exec(String(note || ''));
+  return m ? ((+m[1] || 0) * 3600 + (+m[2]) * 60 + (+m[3])) * 1000 : null;
+}
+export const answering = (m, now = Date.now()) =>
+  !m.wakeDown && !(m.quotaUntil > now) && !(m.hiddenUntil > now)
+  && (modelKind(m.model, m.kind) === 'image' || !probed(m.provider) || !m.fails);
+/** Результат живого запроса по модели: успех сбрасывает скрытие, любая ошибка (502/503/429/
+ *  таймаут/404/client/transient/invalid) прячет сразу. Ротация на другой ключ следом придёт
+ *  сюда с ok и вернёт модель до того, как пользователь что-то заметит. */
+export function markModelResult(state, id, cls, now, note = '') {
+  const m = state.models[id];
+  if (!m || !cls) return false;
+  if (cls.kind === 'ok') { m.lastOk = now; m.fails = 0; m.note = ''; m.hiddenUntil = 0; m.wakeDown = false; m.quotaUntil = 0; return true; }
+  m.fails = (m.fails || 0) + 1;
+  if (note) m.note = note;
+  // Квота генератора: модель вне списка до сброса лимита — срок из «Try again in H:MM:SS»,
+  // без него 6 часов. Wake-пинг /models в этот срок её не возвращает (см. applyWake),
+  // возвращает истечение срока или успешная генерация.
+  if (modelKind(m.model, m.kind) === 'image' && /quota/i.test(note || ''))
+    m.quotaUntil = now + (quotaRetryMs(note) ?? QUOTA_HIDE_MS);
+  else if (modelKind(m.model, m.kind) === 'image' || !probed(m.provider)) m.hiddenUntil = now + HIDE_MS;
+  return true;
+}
+/** Модель видна пользователям: включена, есть ключ, который прямо сейчас может её обслужить
+ *  (не на паузе лимита/квоты ни целиком, ни по этой модели), а свой API ещё и отвечает на проверки.
+ *  Если лимит только на одном ключе, а другой свободен — модель остаётся в списке (ротация). */
 export function visible(state, m, now = Date.now()) {
-  return m.enabled && answering(m) && Object.values(state.keys).some(k => {
-    if (k.group !== m.group || (k.status !== 'ok' && k.status !== 'cooldown')) return false;
+  return !deniedModel(m.provider, m.base, m.model) && m.enabled && answering(m, now) && Object.values(state.keys).some(k => {
+    if (k.group !== m.group || k.status !== 'ok') return false;   // refresh() вернёт ключ в ok по истечении паузы
     const b = k.blocks?.[m.model];
-    return !b || !b.until || b.kind === 'cooldown' || b.until <= now;
+    return !b || !b.until || b.until <= now;
   });
 }
 
@@ -284,14 +371,45 @@ const SLACK = 30e3;
 /** Какие модели своих API пора проверить (самые давние первыми). Живой успешный запрос считается проверкой. */
 export function dueProbes(state, now, limit = 30) {
   return Object.values(state.models)
-    .filter(m => probed(m.provider) && modelKind(m.model, m.kind) !== 'image' && m.enabled && groupUsable(state, m.group) && Math.max(m.checked, m.lastOk) + probeInterval(state, m.provider) - SLACK <= now)
+    .filter(m => !deniedModel(m.provider, m.base, m.model) && probed(m.provider) && modelKind(m.model, m.kind) !== 'image' && m.enabled && groupUsable(state, m.group) && Math.max(m.checked, m.lastOk) + probeInterval(state, m.provider) - SLACK <= now)
     .sort((a, b) => a.checked - b.checked).slice(0, limit);
+}
+/** Картиночные свои API генерацией не проверяем (квота генератора), но раз в probeInterval
+ *  пингуем GET /models: запрос будит спящий хостинг (HF Space засыпает от бездействия),
+ *  квоту генерации не тратит. Один пинг на группу, даже если картиночных моделей несколько. */
+export function dueWakes(state, now, limit = 10) {
+  const seen = new Set(), out = [];
+  for (const m of Object.values(state.models).sort((a, b) => a.checked - b.checked)) {
+    if (deniedModel(m.provider, m.base, m.model) || !probed(m.provider) || modelKind(m.model, m.kind) !== 'image'
+      || !m.enabled || !groupUsable(state, m.group) || seen.has(m.group)) continue;
+    if (Math.max(m.checked, m.lastOk) + probeInterval(state, m.provider) - SLACK > now) continue;
+    seen.add(m.group); out.push(m);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+/** Пинг-пробуждение решает видимость image: неудача прячет до успешного пинга/генерации. */
+export function applyWake(state, id, now, ok = true, note = '') {
+  const m = state.models[id];
+  if (!m) return;
+  // пинг один на хостинг — результат ставим всем image-моделям группы, иначе следующая
+  // модель группы тут же запросит второй пинг. Не ответил — модель сразу вне списка до
+  // следующего успешного пинга или успешной генерации; ответил — возвращается сама,
+  // кроме срока квоты: quotaUntil пинг не сбрасывает.
+  for (const x of Object.values(state.models)) {
+    if (x.group !== m.group || modelKind(x.model, x.kind) !== 'image') continue;
+    x.checked = now;
+    if (ok) { x.wakeDown = false; x.hiddenUntil = 0; x.fails = 0; x.lastOk = now; if (!(x.quotaUntil > now)) x.note = ''; }
+    else { x.wakeDown = true; if (note) x.note = note; }
+  }
 }
 export function applyProbe(state, id, ok, now, { ms = 0, note = '' } = {}) {
   const m = state.models[id];
   if (!m) return;
   m.checked = now; m.ms = ok ? ms : 0; m.note = ok ? '' : note;
-  if (ok) { m.fails = 0; m.lastOk = now; } else m.fails = Math.max(2, m.fails + 1);   // скрыта сразу, до удачной проверки
+  if (ok) { m.fails = 0; m.lastOk = now; m.hiddenUntil = 0; m.wakeDown = false; }
+  else { m.fails = (m.fails || 0) + 1;   // одна ошибка — скрыта сразу, до удачной проверки
+    if (modelKind(m.model, m.kind) === 'image' || !probed(m.provider)) m.hiddenUntil = now + HIDE_MS; }
 }
 
 /* ---------- лимиты пользователей ---------- */
@@ -309,13 +427,14 @@ export function userAllowed(buckets, token, now, perMin = 20, perDay = 1000) {
 
 /** Состояние для экрана админа: секреты скрыты. */
 export function publicState(state, now) {
+  purgeDenied(state);
   refresh(state, now);
   return {
     keys: Object.values(state.keys).map(k => ({ id: k.id, provider: k.provider, group: k.group, base: k.base, label: k.label, key: mask(k.secret),
       status: k.status, until: k.until, reason: k.reason, used: k.used, dayUsed: k.dayUsed, lastOk: k.lastOk,
       blocks: Object.entries(k.blocks || {}).filter(([, b]) => b.until > now).map(([model, b]) => ({ model, kind: b.kind, until: b.until })) })),
     models: Object.values(state.models).map(m => ({ id: m.id, provider: m.provider, base: m.base, model: m.model, name: m.name, kind: modelKind(m.model, m.kind), enabled: m.enabled,
-      online: answering(m), fails: m.fails, checked: m.checked, lastOk: m.lastOk, ms: m.ms || 0, note: m.note || '', available: visible(state, m, now) })),
+      online: answering(m, now), fails: m.fails, checked: m.checked, lastOk: m.lastOk, ms: m.ms || 0, note: m.note || '', available: visible(state, m, now) })),
     settings: state.settings
   };
 }
