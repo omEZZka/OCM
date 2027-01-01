@@ -555,6 +555,15 @@ private fun handleRotateIp(c: Context, uid: String, out: BufferedOutputStream) {
         val messages = JSONArray()
         val instr = body.optString("instructions")
         if (instr.isNotEmpty()) messages.put(JSONObject().put("role", "system").put("content", instr))
+        // The app sends the agent style and other directives in the top-level "system" field
+        // (string or array of strings). Keep it so the style actually reaches the model.
+        val sysRaw = body.opt("system")
+        val sys = when (sysRaw) {
+            is String -> sysRaw
+            is JSONArray -> (0 until sysRaw.length()).mapNotNull { sysRaw.optString(it).takeIf { s -> s.isNotBlank() } }.joinToString("\n")
+            else -> ""
+        }
+        if (sys.isNotBlank() && sys != instr) messages.put(JSONObject().put("role", "system").put("content", sys))
 
         var pendingTools = JSONArray()
         fun flushTools() {
